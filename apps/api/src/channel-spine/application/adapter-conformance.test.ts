@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  classifyLineSendFailure,
+  LineLocalFailureError,
+  LinePersonalAdapter,
+} from "@wateaminbox/adapter-line-personal";
+import {
   classifyTelegramSendFailure,
   TelegramBotAdapter,
 } from "@wateaminbox/adapter-telegram";
@@ -110,7 +115,10 @@ describe("channel adapter conformance", () => {
     resolveWebhookSecret: async () => "correct-secret",
   });
   const linkedDevice = new WhatsAppLinkedDeviceAdapter();
-  const adapters: ChannelAdapter[] = [telegram, linkedDevice];
+  // Wired without a transport, which is the state the conformance suite is
+  // asking about: an adapter with nothing behind it must answer, not throw.
+  const line = new LinePersonalAdapter();
+  const adapters: ChannelAdapter[] = [telegram, linkedDevice, line];
 
   test("every adapter publishes identity and fail-closed capabilities", async () => {
     const registry = new ChannelAdapterRegistry();
@@ -437,5 +445,91 @@ describe("channel adapter conformance", () => {
     expect(capabilities.outboundInitiation).toBe(true);
     expect(capabilities.messageEditing).toBe(false);
     expect(capabilities.unavailableReasons.messageEditing?.code).toBeTruthy();
+  });
+});
+
+describe("personal LINE adapter", () => {
+  const line = new LinePersonalAdapter();
+
+  test("has no HTTP ingress, and says so instead of pretending", async () => {
+    await expect(
+      line.verifyAndNormalizeIngress({
+        rawBody: encoder.encode("{}"),
+        headers: {},
+        receivedAt: context.now,
+        trustedContext: {
+          companyId: context.companyId,
+          channelAccountId: context.channelAccountId,
+        },
+      }),
+    ).rejects.toThrow("line_personal_has_no_http_ingress");
+  });
+
+  test("claims only what v1 implements", async () => {
+    const capabilities = await line.resolveCapabilities(context);
+    // Text and images, both ways, including group chats and imported history.
+    expect(
+      capabilities.messageTypes
+        .filter((entry) => entry.enabled)
+        .map((entry) => entry.type),
+    ).toEqual(["text", "image"]);
+    expect(capabilities.groups).toBe(true);
+    expect(capabilities.actions.remoteHistory).toBe(true);
+    // Everything else is declared off rather than silently missing, so the
+    // composer cannot offer an action that can only fail.
+    expect(capabilities.reactions).toBe(false);
+    expect(capabilities.messageDeletion).toBe(false);
+    expect(capabilities.readReceipts).toBe(false);
+    for (const flag of [
+      "reactions",
+      "messageEditing",
+      "messageDeletion",
+      "templates",
+    ] as const) {
+      expect(capabilities.unavailableReasons[flag]?.code).toBeTruthy();
+    }
+  });
+
+  test("classifies its own failures without hearing from LINE", () => {
+    expect(
+      classifyLineSendFailure(
+        new LineLocalFailureError("line_conversation_unavailable"),
+      ),
+    ).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "line_conversation_unavailable",
+    });
+    // A session living on the other replica is not a provider failure: the
+    // queue must retry rather than give up on the message.
+    expect(
+      classifyLineSendFailure(new Error("line_session_not_ready")),
+    ).toMatchObject({ outcome: "transient_failure" });
+    // LINE has no send idempotency key, so anything unrecognised may have
+    // been delivered and is never retried automatically.
+    expect(classifyLineSendFailure(new Error("socket hang up"))).toEqual({
+      outcome: "uncertain",
+      errorCode: "line_send_outcome_unknown",
+    });
+  });
+
+  test("performs no message or block action, and never throws", async () => {
+    for (const operation of [
+      "delete",
+      "edit",
+      "reaction",
+      "endpoint.block",
+      "endpoint.unblock",
+    ]) {
+      const result = await line.perform({
+        companyId: context.companyId,
+        channelAccountId: context.channelAccountId,
+        conversationId: "33333333-3333-4333-8333-333333333333",
+        operation,
+        idempotencyKey: `${operation}-1`,
+        payload: {},
+      });
+      expect(result.outcome).toBe("unsupported");
+      expect("errorCode" in result && result.errorCode.length > 0).toBe(true);
+    }
   });
 });

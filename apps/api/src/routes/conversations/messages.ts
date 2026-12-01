@@ -6,7 +6,7 @@ import {
   toDbDate,
   toISOString,
 } from "@wateaminbox/shared";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { Kysely } from "kysely";
 import { resolveAdapterCapabilities } from "../../channel-spine/application/adapter-registry.js";
 import { channelAdapterRegistry } from "../../channel-spine/registry.js";
@@ -31,6 +31,7 @@ import {
   buildSnapshotQuote,
   loadSnapshotSenders,
 } from "../../lib/quoted-snapshots.js";
+import { broadcastToCompany } from "../../lib/realtime.js";
 import { successData, successWithMessage } from "../../lib/response.js";
 import {
   listConversationMessagesQuerySchema,
@@ -63,6 +64,7 @@ import {
   enqueueSessionCommand,
 } from "../../services/command-outbox.service.js";
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
+import { importLineHistoryPage } from "../../services/line-session.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
 import { resolveThreadProvenance } from "../../services/message-provenance.service.js";
 import {
@@ -390,6 +392,36 @@ messageRoutes.post("/:id/history", async (c) => {
     now.getTime() - REMOTE_HISTORY_RESPONSE_TIMEOUT_MS,
   );
 
+  // A neutral conversation backed by a live session answers here, because the
+  // page can be fetched and stored in one request: there is no phone to ask
+  // and nothing to wait for. WhatsApp's own path below still queues a command
+  // to the primary device and settles it when that device answers.
+  const neutral = await tenantDb
+    .selectFrom("conversations as conversation")
+    .innerJoin(
+      "channel_accounts as account",
+      "account.id",
+      "conversation.channel_account_id",
+    )
+    .select([
+      "conversation.id",
+      "conversation.channel_account_id",
+      "conversation.external_thread_id",
+      "account.provider",
+    ])
+    .where("conversation.id", "=", contactId)
+    .where("conversation.archived_at", "is", null)
+    .where("account.archived_at", "is", null)
+    .executeTakeFirst();
+  if (neutral?.provider === "line_personal" && neutral.external_thread_id) {
+    return requestLineHistory(c, tenantDb, {
+      companyId,
+      conversationId: neutral.id,
+      channelAccountId: neutral.channel_account_id,
+      chatMid: neutral.external_thread_id,
+    });
+  }
+
   const result = await tenantDb.transaction().execute(async (trx) => {
     const contact = await trx
       .selectFrom("contacts")
@@ -556,7 +588,7 @@ messageRoutes.post(
       if (
         !isChannel(neutralConversation.channel) ||
         !isChannelProvider(neutralConversation.provider) ||
-        !["telegram_bot", "whatsapp_linked_device"].includes(
+        !["telegram_bot", "whatsapp_linked_device", "line_personal"].includes(
           neutralConversation.provider,
         )
       ) {
@@ -945,3 +977,103 @@ messageRoutes.post(
     });
   },
 );
+
+/**
+ * Fetch one older page of a personal LINE chat, on demand.
+ *
+ * The anchor is the oldest message this workspace holds: LINE pages backwards
+ * from a (delivered time, message id) pair, and the delivered time is what the
+ * adapter stored in the message metadata when it normalized it. The page is
+ * applied before answering, so the browser's follow-up read finds it - unlike
+ * WhatsApp, where a phone has to produce the page later.
+ */
+async function requestLineHistory(
+  c: Context,
+  tenantDb: Kysely<TenantDatabase>,
+  input: {
+    companyId: string;
+    conversationId: string;
+    channelAccountId: string;
+    chatMid: string;
+  },
+) {
+  const oldest = await tenantDb
+    .selectFrom("messages")
+    .select([
+      "external_message_id",
+      "provider_occurred_at",
+      "provider_metadata",
+    ])
+    .where("conversation_id", "=", input.conversationId)
+    .where("external_message_id", "is not", null)
+    .orderBy("provider_occurred_at", "asc")
+    .orderBy("created_at", "asc")
+    .executeTakeFirst();
+  const deliveredMs = lineDeliveredTime(oldest);
+  if (!oldest?.external_message_id || !deliveredMs) {
+    return badRequest(
+      c,
+      "An existing LINE message is required to load older history",
+    );
+  }
+  try {
+    const page = await importLineHistoryPage(
+      { companyId: input.companyId, channelAccountId: input.channelAccountId },
+      input.chatMid,
+      {
+        before: `${deliveredMs}:${oldest.external_message_id}`,
+        requestGeneration: Date.now(),
+      },
+    );
+    // The browser appends this page from its own query, and the event is what
+    // tells it a page arrived - the same contract a WhatsApp history load
+    // uses, so the hook has one path.
+    await broadcastToCompany(input.companyId, "history:loaded", {
+      conversationId: input.conversationId,
+      messageCount: page.imported,
+      status: page.exhausted ? "exhausted" : "available",
+    });
+    return successData(
+      c,
+      {
+        queued: false,
+        alreadyPending: false,
+        remoteHistoryStatus: page.exhausted ? "exhausted" : "available",
+      },
+      202,
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message === "line_session_not_ready") {
+      // The other API replica is holding this account's session. Saying so is
+      // better than a page that silently never arrives.
+      return c.json(
+        {
+          error:
+            "This LINE account is being read by another server. Try again in a moment.",
+        },
+        503,
+      );
+    }
+    throw error;
+  }
+}
+
+/** LINE's own pagination anchor for one stored message. */
+function lineDeliveredTime(
+  message:
+    | {
+        provider_occurred_at: Date | null;
+        provider_metadata: Record<string, unknown> | null;
+      }
+    | undefined,
+): number | null {
+  const line = (
+    message?.provider_metadata as
+      | { line?: { deliveredTime?: unknown } }
+      | undefined
+  )?.line;
+  const delivered = Number(line?.deliveredTime);
+  if (Number.isFinite(delivered) && delivered > 0) return delivered;
+  const occurredAt = message?.provider_occurred_at?.getTime();
+  return occurredAt && Number.isFinite(occurredAt) ? occurredAt : null;
+}

@@ -1744,6 +1744,24 @@
       "webhookTakenOver": "Keine Nachrichten: Eine andere App hat mit dem Token dieses Bots einen eigenen Webhook registriert, daher sendet Telegram die Nachrichten dorthin. Gib dieser App einen eigenen Bot und wähle dann „Erneut verbinden“. In der Zwischenzeit gesendete Nachrichten kommen hier nicht an.",
       "webhookMissing": "Keine Nachrichten: Der Webhook dieses Bots wurde bei Telegram entfernt. Wähle „Erneut verbinden“, um wieder Nachrichten zu empfangen. In der Zwischenzeit gesendete Nachrichten kommen hier nicht an."
     },
+    "line": {
+      "connectTitle": "LINE-Konto verbinden",
+      "connectHint": "Scannen Sie den Code mit dem Telefon, dem das Konto gehört, und geben Sie danach die angezeigte PIN ein. Es wird nichts eingefügt und kein Passwort gespeichert.",
+      "connected": "LINE verbunden",
+      "connectedBody": "{{name}} liefert jetzt Nachrichten in diesen Workspace-Posteingang.",
+      "done": "Fertig",
+      "connecting": "Verbinden",
+      "connect": "Verbinden",
+      "scanTitle": "Diesen Code mit LINE scannen",
+      "scanHint": "Auf dem Telefon: LINE, dann Einstellungen, dann der Geräte-Login (QR-Code), und diesen Bildschirm scannen.",
+      "pinTitle": "Diese PIN auf dem Telefon eingeben",
+      "pinHint": "Das Telefon fragt direkt nach dem Scan danach. Sie gilt einmal.",
+      "restart": "Neuer Code",
+      "preparing": "Code wird vorbereitet",
+      "personalTitle": "Das ist ein persönliches LINE-Konto",
+      "personalBody": "Es wird so verknüpft, wie die LINE-Desktop-App verknüpft, nicht über die offizielle Messaging-API. LINE unterstützt auf diesem Weg keine Posteingänge von Drittanbietern. Verbinden Sie daher nur ein eigenes Konto und rechnen Sie mit gelegentlichem Neuverbinden.",
+      "signedOut": "Keine Nachrichten: Dieses Konto wurde auf dem Telefon abgemeldet oder LINE hat die Sitzung beendet. Wählen Sie Neu verbinden und scannen Sie erneut."
+    },
     "archived": "Archiviert",
     "identityRetained": "Identität für den früheren Posteingang beibehalten",
     "linkAgain": "Erneut verknüpfen",
@@ -1758,6 +1776,7 @@
     "unableToConnect": "Verbindung zu WhatsApp nicht möglich. Bitte versuchen Sie es erneut.",
     "telegramConnectFailed": "Der Bot konnte nicht verbunden werden",
     "yourTelegramBot": "Ihr Telegram-Bot",
+    "lineConnectFailed": "Das LINE-Konto konnte nicht verbunden werden",
     "addConnectionButton": "Verbindung hinzufügen"
   },
   "sla": {

@@ -1768,6 +1768,24 @@
       "webhookTakenOver": "Aucun message reçu : une autre application a enregistré son propre webhook avec le jeton de ce bot, donc Telegram lui envoie les messages. Donnez-lui son propre bot, puis choisissez Reconnecter. Les messages envoyés entre-temps ne sont pas remis ici.",
       "webhookMissing": "Aucun message reçu : le webhook de ce bot a été supprimé de Telegram. Choisissez Reconnecter pour recevoir à nouveau les messages. Les messages envoyés entre-temps ne sont pas remis ici."
     },
+    "line": {
+      "connectTitle": "Connecter un compte LINE",
+      "connectHint": "Scannez le code avec le téléphone propriétaire du compte, puis saisissez le PIN affiché. Rien n'est collé et aucun mot de passe n'est stocké.",
+      "connected": "LINE connecté",
+      "connectedBody": "{{name}} dépose désormais les messages dans la boîte de cet espace de travail.",
+      "done": "Terminé",
+      "connecting": "Connexion",
+      "connect": "Connecter",
+      "scanTitle": "Scannez ce code avec LINE",
+      "scanHint": "Sur le téléphone : LINE, puis Réglages, puis la connexion d'appareil (code QR), et scannez cet écran.",
+      "pinTitle": "Saisissez ce PIN sur le téléphone",
+      "pinHint": "Le téléphone le demande juste après le scan. Il ne sert qu'une fois.",
+      "restart": "Nouveau code",
+      "preparing": "Préparation du code",
+      "personalTitle": "Il s'agit d'un compte LINE personnel",
+      "personalBody": "Il est associé comme le fait l'application de bureau de LINE, pas via l'API de messagerie officielle. LINE ne prend pas en charge les boîtes de tiers par ce biais : ne connectez qu'un compte qui vous appartient et attendez-vous à le reconnecter parfois.",
+      "signedOut": "Aucun message reçu : ce compte a été déconnecté sur le téléphone, ou LINE a mis fin à la session. Choisissez Reconnecter et scannez de nouveau."
+    },
     "archived": "Archivé",
     "identityRetained": "Identité conservée pour l’historique de la boîte de réception",
     "linkAgain": "Associer de nouveau",
@@ -1782,6 +1800,7 @@
     "unableToConnect": "Impossible de se connecter à WhatsApp. Veuillez réessayer.",
     "telegramConnectFailed": "Impossible de connecter le bot",
     "yourTelegramBot": "Votre bot Telegram",
+    "lineConnectFailed": "Impossible de connecter ce compte LINE",
     "addConnectionButton": "Ajouter une connexion"
   },
   "sla": {

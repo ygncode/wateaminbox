@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ChannelAccountCard } from "@/components/connections/ChannelAccountCard";
 import { ChannelPickerDialog } from "@/components/connections/ChannelPickerDialog";
 import type { ChannelCatalogEntry } from "@/components/connections/channel-catalog";
+import { LineConnectDialog } from "@/components/connections/LineConnectDialog";
 import { TelegramConnectDialog } from "@/components/connections/TelegramConnectDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,11 +12,14 @@ import { useWorkspace } from "@/contexts/workspace-context";
 import {
   useChannelAccounts,
   useChannelProviderAvailability,
+  useConnectLinePersonal,
   useConnectTelegramBot,
   useDisconnectChannelAccount,
-  usePurgeChannelAccount,
+  useLineLoginStatus,
   usePauseChannelAccount,
+  usePurgeChannelAccount,
   useRenameChannelAccount,
+  useRestartLineLogin,
   useResumeChannelAccount,
 } from "@/hooks/useChannelAccounts";
 import { useWhatsAppConnections } from "@/hooks/useWhatsAppConnections";
@@ -80,6 +84,8 @@ export function MultiConnectionPanel({
   const { data: providerAvailability, isLoading: isLoadingAvailability } =
     useChannelProviderAvailability();
   const connectTelegram = useConnectTelegramBot();
+  const connectLine = useConnectLinePersonal();
+  const restartLineLogin = useRestartLineLogin();
   const disconnectChannelAccount = useDisconnectChannelAccount();
   const purgeChannelAccount = usePurgeChannelAccount();
   const renameChannelAccount = useRenameChannelAccount();
@@ -98,6 +104,14 @@ export function MultiConnectionPanel({
   const [connectedTelegramName, setConnectedTelegramName] = useState<
     string | null
   >(null);
+  const [lineOpen, setLineOpen] = useState(false);
+  // Set as soon as the account row exists, which is what the login status is
+  // read against; the QR itself is issued by the server a moment later.
+  const [lineAccountId, setLineAccountId] = useState<string | null>(null);
+  const [connectedLineName, setConnectedLineName] = useState<string | null>(
+    null,
+  );
+  const lineLogin = useLineLoginStatus(lineAccountId, lineOpen);
   const [disconnectingAccountId, setDisconnectingAccountId] = useState<
     string | null
   >(null);
@@ -149,9 +163,16 @@ export function MultiConnectionPanel({
         connectTelegram.reset();
         setConnectedTelegramName(null);
         setTelegramOpen(true);
+        return;
+      }
+      if (entry.provider === "line_personal") {
+        connectLine.reset();
+        setLineAccountId(null);
+        setConnectedLineName(null);
+        setLineOpen(true);
       }
     },
-    [connectTelegram, openWhatsAppSetup],
+    [connectLine, connectTelegram, openWhatsAppSetup],
   );
 
   // The header counts every channel, not just linked devices.
@@ -433,6 +454,45 @@ export function MultiConnectionPanel({
         />
       )}
 
+      {lineOpen && (
+        <LineConnectDialog
+          status={lineLogin.data}
+          isStarting={connectLine.isPending}
+          isRestarting={restartLineLogin.isPending}
+          error={
+            connectLine.error
+              ? ((connectLine.error as Error).message ??
+                t("connections.lineConnectFailed"))
+              : restartLineLogin.error
+                ? ((restartLineLogin.error as Error).message ??
+                  t("connections.lineConnectFailed"))
+                : null
+          }
+          connectedName={
+            connectedLineName ??
+            (lineLogin.data?.status === "connected"
+              ? lineLogin.data.displayName
+              : null)
+          }
+          onStart={() => {
+            connectLine.mutate(
+              {},
+              { onSuccess: (account) => setLineAccountId(account.id) },
+            );
+          }}
+          onRestart={() => {
+            if (lineAccountId) restartLineLogin.mutate(lineAccountId);
+          }}
+          onCancel={() => {
+            setLineOpen(false);
+            setLineAccountId(null);
+            setConnectedLineName(null);
+            connectLine.reset();
+            restartLineLogin.reset();
+          }}
+        />
+      )}
+
       {telegramOpen && (
         <TelegramConnectDialog
           isConnecting={connectTelegram.isPending}
@@ -522,6 +582,22 @@ export function MultiConnectionPanel({
                 });
               }}
               onResume={() => {
+                // A LINE account whose session LINE ended cannot be resumed
+                // from the stored token - only a new scan brings it back - so
+                // this opens the connect dialog on the existing account
+                // instead of calling a resume that is certain to fail.
+                if (
+                  account.provider === "line_personal" &&
+                  account.providerStatus === "signed_out"
+                ) {
+                  restartLineLogin.mutate(account.id, {
+                    onSuccess: () => {
+                      setLineAccountId(account.id);
+                      setLineOpen(true);
+                    },
+                  });
+                  return;
+                }
                 setResumingAccountId(account.id);
                 resumeChannelAccount.mutate(account.id, {
                   onSettled: () => setResumingAccountId(null),

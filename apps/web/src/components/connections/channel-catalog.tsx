@@ -95,8 +95,23 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     note: "Planned",
   },
   {
-    key: "line",
+    // A personal LINE account, signed in the way LINE's own desktop client
+    // does, not through the official Messaging API. The distinction matters
+    // enough that the tile names the account, not the vendor's platform.
+    key: "line_personal",
     name: "LINE",
+    channel: "line",
+    provider: "line_personal",
+    Mark: LineMark,
+    tileClassName: "bg-brand-line text-white",
+    implemented: true,
+  },
+  {
+    // The official LINE Messaging API: an OA (official account), prices and
+    // approval handled by LINE. A different product from the personal link
+    // above, and not built yet.
+    key: "line_messaging",
+    name: "LINE Official Account",
     channel: "line",
     provider: null,
     Mark: LineMark,

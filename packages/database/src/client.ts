@@ -353,6 +353,7 @@ export type ProductVisibility = "visible" | "hidden";
 export interface TenantDatabase {
   whatsapp_connections: WhatsAppConnectionsTable;
   channel_accounts: ChannelAccountsTable;
+  line_session_leases: LineSessionLeasesTable;
   channel_account_credentials: ChannelAccountCredentialsTable;
   contact_endpoints: ContactEndpointsTable;
   endpoint_account_states: EndpointAccountStatesTable;
@@ -447,6 +448,20 @@ export interface ChannelAccountCredentialsTable {
   key_version: string;
   created_at: Generated<Date>;
   rotated_at: Generated<Date>;
+}
+
+/**
+ * The API replica currently holding a personal LINE account's live session.
+ * One row per account; `expires_at` is renewed by the holder and read by
+ * every other replica, which is what keeps a single owner without any
+ * coordination service.
+ */
+export interface LineSessionLeasesTable {
+  channel_account_id: string;
+  owner_id: string;
+  acquired_at: Generated<Date>;
+  expires_at: Date;
+  updated_at: Generated<Date>;
 }
 
 export interface ContactEndpointsTable {

@@ -46,6 +46,13 @@ export type AuditAction =
   | "connection.archived"
   | "connection.relinked"
   | "connection.purged"
+  // A channel account is not a WhatsApp connection, but connecting one is the
+  // same kind of act: an operator attached a new source of customer messages
+  // to the workspace, and that is worth a line in the record.
+  | "channel_account.connect_started"
+  | "channel_account.paused"
+  | "channel_account.resumed"
+  | "channel_account.unlinked"
   | "conversation.resolved"
   | "conversation.opened"
   | "conversation.reopened"

@@ -1720,6 +1720,24 @@
       "webhookTakenOver": "未在接收消息：另一个应用使用此机器人的令牌注册了自己的 Webhook，Telegram 会把消息发到那里。请为该应用单独创建一个机器人，然后选择“重新连接”。在此期间发送的消息不会送达这里。",
       "webhookMissing": "未在接收消息：此机器人的 Webhook 已从 Telegram 移除。选择“重新连接”即可重新接收消息。在此期间发送的消息不会送达这里。"
     },
+    "line": {
+      "connectTitle": "连接 LINE 账号",
+      "connectHint": "用该账号所属的手机扫描二维码，然后输入手机显示的 PIN。无需粘贴任何内容，也不会保存密码。",
+      "connected": "LINE 已连接",
+      "connectedBody": "{{name}} 现在会把消息送达此工作区的收件箱。",
+      "done": "完成",
+      "connecting": "连接中",
+      "connect": "连接",
+      "scanTitle": "用 LINE 扫描此二维码",
+      "scanHint": "在手机上：LINE，然后设置，然后设备登录（二维码），扫描此屏幕。",
+      "pinTitle": "在手机上输入此 PIN",
+      "pinHint": "手机在扫描后会立即要求输入，仅可使用一次。",
+      "restart": "新二维码",
+      "preparing": "正在生成二维码",
+      "personalTitle": "这是个人 LINE 账号",
+      "personalBody": "它的连接方式与 LINE 桌面客户端相同，而非官方 Messaging API。LINE 不支持通过该途径接入第三方收件箱，因此仅连接你本人拥有的账号，并预期偶尔需要重新连接。",
+      "signedOut": "未收到消息：该账号已在手机上退出登录，或 LINE 结束了会话。请选择重新连接并再次扫描。"
+    },
     "archived": "已归档",
     "identityRetained": "已保留身份，用于历史收件箱",
     "linkAgain": "重新关联",
@@ -1734,6 +1752,7 @@
     "unableToConnect": "无法连接到 WhatsApp，请重试。",
     "telegramConnectFailed": "无法连接该机器人",
     "yourTelegramBot": "你的 Telegram 机器人",
+    "lineConnectFailed": "无法连接此 LINE 账号",
     "addConnectionButton": "添加连接"
   },
   "sla": {

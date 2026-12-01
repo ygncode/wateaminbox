@@ -1,0 +1,525 @@
+import { randomUUID } from "node:crypto";
+import {
+  LINE_PERSONAL_PROVIDER,
+  type LineLoginPrompt,
+  LineSession,
+  type LineSessionTarget,
+} from "@wateaminbox/adapter-line-personal";
+import { db } from "@wateaminbox/database";
+import { sql } from "kysely";
+import {
+  createLineStoragePort,
+  emitLineEvents,
+  storeLineMedia,
+} from "../channel-spine/providers/line-personal/ports.js";
+import { env } from "../lib/env.js";
+import { createLogger, formatError } from "../lib/logger.js";
+import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
+import { getSchemaName, getTenantConnection } from "./tenant.service.js";
+
+const logger = createLogger("LineSessions");
+
+/**
+ * How long a lease is worth without a renewal.
+ *
+ * Three heartbeats: one replica failing to renew for a moment must not hand
+ * the account to another one, but a replica that dies must release it within
+ * a minute and a half rather than never.
+ */
+const LEASE_TTL_MS = 90_000;
+const HEARTBEAT_MS = 30_000;
+/** Chats imported when an account connects. */
+const BACKFILL_CHAT_LIMIT = 25;
+/** Messages imported per chat: one request each, as agreed for v1. */
+const BACKFILL_MESSAGES_PER_CHAT = 50;
+/** How stale a sync has to be before a restart imports again. */
+const BACKFILL_REFRESH_MS = 6 * 60 * 60_000;
+
+interface LiveSession {
+  target: LineSessionTarget;
+  session: LineSession;
+  displayName: string | null;
+}
+
+const sessions = new Map<string, LiveSession>();
+/** The identity this process uses to claim accounts. */
+const OWNER_ID = `api:${process.pid}:${randomUUID()}`;
+let heartbeat: ReturnType<typeof setInterval> | null = null;
+let stopping = false;
+
+function schemaNameFor(companyId: string): string {
+  return `"${getSchemaName(companyId).replace(/"/g, '""')}"`;
+}
+
+function key(target: LineSessionTarget): string {
+  return `${target.companyId}:${target.channelAccountId}`;
+}
+
+export function linePersonalIsConfigured(): boolean {
+  return env.LINE_PERSONAL_ENABLED === true;
+}
+
+/** The live session for an account, when this replica holds it. */
+export function getLineSession(
+  companyId: string,
+  channelAccountId: string,
+): LineSession | null {
+  return sessions.get(`${companyId}:${channelAccountId}`)?.session ?? null;
+}
+
+/**
+ * Take the lease for one account.
+ *
+ * A single statement: claim the row when it is free or its holder has let it
+ * expire, and answer whether this process ended up owning it. Two replicas
+ * booting at once both run this, and exactly one gets a row back - the account
+ * has one live session because the database says so, not because the replicas
+ * agree.
+ */
+async function acquireLease(target: LineSessionTarget): Promise<boolean> {
+  const tenantDb = getTenantConnection(target.companyId);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + LEASE_TTL_MS);
+  // Written as one statement because the arbitration has to be atomic: two
+  // replicas booting together each run this, and the WHERE on the conflict
+  // clause is what decides between them. Kysely's builder cannot express a
+  // conditional upsert, so this is raw - and deliberately not a read followed
+  // by a write, which would let both win.
+  const result = await sql<{ channel_account_id: string }>`
+    INSERT INTO ${sql.table(`${schemaNameFor(target.companyId)}.line_session_leases`)}
+      (channel_account_id, owner_id, acquired_at, expires_at, updated_at)
+    VALUES (${target.channelAccountId}::uuid, ${OWNER_ID}, ${now}, ${expiresAt}, ${now})
+    ON CONFLICT (channel_account_id) DO UPDATE SET
+      owner_id = ${OWNER_ID},
+      acquired_at = ${now},
+      expires_at = ${expiresAt},
+      updated_at = ${now}
+    WHERE line_session_leases.owner_id = ${OWNER_ID}
+       OR line_session_leases.expires_at < ${now}
+    RETURNING channel_account_id
+  `.execute(tenantDb);
+  return result.rows.length > 0;
+}
+
+async function releaseLease(target: LineSessionTarget): Promise<void> {
+  const tenantDb = getTenantConnection(target.companyId);
+  await tenantDb
+    .deleteFrom("line_session_leases")
+    .where("channel_account_id", "=", target.channelAccountId)
+    .where("owner_id", "=", OWNER_ID)
+    .execute();
+}
+
+async function renewLease(target: LineSessionTarget): Promise<boolean> {
+  const tenantDb = getTenantConnection(target.companyId);
+  const now = new Date();
+  const row = await tenantDb
+    .updateTable("line_session_leases")
+    .set({
+      expires_at: new Date(now.getTime() + LEASE_TTL_MS),
+      updated_at: now,
+    })
+    .where("channel_account_id", "=", target.channelAccountId)
+    .where("owner_id", "=", OWNER_ID)
+    .returning("channel_account_id")
+    .executeTakeFirst();
+  return Boolean(row);
+}
+
+/**
+ * The login prompt, written where any replica can answer for it.
+ *
+ * A QR is issued to the process holding the connection, and the browser may
+ * ask a different replica for it. `provider_metadata` is the account row every
+ * replica already reads, so the prompt lives there rather than in the process
+ * that made it.
+ */
+async function persistLoginPrompt(
+  target: LineSessionTarget,
+  prompt: LineLoginPrompt,
+): Promise<void> {
+  const tenantDb = getTenantConnection(target.companyId);
+  await tenantDb
+    .updateTable("channel_accounts")
+    .set({
+      provider_status: prompt.kind === "qr" ? "qr_pending" : "pin_pending",
+      provider_metadata: sql`provider_metadata || ${JSON.stringify({
+        lineLogin: {
+          kind: prompt.kind,
+          qrUrl: prompt.kind === "qr" ? prompt.value : null,
+          pincode: prompt.kind === "pin" ? prompt.value : null,
+          issuedAt: new Date().toISOString(),
+          error: null,
+        },
+      })}::jsonb`,
+      updated_at: new Date(),
+    })
+    .where("id", "=", target.channelAccountId)
+    .execute();
+}
+
+async function markLoginSettled(
+  target: LineSessionTarget,
+  outcome:
+    | { ok: true; mid: string; displayName?: string }
+    | { ok: false; code: string; message: string },
+): Promise<void> {
+  const tenantDb = getTenantConnection(target.companyId);
+  if (outcome.ok) {
+    await tenantDb
+      .updateTable("channel_accounts")
+      .set({
+        status: "connected",
+        provider_status: null,
+        external_account_id: outcome.mid,
+        display_name: sql`COALESCE(display_name, ${outcome.displayName ?? null})`,
+        connected_at: new Date(),
+        last_sync_at: new Date(),
+        provider_metadata: sql`provider_metadata || ${JSON.stringify({
+          lineLogin: {
+            kind: "done",
+            qrUrl: null,
+            pincode: null,
+            issuedAt: new Date().toISOString(),
+            error: null,
+          },
+        })}::jsonb`,
+        updated_at: new Date(),
+      })
+      .where("id", "=", target.channelAccountId)
+      .execute();
+    return;
+  }
+  await tenantDb
+    .updateTable("channel_accounts")
+    .set({
+      status: "error",
+      provider_status: "login_failed",
+      provider_metadata: sql`provider_metadata || ${JSON.stringify({
+        lineLogin: {
+          kind: "error",
+          qrUrl: null,
+          pincode: null,
+          issuedAt: new Date().toISOString(),
+          error: outcome.message,
+          code: outcome.code,
+        },
+      })}::jsonb`,
+      updated_at: new Date(),
+    })
+    .where("id", "=", target.channelAccountId)
+    .execute();
+}
+
+/** Called when LINE ends the session: the stored token is no longer usable. */
+async function markSignedOut(target: LineSessionTarget): Promise<void> {
+  const tenantDb = getTenantConnection(target.companyId);
+  await tenantDb
+    .updateTable("channel_accounts")
+    .set({
+      status: "error",
+      provider_status: "signed_out",
+      updated_at: new Date(),
+    })
+    .where("id", "=", target.channelAccountId)
+    .where("status", "!=", "disabled")
+    .execute();
+}
+
+function portsFor(target: LineSessionTarget) {
+  return {
+    storage: () => createLineStoragePort(target),
+    emitEvents: emitLineEvents,
+    storeMedia: storeLineMedia,
+    onLoginPrompt: (
+      promptTarget: LineSessionTarget,
+      prompt: LineLoginPrompt,
+    ) => {
+      void persistLoginPrompt(promptTarget, prompt).catch((error: unknown) => {
+        logger.warn(
+          {
+            err: formatError(error),
+            channelAccountId: target.channelAccountId,
+          },
+          "Could not persist a LINE login prompt",
+        );
+      });
+    },
+    onLoginResult: (
+      resultTarget: LineSessionTarget,
+      result:
+        | { ok: true; mid: string; displayName?: string }
+        | { ok: false; code: string; message: string },
+    ) => {
+      void markLoginSettled(resultTarget, result)
+        .then(() => {
+          if (result.ok) void backfill(target);
+        })
+        .catch((error: unknown) => {
+          logger.warn(
+            {
+              err: formatError(error),
+              channelAccountId: target.channelAccountId,
+            },
+            "Could not record the LINE login result",
+          );
+        });
+    },
+    log: (
+      level: "debug" | "info" | "warn" | "error",
+      message: string,
+      details?: Record<string, unknown>,
+    ) => {
+      logger[level](
+        { ...details, channelAccountId: target.channelAccountId },
+        message,
+      );
+    },
+  };
+}
+
+/**
+ * Import the last messages of every chat the account already had.
+ *
+ * The session does the paging - one listing, then one page per chat, spaced
+ * out - because that work belongs with the protocol. This only decides how
+ * much to ask for and records when the account was last synced.
+ */
+async function backfill(target: LineSessionTarget): Promise<void> {
+  const live = sessions.get(key(target));
+  if (!live) return;
+  const tenantDb = getTenantConnection(target.companyId);
+  const account = await tenantDb
+    .selectFrom("channel_accounts")
+    .select("last_sync_at")
+    .where("id", "=", target.channelAccountId)
+    .executeTakeFirst();
+  // A replica restart is not a reason to re-page 25 chats: the import is
+  // idempotent, but it is also 25 requests LINE did not ask for. Anything
+  // that arrived while nothing was listening is delivered by LINE's own
+  // stream on reconnect.
+  if (
+    account?.last_sync_at &&
+    Date.now() - account.last_sync_at.getTime() < BACKFILL_REFRESH_MS
+  ) {
+    return;
+  }
+  try {
+    const result = await live.session.backfill({
+      chatLimit: BACKFILL_CHAT_LIMIT,
+      count: BACKFILL_MESSAGES_PER_CHAT,
+      // Spaced out so a fresh connect stays unremarkable to LINE.
+      pauseMs: 250,
+    });
+    logger.info(
+      {
+        channelAccountId: target.channelAccountId,
+        chats: result.chats,
+        messages: result.messages,
+        failedChats: result.failedChats,
+      },
+      "LINE history imported",
+    );
+  } catch (error) {
+    logger.warn(
+      { err: formatError(error), channelAccountId: target.channelAccountId },
+      "LINE history import failed",
+    );
+  }
+  await tenantDb
+    .updateTable("channel_accounts")
+    .set({ last_sync_at: new Date(), updated_at: new Date() })
+    .where("id", "=", target.channelAccountId)
+    .execute();
+}
+
+/**
+ * Bring one account live on this replica, if the lease allows it.
+ *
+ * `login: "resume"` uses the stored token, which is the restart path;
+ * `login: "qr"` starts a fresh scan, which is the connect path.
+ */
+export async function startLineSession(
+  target: LineSessionTarget,
+  options: { login: "resume" | "qr" } = { login: "resume" },
+): Promise<{ started: boolean; reason?: string }> {
+  if (!linePersonalIsConfigured()) {
+    return { started: false, reason: "line_personal_disabled" };
+  }
+  const existing = sessions.get(key(target));
+  if (existing?.session.isListening) {
+    return { started: true };
+  }
+  if (!(await acquireLease(target))) {
+    return { started: false, reason: "lease_held_elsewhere" };
+  }
+  const session = new LineSession(target, portsFor(target));
+  sessions.set(key(target), { target, session, displayName: null });
+  try {
+    if (options.login === "qr") {
+      // Not awaited: the QR arrives through the prompt port, and the route
+      // answers as soon as the account row exists.
+      void session.startQrLogin().catch(async (error: unknown) => {
+        logger.warn(
+          {
+            err: formatError(error),
+            channelAccountId: target.channelAccountId,
+          },
+          "LINE QR login failed",
+        );
+        sessions.delete(key(target));
+        await releaseLease(target);
+      });
+      return { started: true };
+    }
+    await session.resume();
+    await backfill(target);
+    return { started: true };
+  } catch (error) {
+    logger.warn(
+      { err: formatError(error), channelAccountId: target.channelAccountId },
+      "LINE session could not resume",
+    );
+    sessions.delete(key(target));
+    await releaseLease(target);
+    await markSignedOut(target).catch(() => undefined);
+    return { started: false, reason: "resume_failed" };
+  }
+}
+
+export async function stopLineSession(
+  companyId: string,
+  channelAccountId: string,
+): Promise<void> {
+  const target = { companyId, channelAccountId };
+  const live = sessions.get(key(target));
+  sessions.delete(key(target));
+  await live?.session.stop();
+  await releaseLease(target);
+}
+
+/**
+ * Boot-time start: every connected account this deployment can carry.
+ *
+ * Only accounts the lease grants are listened to, so a two-replica deployment
+ * ends up with one session per account, and a replica that restarts reclaims
+ * the accounts the dead one let expire.
+ */
+export async function initializeLineSessions(): Promise<void> {
+  stopping = false;
+  if (!linePersonalIsConfigured()) return;
+  if (heartbeat) return;
+  heartbeat = setInterval(() => {
+    void renewAll();
+  }, HEARTBEAT_MS);
+  try {
+    await startConnectedAccounts();
+  } catch (error) {
+    logger.error({ err: formatError(error) }, "LINE session startup failed");
+  }
+}
+
+async function startConnectedAccounts(): Promise<void> {
+  const companies = await db
+    .selectFrom("companies")
+    .select("id")
+    .where("status", "=", "active")
+    .orderBy("id")
+    .execute();
+  for (const company of companies) {
+    const tenantDb = getTenantConnection(company.id);
+    if (!(await isChannelSpineTenantReady(tenantDb, company.id))) continue;
+    const accounts = await tenantDb
+      .selectFrom("channel_accounts")
+      .select(["id"])
+      .where("provider", "=", LINE_PERSONAL_PROVIDER)
+      .where("status", "=", "connected")
+      .where("archived_at", "is", null)
+      .execute();
+    for (const account of accounts) {
+      const result = await startLineSession({
+        companyId: company.id,
+        channelAccountId: account.id,
+      });
+      if (result.started) {
+        logger.info(
+          { companyId: company.id, channelAccountId: account.id },
+          "LINE session resumed",
+        );
+      }
+    }
+  }
+}
+
+async function renewAll(): Promise<void> {
+  for (const [sessionKey, live] of sessions) {
+    if (stopping) return;
+    try {
+      if (!live.session.isListening) {
+        // LINE ended the session (signed out elsewhere, or the token was
+        // rejected). Keeping the lease would make every other replica skip an
+        // account nobody is listening to.
+        sessions.delete(sessionKey);
+        await live.session.stop();
+        await releaseLease(live.target);
+        continue;
+      }
+      const renewed = await renewLease(live.target);
+      if (renewed) continue;
+      // Someone else holds the account now: stop before two sessions fight
+      // over one LINE registration.
+      logger.warn(
+        { channelAccountId: live.target.channelAccountId },
+        "LINE session lease was lost; stopping this replica's session",
+      );
+      sessions.delete(sessionKey);
+      await live.session.stop();
+    } catch (error) {
+      logger.warn(
+        {
+          err: formatError(error),
+          channelAccountId: live.target.channelAccountId,
+        },
+        "LINE session lease renewal failed",
+      );
+    }
+  }
+}
+
+export async function shutdownLineSessions(): Promise<void> {
+  stopping = true;
+  if (heartbeat) clearInterval(heartbeat);
+  heartbeat = null;
+  for (const [sessionKey, live] of sessions) {
+    sessions.delete(sessionKey);
+    try {
+      await live.session.stop();
+      await releaseLease(live.target);
+    } catch (error) {
+      logger.warn({ err: formatError(error) }, "LINE session shutdown failed");
+    }
+  }
+}
+
+/**
+ * The next page of a chat's older messages, fetched on demand.
+ *
+ * Returns how many messages were stored, so the route can tell the browser
+ * whether anything came back. The caller has already checked that this
+ * replica holds the session; a request that lands on the other replica is
+ * answered with "not available here" instead of silently doing nothing.
+ */
+export async function importLineHistoryPage(
+  target: LineSessionTarget,
+  chatMid: string,
+  options: { before: string; count?: number; requestGeneration?: number },
+): Promise<{ imported: number; exhausted: boolean }> {
+  const session = getLineSession(target.companyId, target.channelAccountId);
+  if (!session) throw new Error("line_session_not_ready");
+  const page = await session.loadOlderHistory(chatMid, {
+    before: options.before,
+    count: options.count ?? BACKFILL_MESSAGES_PER_CHAT,
+    requestGeneration: options.requestGeneration,
+  });
+  return { imported: page.messageCount, exhausted: page.exhausted };
+}

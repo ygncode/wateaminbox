@@ -14,6 +14,11 @@ export const PROVIDERS = [
   "meta_cloud",
   "telegram_bot",
   "line_messaging",
+  // A personal LINE account, linked the way LINE's own desktop client links:
+  // an unofficial client protocol, not the Messaging API above. Kept apart
+  // from `line_messaging` because the two connect differently, carry different
+  // capabilities, and one of them LINE does not support for third parties.
+  "line_personal",
   "viber_bot",
   "gmail",
   "microsoft_graph",
@@ -140,6 +145,13 @@ export interface MessageUpsertEventPayload {
   replyToExternalMessageId?: string;
   sentByUserId?: string;
   attachments?: NormalizedAttachment[];
+  /**
+   * Imported history rather than a live delivery: the messages existed before
+   * the workspace connected the account. They are stored and searchable, but
+   * they raise no unread counts, open no cases and send no push - an account
+   * connected today must not page a team about last month.
+   */
+  historySync?: boolean;
   providerMetadata?: Record<string, unknown>;
 }
 

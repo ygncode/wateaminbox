@@ -6,7 +6,13 @@ import { getTenantConnection } from "./tenant.service.js";
 
 export type ChannelCredentialKind =
   | "telegram_webhook_secret"
-  | "telegram_bot_token";
+  | "telegram_bot_token"
+  // A personal LINE session is not one secret but a bag of small values the
+  // client library reads and writes: the auth token, the refresh token, the
+  // message sequence counter and the Letter Sealing key material. Each is
+  // stored under its own kind and encrypted like any other credential, so a
+  // remembered session survives a restart without a scan.
+  | `line_personal:${string}`;
 
 interface EncryptedCredential {
   encryptedValue: Buffer;

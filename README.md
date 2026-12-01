@@ -96,6 +96,7 @@ Telegram runs through the Bun API as a webhook/HTTPS adapter. Linked-device What
 | `apps/web` | React 19, Vite, Tailwind CSS, TanStack Query |
 | `apps/api` | Hono API, channel ingress, normalized messaging services, and provider dispatch running on Bun |
 | `packages/adapter-telegram` | Telegram Bot normalization, capability contract, and outbound transport |
+| `packages/adapter-line-personal` | Personal LINE session (unofficial client protocol), normalization, and outbound transport |
 | `packages/database` | Kysely database client and migrations |
 | `packages/shared` | Shared types, including versioned channel and provider contracts |
 | `packages/ui` | Shared React components |

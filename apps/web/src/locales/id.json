@@ -1720,6 +1720,24 @@
       "webhookTakenOver": "Tidak menerima pesan: aplikasi lain mendaftarkan webhook-nya sendiri dengan token bot ini, jadi Telegram mengirim pesan ke sana. Buat bot tersendiri untuk aplikasi itu, lalu pilih Hubungkan ulang. Pesan yang dikirim selama itu tidak sampai ke sini.",
       "webhookMissing": "Tidak menerima pesan: webhook bot ini dihapus dari Telegram. Pilih Hubungkan ulang untuk menerima pesan lagi. Pesan yang dikirim selama itu tidak sampai ke sini."
     },
+    "line": {
+      "connectTitle": "Hubungkan akun LINE",
+      "connectHint": "Pindai kode dengan ponsel pemilik akun, lalu masukkan PIN yang ditampilkan. Tidak ada yang ditempel dan tidak ada kata sandi yang disimpan.",
+      "connected": "LINE terhubung",
+      "connectedBody": "{{name}} kini mengirim pesan ke kotak masuk ruang kerja ini.",
+      "done": "Selesai",
+      "connecting": "Menghubungkan",
+      "connect": "Hubungkan",
+      "scanTitle": "Pindai kode ini dengan LINE",
+      "scanHint": "Di ponsel: LINE, lalu Setelan, lalu login perangkat (kode QR), dan pindai layar ini.",
+      "pinTitle": "Masukkan PIN ini di ponsel",
+      "pinHint": "Ponsel memintanya tepat setelah pemindaian. PIN berlaku sekali.",
+      "restart": "Kode baru",
+      "preparing": "Menyiapkan kode",
+      "personalTitle": "Ini akun LINE pribadi",
+      "personalBody": "Akun ditautkan seperti aplikasi desktop LINE, bukan melalui Messaging API resmi. LINE tidak mendukung kotak masuk pihak ketiga lewat jalur itu, jadi hubungkan hanya akun milik Anda dan siap-siap menghubungkannya ulang sesekali.",
+      "signedOut": "Tidak menerima pesan: akun ini keluar di ponsel, atau LINE mengakhiri sesinya. Pilih Hubungkan ulang lalu pindai lagi."
+    },
     "archived": "Diarsipkan",
     "identityRetained": "Identitas dipertahankan untuk riwayat kotak masuk",
     "linkAgain": "Tautkan lagi",
@@ -1734,6 +1752,7 @@
     "unableToConnect": "Tidak dapat terhubung ke WhatsApp. Silakan coba lagi.",
     "telegramConnectFailed": "Bot tidak dapat dihubungkan",
     "yourTelegramBot": "Bot Telegram Anda",
+    "lineConnectFailed": "Tidak dapat menghubungkan akun LINE ini",
     "addConnectionButton": "Tambah koneksi"
   },
   "sla": {

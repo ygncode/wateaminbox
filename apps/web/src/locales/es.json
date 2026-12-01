@@ -1768,6 +1768,24 @@
       "webhookTakenOver": "No está recibiendo mensajes: otra aplicación registró su propio webhook con el token de este bot, así que Telegram envía los mensajes allí. Crea un bot propio para esa aplicación y luego elige Reconectar. Los mensajes enviados mientras tanto no llegan aquí.",
       "webhookMissing": "No está recibiendo mensajes: el webhook de este bot se eliminó de Telegram. Elige Reconectar para volver a recibir mensajes. Los mensajes enviados mientras tanto no llegan aquí."
     },
+    "line": {
+      "connectTitle": "Conectar una cuenta de LINE",
+      "connectHint": "Escanea el código con el teléfono dueño de la cuenta y luego escribe el PIN que muestra. No se pega nada ni se guarda ninguna contraseña.",
+      "connected": "LINE conectado",
+      "connectedBody": "{{name}} ya entrega mensajes en la bandeja de este espacio de trabajo.",
+      "done": "Listo",
+      "connecting": "Conectando",
+      "connect": "Conectar",
+      "scanTitle": "Escanea este código con LINE",
+      "scanHint": "En el teléfono: LINE, luego Ajustes, luego el acceso de dispositivos (código QR), y escanea esta pantalla.",
+      "pinTitle": "Escribe este PIN en el teléfono",
+      "pinHint": "El teléfono lo pide justo después del escaneo. Sirve una sola vez.",
+      "restart": "Código nuevo",
+      "preparing": "Preparando el código",
+      "personalTitle": "Esta es una cuenta personal de LINE",
+      "personalBody": "Se vincula como lo hace la aplicación de escritorio de LINE, no mediante la API oficial de mensajería. LINE no admite bandejas de terceros por esa vía, así que conecta solo una cuenta tuya y cuenta con reconectarla de vez en cuando.",
+      "signedOut": "No se reciben mensajes: esta cuenta se cerró sesión en el teléfono o LINE terminó la sesión. Elige Reconectar y escanea de nuevo."
+    },
     "archived": "Archivada",
     "identityRetained": "Identidad conservada para el historial de la bandeja",
     "linkAgain": "Vincular de nuevo",
@@ -1782,6 +1800,7 @@
     "unableToConnect": "No se pudo conectar con WhatsApp. Inténtalo de nuevo.",
     "telegramConnectFailed": "No se pudo conectar el bot",
     "yourTelegramBot": "Tu bot de Telegram",
+    "lineConnectFailed": "No se pudo conectar esta cuenta de LINE",
     "addConnectionButton": "Añadir conexión"
   },
   "sla": {

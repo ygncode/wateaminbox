@@ -1,14 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  connectLinePersonal,
   connectTelegramBot,
   disconnectChannelAccount,
-  purgeChannelAccount,
   getChannelAccountCapabilities,
   getChannelAccounts,
   getChannelProviderAvailability,
+  getLineLoginStatus,
   pauseChannelAccount,
+  purgeChannelAccount,
   renameChannelAccount,
+  restartLineLogin,
   resumeChannelAccount,
 } from "@/lib/api/channel-accounts";
 import { queryKeys } from "./query-keys";
@@ -54,6 +57,52 @@ export function useConnectTelegramBot() {
       });
     },
   });
+}
+
+export function useConnectLinePersonal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: connectLinePersonal,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.channelAccounts.all,
+      });
+    },
+  });
+}
+
+/**
+ * Follow a LINE login attempt.
+ *
+ * Polled rather than pushed: the QR and the PIN are things the operator acts
+ * on within a minute or two, and one request every two seconds while the
+ * dialog is open costs less than a realtime subscription that would outlive
+ * it.
+ */
+export function useLineLoginStatus(
+  channelAccountId: string | null,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.channelAccounts.list({
+      view: "line-login",
+      id: channelAccountId ?? "",
+    }),
+    queryFn: () => getLineLoginStatus(channelAccountId!),
+    enabled: Boolean(channelAccountId) && enabled,
+    retry: false,
+    staleTime: 0,
+    // A settled attempt cannot change on its own: the account is either in the
+    // inbox or waiting for a human.
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "connected" || status === "error" ? false : 2_000;
+    },
+  });
+}
+
+export function useRestartLineLogin() {
+  return useMutation({ mutationFn: restartLineLogin });
 }
 
 export function useRenameChannelAccount() {

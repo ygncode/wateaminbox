@@ -168,6 +168,10 @@ export const env = {
     "CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION",
     "",
   ),
+  // Personal LINE accounts sign in over LINE's client protocol, which LINE
+  // does not support for third-party inboxes. Off unless a host says so, so
+  // the capability cannot be reached by accident on a normal deployment.
+  LINE_PERSONAL_ENABLED: getEnvBoolean("LINE_PERSONAL_ENABLED", false),
 
   // Centrifugo realtime transport
   CENTRIFUGO_API_URL: getEnv(

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { LINE_PERSONAL_PROVIDER } from "@wateaminbox/adapter-line-personal";
 import {
   configureTelegramWebhook,
   getTelegramBotIdentity,
@@ -6,8 +7,9 @@ import {
 } from "@wateaminbox/adapter-telegram";
 import { db, type TenantDatabase } from "@wateaminbox/database";
 import { isChannel, isChannelProvider } from "@wateaminbox/shared";
+import type { Context } from "hono";
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type Kysely, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { resolveAdapterCapabilities } from "../channel-spine/application/adapter-registry.js";
 import { channelAdapterRegistry } from "../channel-spine/registry.js";
@@ -36,6 +38,11 @@ import {
 } from "../services/channel-spine-authority.service.js";
 import { isChannelSpineTenantReady } from "../services/channel-spine-readiness.service.js";
 import { countUsedConnectionSlots } from "../services/connection-quota.service.js";
+import {
+  linePersonalIsConfigured,
+  startLineSession,
+  stopLineSession,
+} from "../services/line-session.service.js";
 import { getMaxConnections } from "../services/whatsapp/connection.js";
 
 const logger = createLogger("ChannelAccounts");
@@ -160,6 +167,29 @@ channelAccountRoutes.get("/providers", async (c) => {
             : !canStoreSecrets
               ? "This server has no channel credential encryption key configured"
               : null,
+    },
+    {
+      channel: "line" as const,
+      provider: LINE_PERSONAL_PROVIDER,
+      available:
+        linePersonalIsConfigured() &&
+        neutralWrites &&
+        isChannelProviderEnabled(authority, LINE_PERSONAL_PROVIDER) &&
+        storageReady &&
+        canStoreSecrets,
+      // Connected by scanning a code with the phone that owns the account, so
+      // it needs a live session on this server, not just a stored secret.
+      unavailableReason: !linePersonalIsConfigured()
+        ? "Personal LINE accounts are not enabled on this server"
+        : !neutralWrites
+          ? "LINE is not available for this workspace yet"
+          : !isChannelProviderEnabled(authority, LINE_PERSONAL_PROVIDER)
+            ? "Personal LINE is not enabled for this workspace"
+            : !storageReady
+              ? "Channel storage indexes are not ready"
+              : !canStoreSecrets
+                ? "This server has no channel credential encryption key configured"
+                : null,
     },
   ];
   return successData(c, providers);
@@ -426,6 +456,9 @@ channelAccountRoutes.post("/:id/disconnect", async (c) => {
     .where("id", "=", c.req.param("id"))
     .executeTakeFirst();
   if (!account || account.archived_at) return notFound(c, "Channel account");
+  if (account.provider === LINE_PERSONAL_PROVIDER) {
+    return pauseLineAccount(c, tenantDb, companyId, account.id, account.status);
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific disconnect flow" }, 400);
   }
@@ -511,6 +544,9 @@ channelAccountRoutes.post("/:id/resume", async (c) => {
     .where("id", "=", c.req.param("id"))
     .executeTakeFirst();
   if (!account || account.archived_at) return notFound(c, "Channel account");
+  if (account.provider === LINE_PERSONAL_PROVIDER) {
+    return resumeLineAccount(c, tenantDb, companyId, account.id);
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific connect flow" }, 400);
   }
@@ -719,6 +755,9 @@ channelAccountRoutes.delete("/:id", async (c) => {
     .where("id", "=", c.req.param("id"))
     .executeTakeFirst();
   if (!account || account.archived_at) return notFound(c, "Channel account");
+  if (account.provider === LINE_PERSONAL_PROVIDER) {
+    return unlinkLineAccount(c, tenantDb, companyId, account.id);
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific disconnect flow" }, 400);
   }
@@ -883,3 +922,132 @@ channelAccountRoutes.get("/:id/capabilities", async (c) => {
   c.header("Vary", "X-Company-Id");
   return successData(c, capabilities);
 });
+
+/**
+ * Pause a personal LINE account.
+ *
+ * Stopping the session is the whole operation: no provider call is needed
+ * because LINE is told nothing when a device simply stops listening, and the
+ * credentials stay encrypted at rest so resuming does not cost another scan.
+ * Doing it in this order - stop, then mark - means a crash in between leaves
+ * the account reading "connected" while its session is gone, which the resume
+ * path repairs, rather than the reverse.
+ */
+async function pauseLineAccount(
+  c: Context,
+  tenantDb: Kysely<TenantDatabase>,
+  companyId: string,
+  accountId: string,
+  status: string,
+) {
+  if (status === "disabled") {
+    return conflict(c, "Channel account is already disconnected");
+  }
+  await stopLineSession(companyId, accountId);
+  await tenantDb
+    .updateTable("channel_accounts")
+    .set({
+      status: "disabled",
+      provider_status: null,
+      connected_at: null,
+      updated_at: new Date(),
+    })
+    .where("id", "=", accountId)
+    .execute();
+  return c.json({ success: true });
+}
+
+/**
+ * Resume a paused personal LINE account from its stored session.
+ *
+ * The stored auth token is what makes this possible without the phone. When
+ * LINE has invalidated it - signed in elsewhere, revoked, or rotated longer
+ * ago than the token lives - there is nothing left to resume with, and the
+ * only honest answer is to send the operator back to a QR scan.
+ */
+async function resumeLineAccount(
+  c: Context,
+  tenantDb: Kysely<TenantDatabase>,
+  companyId: string,
+  accountId: string,
+) {
+  if (!linePersonalIsConfigured()) {
+    return notFound(c, "Personal LINE accounts are not enabled on this server");
+  }
+  const authority = await getChannelSpineWorkspaceAuthority(companyId);
+  if (
+    authority.writeAuthority !== "neutral" ||
+    !isChannelProviderEnabled(authority, LINE_PERSONAL_PROVIDER)
+  ) {
+    return notFound(c, "Personal LINE is not enabled for this workspace");
+  }
+  return resumeLineAccountAfterChecks(c, tenantDb, companyId, accountId);
+}
+
+async function resumeLineAccountAfterChecks(
+  c: Context,
+  tenantDb: Kysely<TenantDatabase>,
+  companyId: string,
+  accountId: string,
+) {
+  const started = await startLineSession(
+    { companyId, channelAccountId: accountId },
+    { login: "resume" },
+  );
+  if (!started.started) {
+    if (started.reason === "lease_held_elsewhere") {
+      // Another replica is listening to it. That is success from the
+      // workspace's point of view: the account is live, not paused.
+      await tenantDb
+        .updateTable("channel_accounts")
+        .set({
+          status: "connected",
+          provider_status: null,
+          connected_at: sql`COALESCE(connected_at, now())`,
+          updated_at: new Date(),
+        })
+        .where("id", "=", accountId)
+        .execute();
+      return c.json({ success: true });
+    }
+    return c.json(
+      {
+        error:
+          "The saved LINE session is no longer valid. Unlink this account and connect it again with a QR scan.",
+      },
+      409,
+    );
+  }
+  return c.json({ success: true });
+}
+
+/**
+ * Unlink a personal LINE account.
+ *
+ * Stopping the session first is what makes the removal honest: an account
+ * marked archived while a process still listens to it would keep importing
+ * messages into a thread nothing can reach.
+ */
+async function unlinkLineAccount(
+  c: Context,
+  tenantDb: Kysely<TenantDatabase>,
+  companyId: string,
+  accountId: string,
+) {
+  await stopLineSession(companyId, accountId);
+  await tenantDb
+    .updateTable("channel_accounts")
+    .set({
+      status: "archived",
+      provider_status: null,
+      archived_at: new Date(),
+      updated_at: new Date(),
+    })
+    .where("id", "=", accountId)
+    .execute();
+  await tenantDb
+    .deleteFrom("channel_account_credentials")
+    .where("channel_account_id", "=", accountId)
+    .execute();
+  return c.json({ success: true });
+}

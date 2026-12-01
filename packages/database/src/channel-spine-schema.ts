@@ -84,6 +84,18 @@ export async function ensureChannelSpineTenantSchema<Database>(
       CHECK (length(trim(key_version)) > 0)
     )`.execute(db);
 
+    // One row per personal LINE account at most: the replica that holds it is
+    // the only one allowed to keep a session open, and the expiry is what
+    // releases it from a replica that died.
+    await sql`CREATE TABLE IF NOT EXISTS ${table("line_session_leases")} (
+      channel_account_id UUID PRIMARY KEY REFERENCES ${table("channel_accounts")}(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL,
+      acquired_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      CHECK (length(trim(owner_id)) > 0)
+    )`.execute(db);
+
     await sql`CREATE TABLE IF NOT EXISTS ${table("contact_endpoints")} (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       contact_id UUID REFERENCES ${table("contacts")}(id) ON DELETE SET NULL,

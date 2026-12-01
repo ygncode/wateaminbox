@@ -28,12 +28,12 @@ const AVAILABLE: ChannelProviderAvailability[] = [
 ];
 
 describe("channel catalog", () => {
-  test("offers every channel the spine models, with the two built adapters live", () => {
+  test("offers every channel the spine models, with the built adapters live", () => {
     expect(
       CHANNEL_CATALOG.filter((candidate) => candidate.implemented).map(
         (candidate) => candidate.provider,
       ),
-    ).toEqual(["whatsapp_linked_device", "telegram_bot"]);
+    ).toEqual(["whatsapp_linked_device", "telegram_bot", "line_personal"]);
     // A placeholder must never claim a provider, or the picker would try to
     // start a connect flow that does not exist.
     expect(
@@ -46,6 +46,11 @@ describe("channel catalog", () => {
   test("matches a connected account to its brand, by provider then channel", () => {
     expect(catalogEntryForAccount("telegram", "telegram_bot")?.name).toBe(
       "Telegram Bot",
+    );
+    // LINE holds a personal entry and an official-API placeholder, so the
+    // provider has to win over the channel for the tile to read correctly.
+    expect(catalogEntryForAccount("line", "line_personal")?.name).toBe(
+      "LINE",
     );
     expect(
       catalogEntryForAccount("whatsapp", "whatsapp_linked_device")?.name,
@@ -126,6 +131,7 @@ describe("inbox account marks", () => {
       catalogEntryForAccount("whatsapp", "whatsapp_linked_device"),
     ).toBeDefined();
     expect(catalogEntryForAccount("telegram", "telegram_bot")).toBeDefined();
+    expect(catalogEntryForAccount("line", "line_personal")).toBeDefined();
     for (const entry of CHANNEL_CATALOG) {
       expect(typeof entry.Mark).toBe("function");
       expect(entry.tileClassName.length).toBeGreaterThan(0);

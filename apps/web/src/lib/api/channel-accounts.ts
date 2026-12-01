@@ -78,6 +78,58 @@ export function connectTelegramBot(input: {
   return api.post<ChannelAccount>("/channel-accounts/telegram-bot", input);
 }
 
+/**
+ * Where a LINE login attempt has got to.
+ *
+ * The QR and the PIN are held server-side because LINE issues them to the
+ * process holding the connection, and any replica may answer this route. Each
+ * step is single-use, so a stale value is worse than none: the dialog only
+ * renders whatever the newest response says.
+ */
+export interface LineLoginStatus {
+  status: "pending" | "qr" | "pin" | "connected" | "error";
+  /** The URL a phone scans, while `status` is `qr`. */
+  qrUrl: string | null;
+  /** When that URL was issued, so the dialog can show it ageing. */
+  qrIssuedAt: string | null;
+  /** The PIN the phone asks for after the scan. */
+  pincode: string | null;
+  /** Server sentences, already fit to show. */
+  error: string | null;
+  displayName: string | null;
+}
+
+/**
+ * Start a personal LINE login.
+ *
+ * Unlike Telegram there is no credential to paste: the account is signed in
+ * by scanning a QR with the phone that owns it, so the connect call only
+ * creates the account and begins the attempt.
+ */
+export function connectLinePersonal(input: {
+  displayName?: string;
+}): Promise<ChannelAccount> {
+  return api.post<ChannelAccount>("/channel-accounts/line-personal", input);
+}
+
+export function getLineLoginStatus(
+  channelAccountId: string,
+): Promise<LineLoginStatus> {
+  return api.get<LineLoginStatus>(
+    `/channel-accounts/${encodeURIComponent(channelAccountId)}/line-login`,
+  );
+}
+
+/** Abandon the current QR and ask LINE for a fresh one. */
+export function restartLineLogin(
+  channelAccountId: string,
+): Promise<LineLoginStatus> {
+  return api.post<LineLoginStatus>(
+    `/channel-accounts/${encodeURIComponent(channelAccountId)}/line-login/restart`,
+    {},
+  );
+}
+
 export function renameChannelAccount(
   channelAccountId: string,
   displayName: string,

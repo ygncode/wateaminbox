@@ -1744,6 +1744,24 @@
       "webhookTakenOver": "Not receiving messages: another app registered its own webhook with this bot's token, so Telegram sends the messages there. Give that app its own bot, then choose Reconnect. Messages sent in the meantime are not delivered here.",
       "webhookMissing": "Not receiving messages: this bot's webhook was removed from Telegram. Choose Reconnect to receive messages again. Messages sent in the meantime are not delivered here."
     },
+    "line": {
+      "connectTitle": "Connect a LINE account",
+      "connectHint": "Scan the code with the phone that owns the account, then type the PIN it shows. Nothing is pasted and no password is stored.",
+      "connected": "LINE connected",
+      "connectedBody": "{{name}} is now delivering messages into this workspace inbox.",
+      "done": "Done",
+      "connecting": "Connecting",
+      "connect": "Connect",
+      "scanTitle": "Scan this code with LINE",
+      "scanHint": "On the phone: LINE, then Settings, then the device login (QR code) entry, and scan this screen.",
+      "pinTitle": "Type this PIN on the phone",
+      "pinHint": "The phone asks for it right after the scan. It works once.",
+      "restart": "New code",
+      "preparing": "Preparing the code",
+      "personalTitle": "This is a personal LINE account",
+      "personalBody": "It is linked the way LINE's own desktop app links, not through the official Messaging API. LINE does not support third-party inboxes on that path, so connect only an account you own and expect to reconnect it occasionally.",
+      "signedOut": "Not receiving messages: this account was signed out on the phone, or LINE ended the session. Choose Reconnect and scan again."
+    },
     "archived": "Archived",
     "identityRetained": "Identity retained for historical inbox",
     "linkAgain": "Link again",
@@ -1758,6 +1776,7 @@
     "unableToConnect": "Unable to connect to WhatsApp. Please try again.",
     "telegramConnectFailed": "Could not connect the bot",
     "yourTelegramBot": "Your Telegram bot",
+    "lineConnectFailed": "Could not connect this LINE account",
     "addConnectionButton": "Add connection"
   },
   "sla": {

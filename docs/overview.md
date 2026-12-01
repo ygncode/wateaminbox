@@ -29,6 +29,7 @@ WhatsApp Cloud API, email, Messenger, and Instagram are planned adapter families
 | `apps/web` | React inbox and administration UI |
 | `apps/api` | Hono REST API, auth, channel ingress/dispatch, business services, NATS consumers, Centrifugo publishing |
 | `packages/adapter-telegram` | Telegram Bot normalization, capabilities, and outbound transport |
+| `packages/adapter-line-personal` | Personal LINE session, normalization, and outbound transport |
 | `packages/database` | Kysely types, clients, and migrations |
 | `packages/shared` | Shared TypeScript types, including channel/provider contracts |
 | `packages/ui` | Shared React primitives |

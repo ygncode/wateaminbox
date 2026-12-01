@@ -9,6 +9,9 @@
  *   bun run apps/api/src/scripts/set-channel-spine-flags.ts \
  *     --company <uuid> --dual-write --shadow --reads --authority neutral \
  *     --providers telegram_bot
+ *   bun run apps/api/src/scripts/set-channel-spine-flags.ts \
+ *     --company <uuid> --dual-write --reads --authority neutral \
+ *     --providers line_personal
  *
  * `--all` applies the same settings to every active workspace, and `--dry-run`
  * prints what would change without writing. A staged rollout is still the

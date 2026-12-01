@@ -482,7 +482,18 @@ async function applyMessageUpsert(
       )
       .execute();
   }
-  if (!existing && payload.direction === "inbound" && !silenced) {
+  // Imported history is not news: it is what the account already had before
+  // it was connected. It is stored, searchable and listed in its chat, but it
+  // raises no unread count, opens no case, and wakes nobody. Without this,
+  // connecting an account with a year of LINE messages would page the team
+  // about all of it at once.
+  const historySync = payload.historySync === true;
+  if (
+    !existing &&
+    payload.direction === "inbound" &&
+    !silenced &&
+    !historySync
+  ) {
     const conversation = await trx
       .selectFrom("conversations")
       .select("kind")
@@ -540,8 +551,8 @@ async function applyMessageUpsert(
     conversationId,
     messageId,
     // A muted person's message still refreshes open screens, but raises no
-    // push notification.
-    silenced ? ["realtime"] : ["realtime", "push"],
+    // push notification, and neither does a backfilled one.
+    silenced || historySync ? ["realtime"] : ["realtime", "push"],
   );
   return { conversationId, messageId };
 }

@@ -25,6 +25,10 @@
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts"]
     },
+    "packages/adapter-line-personal": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
     "packages/shared": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts"]

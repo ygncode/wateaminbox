@@ -18,6 +18,7 @@ import { groupRoutes } from "./groups/index.js";
 import { healthRoutes } from "./health.js";
 import { inboxRoutes } from "./inbox/index.js";
 import { labelRoutes } from "./labels.js";
+import { linePersonalAccountRoutes } from "./line-personal-accounts.js";
 import { mcpRoutes } from "./mcp/index.js";
 import { mediaRoutes } from "./media.js";
 import { messageRoutes } from "./messages/index.js";
@@ -49,6 +50,9 @@ routes.route("/invitations", invitationRoutes);
 // WhatsApp compatibility and channel-neutral account routes
 routes.route("/whatsapp", whatsappRoutes);
 routes.route("/channel-accounts", channelAccountRoutes);
+// A personal LINE login is a QR issued to a live connection, not a credential
+// submission, so its routes live apart from the ones that take a secret.
+routes.route("/channel-accounts", linePersonalAccountRoutes);
 
 // Contact routes
 routes.route("/contacts", contactRoutes);

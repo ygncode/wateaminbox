@@ -11,10 +11,6 @@ import {
   shutdownAbandonedPairingSessions,
 } from "./services/abandoned-pairing-session.service.js";
 import {
-  initializeTelegramWebhookWatch,
-  shutdownTelegramWebhookWatch,
-} from "./services/telegram-webhook-watch.service.js";
-import {
   initializeChannelAttachmentFetch,
   shutdownChannelAttachmentFetch,
 } from "./services/channel-attachment-fetch.service.js";
@@ -51,6 +47,10 @@ import {
   shutdownConnectionPurgeCleanup,
 } from "./services/connection-purge-cleanup.service.js";
 import {
+  initializeLineSessions,
+  shutdownLineSessions,
+} from "./services/line-session.service.js";
+import {
   initializeMessageCleanup,
   shutdownMessageCleanup,
 } from "./services/message-cleanup.service.js";
@@ -66,6 +66,10 @@ import {
   initializeScheduledMessages,
   shutdownScheduledMessages,
 } from "./services/scheduled-message.service.js";
+import {
+  initializeTelegramWebhookWatch,
+  shutdownTelegramWebhookWatch,
+} from "./services/telegram-webhook-watch.service.js";
 import { shutdownTenantConnections } from "./services/tenant.service.js";
 
 const logger = createLogger("Startup");
@@ -118,6 +122,10 @@ if (!isTestEnvironment) {
   initializeAbandonedPairingSessions();
   initializeTelegramWebhookWatch();
   initializeChannelSpineReconciler();
+  // Personal LINE accounts are listened to rather than pushed to, so the
+  // session has to exist in this process. It claims each account with a
+  // lease first, which is what keeps two replicas from both listening.
+  void initializeLineSessions();
 
   logger.info(
     { port },
@@ -166,6 +174,7 @@ function shutdownSteps(): ShutdownStep[] {
       run: shutdownAbandonedPairingSessions,
     },
     { name: "telegram-webhook-watch", run: shutdownTelegramWebhookWatch },
+    { name: "line-sessions", run: shutdownLineSessions },
     { name: "channel-outbound", run: shutdownChannelOutbound },
     { name: "channel-event-retry", run: shutdownChannelEventRetry },
     {

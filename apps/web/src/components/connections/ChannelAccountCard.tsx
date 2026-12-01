@@ -66,7 +66,15 @@ export function ChannelAccountCard({
     account.status === "error" &&
     (account.providerStatus === "webhook_taken_over" ||
       account.providerStatus === "webhook_missing");
-  const canResume = isPaused || webhookLost;
+  // LINE signs a device out when the account is opened somewhere else, when
+  // the session is revoked from the phone, or when LINE ends the connection.
+  // The stored credential is then dead and only a scan brings the account
+  // back, but the row would otherwise read as a generic error.
+  const lineSignedOut =
+    account.provider === "line_personal" &&
+    account.status === "error" &&
+    account.providerStatus === "signed_out";
+  const canResume = isPaused || webhookLost || lineSignedOut;
   const isBusy = isPausing || isResuming;
   const name = account.displayName?.trim() || entry?.name || account.channel;
   const [showMenu, setShowMenu] = useState(false);
@@ -178,11 +186,14 @@ export function ChannelAccountCard({
                 : ""}
           </p>
           {/* A provider status is the only clue when a webhook half-registered. */}
-          {account.providerStatus && !isLive && !webhookLost && (
-            <p className="truncate text-xs text-warning">
-              {account.providerStatus.split("_").join(" ")}
-            </p>
-          )}
+          {account.providerStatus &&
+            !isLive &&
+            !webhookLost &&
+            !lineSignedOut && (
+              <p className="truncate text-xs text-warning">
+                {account.providerStatus.split("_").join(" ")}
+              </p>
+            )}
         </div>
 
         {/*
@@ -245,7 +256,7 @@ export function ChannelAccountCard({
                     ) : (
                       <Power className="h-4 w-4" />
                     )}
-                    {webhookLost
+                    {webhookLost || lineSignedOut
                       ? t("connections.reconnect", "Reconnect")
                       : t("connections.resume", "Resume")}
                   </button>
@@ -293,6 +304,12 @@ export function ChannelAccountCard({
           {account.providerStatus === "webhook_taken_over"
             ? t("connections.telegram.webhookTakenOver")
             : t("connections.telegram.webhookMissing")}
+        </p>
+      )}
+
+      {lineSignedOut && (
+        <p className="border-t border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs leading-5 text-warning">
+          {t("connections.line.signedOut")}
         </p>
       )}
 
