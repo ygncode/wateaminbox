@@ -943,7 +943,7 @@ async function pauseLineAccount(
   if (status === "disabled") {
     return conflict(c, "Channel account is already disconnected");
   }
-  await stopLineSession(companyId, accountId);
+  await stopLineSession(companyId, accountId, { logout: true });
   await tenantDb
     .updateTable("channel_accounts")
     .set({
@@ -1034,7 +1034,7 @@ async function unlinkLineAccount(
   companyId: string,
   accountId: string,
 ) {
-  await stopLineSession(companyId, accountId);
+  await stopLineSession(companyId, accountId, { logout: true });
   await tenantDb
     .updateTable("channel_accounts")
     .set({

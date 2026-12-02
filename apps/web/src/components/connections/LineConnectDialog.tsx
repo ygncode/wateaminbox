@@ -32,6 +32,14 @@ interface LineConnectDialogProps {
   error: string | null;
   /** Set once LINE reports the account signed in. */
   connectedName: string | null;
+  /**
+   * Whether an account row already exists for this attempt.
+   *
+   * Starting over means a *new code on that account*, never a new account: a
+   * second row for the same phone is a second device registration, and it
+   * splits the imported history across two accounts.
+   */
+  hasAccount: boolean;
   onStart: () => void;
   onRestart: () => void;
   onCancel: () => void;
@@ -43,6 +51,7 @@ export function LineConnectDialog({
   isRestarting,
   error,
   connectedName,
+  hasAccount,
   onStart,
   onRestart,
   onCancel,
@@ -184,7 +193,7 @@ export function LineConnectDialog({
               <Button type="button" variant="outline" onClick={onCancel}>
                 {t("common.cancel")}
               </Button>
-              {step === "qr" || step === "pin" ? (
+              {hasAccount ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -207,10 +216,10 @@ export function LineConnectDialog({
                 <Button
                   type="button"
                   onClick={onStart}
-                  disabled={isStarting || step === "pending"}
+                  disabled={isStarting}
                   className="bg-primary hover:bg-primary-hover"
                 >
-                  {isStarting || step === "pending" ? (
+                  {isStarting ? (
                     <>
                       <Loader2 className="me-2 h-4 w-4 animate-spin" />
                       {t("connections.line.connecting")}

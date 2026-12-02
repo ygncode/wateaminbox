@@ -4,6 +4,7 @@ import {
   MoreVertical,
   Power,
   PowerOff,
+  QrCode,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -25,6 +26,8 @@ interface ChannelAccountCardProps {
   isRenaming: boolean;
   onPause: () => void;
   onResume: () => void;
+  /** Open the pending LINE login QR for an account that is mid-connect. */
+  onShowQr?: () => void;
   isPausing: boolean;
   isResuming: boolean;
 }
@@ -40,6 +43,19 @@ const STATUS_LABEL: Record<string, string> = {
   archived: "Archived",
 };
 
+/**
+ * What a LINE login is waiting for, in words.
+ *
+ * `qr pending` is the server's own vocabulary and reads as a stuck job; the
+ * account is in fact holding a code nobody has scanned yet.
+ */
+const LINE_LOGIN_STATUS: Record<string, string> = {
+  qr_pending: "Waiting for the QR code to be scanned",
+  pin_pending: "Waiting for the PIN to be entered on the phone",
+  login_pending: "Starting a LINE login",
+  signed_out: "Signed out - reconnect to scan again",
+};
+
 export function ChannelAccountCard({
   account,
   onDisconnect,
@@ -50,6 +66,7 @@ export function ChannelAccountCard({
   isRenaming,
   onPause,
   onResume,
+  onShowQr,
   isPausing,
   isResuming,
 }: ChannelAccountCardProps) {
@@ -75,6 +92,11 @@ export function ChannelAccountCard({
     account.status === "error" &&
     account.providerStatus === "signed_out";
   const canResume = isPaused || webhookLost || lineSignedOut;
+  // A LINE login that is waiting for a scan has a live QR on the server and
+  // nothing on screen: the dialog is the only place it is shown, and closing
+  // it left the account stuck in "qr pending" with no way back to the code.
+  const lineConnecting =
+    account.provider === "line_personal" && account.status === "connecting";
   const isBusy = isPausing || isResuming;
   const name = account.displayName?.trim() || entry?.name || account.channel;
   const [showMenu, setShowMenu] = useState(false);
@@ -191,7 +213,8 @@ export function ChannelAccountCard({
             !webhookLost &&
             !lineSignedOut && (
               <p className="truncate text-xs text-warning">
-                {account.providerStatus.split("_").join(" ")}
+                {LINE_LOGIN_STATUS[account.providerStatus] ??
+                  account.providerStatus.split("_").join(" ")}
               </p>
             )}
         </div>
@@ -241,6 +264,19 @@ export function ChannelAccountCard({
                   <Edit2 className="h-4 w-4 text-fg-subtle" />
                   {t("connections.rename", "Rename")}
                 </button>
+                {lineConnecting && onShowQr && (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-start text-sm text-accent transition-colors hover:bg-accent-soft"
+                    onClick={() => {
+                      onShowQr();
+                      setShowMenu(false);
+                    }}
+                  >
+                    <QrCode className="h-4 w-4" />
+                    {t("connections.viewQrCode", "View QR code")}
+                  </button>
+                )}
                 {canResume ? (
                   <button
                     type="button"

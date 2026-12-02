@@ -297,6 +297,28 @@ function documentDownloadOverrides(
 /**
  * Build metadata object from database row
  */
+/**
+ * Whether the message has media that exists but has not been downloaded.
+ *
+ * A WhatsApp row can be fetched while it still holds its direct path. A row
+ * of any other channel has no such path: its media is fetched through its
+ * attachment, and it stays "not downloaded" through the request and through a
+ * failure that can be retried, so the bubble never claims the image is gone
+ * while it can still be had.
+ */
+function isMediaPending(msg: MessageDbRow): boolean {
+  if (msg.media_direct_path !== null) {
+    return msg.media_download_status === "pending";
+  }
+  return (
+    msg.whatsapp_connection_id === null &&
+    msg.media_url === null &&
+    (msg.media_download_status === "pending" ||
+      msg.media_download_status === "downloading" ||
+      msg.media_download_status === "failed")
+  );
+}
+
 export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
   const contactCards = normalizeStoredContactCards(msg.metadata?.contactCards);
   return {
@@ -310,8 +332,7 @@ export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
     fileName:
       readStoredFileName(msg.metadata) ?? fileNameFromMediaKey(msg.media_url),
     fileSize: msg.media_size,
-    mediaPending:
-      msg.media_download_status === "pending" && msg.media_direct_path !== null,
+    mediaPending: isMediaPending(msg),
     mediaDownloadStatus: msg.media_download_status,
     mediaAlbumId: optionalAlbumString(msg.metadata, "mediaAlbumId"),
     mediaAlbumIndex: optionalAlbumInteger(msg.metadata, "mediaAlbumIndex"),

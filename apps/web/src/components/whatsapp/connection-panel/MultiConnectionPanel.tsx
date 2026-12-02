@@ -474,6 +474,7 @@ export function MultiConnectionPanel({
               ? lineLogin.data.displayName
               : null)
           }
+          hasAccount={Boolean(lineAccountId)}
           onStart={() => {
             connectLine.mutate(
               {},
@@ -581,6 +582,15 @@ export function MultiConnectionPanel({
                   onSettled: () => setPausingAccountId(null),
                 });
               }}
+              onShowQr={
+                account.provider === "line_personal"
+                  ? () => {
+                      connectLine.reset();
+                      setLineAccountId(account.id);
+                      setLineOpen(true);
+                    }
+                  : undefined
+              }
               onResume={() => {
                 // A LINE account whose session LINE ended cannot be resumed
                 // from the stored token - only a new scan brings it back - so

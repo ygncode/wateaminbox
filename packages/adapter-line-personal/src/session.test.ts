@@ -3,6 +3,7 @@ import type { NormalizedChannelEvent } from "@wateaminbox/shared";
 import type { LineRawMessage } from "./normalize";
 import {
   errorMessage,
+  LINE_MEDIA_EXPIRED,
   type LineClientLike,
   type LineLoginPrompt,
   type LineLoginResult,
@@ -13,6 +14,7 @@ import {
   type LineSessionPorts,
   type LineSessionTarget,
   type LineStoragePort,
+  type LineStoredMedia,
 } from "./session";
 
 // Nothing in this file reaches LINE. The session is driven through a fake
@@ -88,6 +90,11 @@ class FakeClient implements LineClientLike {
   decrypt: (message: LineRawMessage) => Promise<unknown> = async (message) =>
     message;
   download: LineClientLike["obs"]["downloadMediaByE2EE"] = async () => null;
+  /** The download of an image that is not sealed, by message id alone. */
+  plainDownload: LineClientLike["obs"]["downloadMessageData"] = async () => {
+    throw new Error("no plain download was expected");
+  };
+  readonly plainDownloads: string[] = [];
 
   on(event: string, listener: (...args: never[]) => void): unknown {
     const list = this.listeners.get(event) ?? [];
@@ -161,6 +168,10 @@ class FakeClient implements LineClientLike {
       return { objId: "object-1" };
     },
     downloadMediaByE2EE: (message) => this.download(message),
+    downloadMessageData: (options) => {
+      this.plainDownloads.push(options.messageId);
+      return this.plainDownload(options);
+    },
   };
 
   push = {
@@ -192,6 +203,8 @@ function harness(options: { storedToken?: string } = {}) {
   const runtimes: LineRuntime[] = [];
   const emitted: NormalizedChannelEvent[][] = [];
   const stored: LineMediaInput[] = [];
+  /** Media a previous import already stored, by message id. */
+  const held = new Map<string, LineStoredMedia>();
   const prompts: LineLoginPrompt[] = [];
   const results: LineLoginResult[] = [];
   const logs: Array<{ level: string; message: string; details?: unknown }> = [];
@@ -206,6 +219,13 @@ function harness(options: { storedToken?: string } = {}) {
       stored.push(media);
       return { storageUri: `s3://media/${stored.length}` };
     },
+    storedMedia: async (_target, messageIds) =>
+      new Map(
+        messageIds.flatMap((id) => {
+          const media = held.get(id);
+          return media ? [[id, media] as const] : [];
+        }),
+      ),
     onLoginPrompt: (_target, prompt) => {
       prompts.push(prompt);
     },
@@ -242,6 +262,7 @@ function harness(options: { storedToken?: string } = {}) {
     runtimes,
     emitted,
     stored,
+    held,
     prompts,
     results,
     logs,
@@ -279,6 +300,33 @@ function isMessage(event: NormalizedChannelEvent): event is MessageEvent {
 
 function isCheckpoint(event: NormalizedChannelEvent): event is CheckpointEvent {
   return event.kind === "sync.checkpoint";
+}
+
+const JPEG = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 1, 2);
+
+function jpegFile(name = "photo.jpg") {
+  return {
+    type: "",
+    name,
+    arrayBuffer: async () => JPEG.buffer.slice(0) as ArrayBuffer,
+  };
+}
+
+/** `count` images of one 1:1 chat, oldest first. */
+function images(count: number, firstId = 100): LineRawMessage[] {
+  return Array.from({ length: count }, (_unused, index) =>
+    raw({
+      id: String(firstId + index),
+      contentType: 1,
+      text: null,
+      createdTime: 1_700_000_000_000 + index,
+      deliveredTime: 1_700_000_000_000 + index,
+    }),
+  );
+}
+
+function attachmentOf(event: MessageEvent | undefined) {
+  return event?.payload.attachments?.[0];
 }
 
 function raw(overrides: Partial<LineRawMessage> = {}): LineRawMessage {
@@ -656,7 +704,7 @@ describe("LINE live messages", () => {
     h.client.download = async () => {
       throw new Error(`ObsError for ${PEER}`);
     };
-    h.deliver(raw({ contentType: "IMAGE", text: null }));
+    h.deliver(raw({ contentType: "IMAGE", text: null, chunks: ["k"] }));
     await settle();
     expect(h.stored).toEqual([]);
     expect(h.messages()[0]?.payload.attachments).toEqual([
@@ -1008,12 +1056,63 @@ describe("LINE connect-time history import", () => {
     );
   });
 
-  test("history images are not downloaded during the import", async () => {
+  test("only the newest images of a chat come with the import", async () => {
     const h = await connected();
-    let downloads = 0;
-    h.client.download = async () => {
-      downloads += 1;
-      return null;
+    h.client.plainDownload = async () => jpegFile();
+    h.client.boxes = [
+      {
+        id: PEER,
+        lastDeliveredMessageId: { deliveredTime: 100n, messageId: 1n },
+      },
+    ];
+    h.client.pages.set(PEER, images(5));
+    await h.session.backfill();
+    // Newest first, so a tight budget is spent on what is seen first.
+    expect(h.client.plainDownloads).toEqual(["104", "103", "102"]);
+    const byId = new Map(
+      h.messages().map((event) => [event.payload.externalMessageId, event]),
+    );
+    expect(attachmentOf(byId.get("104"))).toMatchObject({
+      status: "available",
+      storageUri: "s3://media/1",
+      contentType: "image/jpeg",
+    });
+    // Not fetched yet is not broken.
+    expect(attachmentOf(byId.get("100"))).toEqual({
+      ordinal: 0,
+      kind: "image",
+      providerAttachmentId: "100",
+      status: "pending",
+      errorCode: "line_history_media_deferred",
+    });
+    expect(attachmentOf(byId.get("101"))?.status).toBe("pending");
+  });
+
+  test("one import stops downloading at its total", async () => {
+    const h = await connected();
+    h.client.plainDownload = async () => jpegFile();
+    h.client.boxes = [PEER, OTHER].map((id) => ({
+      id,
+      lastDeliveredMessageId: { deliveredTime: 100n, messageId: 1n },
+    }));
+    h.client.pages.set(PEER, images(3, 100));
+    h.client.pages.set(
+      OTHER,
+      images(3, 200).map((message) => ({ ...message, from: OTHER })),
+    );
+    await h.session.backfill({ imageLimit: 4 });
+    expect(h.client.plainDownloads).toHaveLength(4);
+    expect(
+      h.messages().filter((event) => attachmentOf(event)?.status === "pending"),
+    ).toHaveLength(2);
+  });
+
+  test("a sealed history image is opened with its envelope", async () => {
+    const h = await connected();
+    const opened: string[] = [];
+    h.client.download = async (message) => {
+      opened.push(message.id);
+      return jpegFile();
     };
     h.client.boxes = [
       {
@@ -1021,18 +1120,85 @@ describe("LINE connect-time history import", () => {
         lastDeliveredMessageId: { deliveredTime: 100n, messageId: 1n },
       },
     ];
-    h.client.pages.set(PEER, [raw({ contentType: 1, text: null })]);
-    await h.session.backfill();
-    expect(downloads).toBe(0);
-    expect(h.messages()[0]?.payload.attachments).toEqual([
-      {
-        ordinal: 0,
-        kind: "image",
-        providerAttachmentId: "1000",
-        status: "failed",
-        errorCode: "line_history_media_not_fetched",
-      },
+    h.client.pages.set(PEER, [
+      raw({ contentType: 1, text: null, chunks: ["k"] }),
     ]);
+    await h.session.backfill();
+    expect(opened).toEqual(["1000"]);
+    expect(h.client.plainDownloads).toEqual([]);
+    expect(attachmentOf(h.messages()[0])?.status).toBe("available");
+  });
+
+  test("an image that fails during the import is left for later, and the page still arrives", async () => {
+    const h = await connected();
+    h.client.plainDownload = async ({ messageId }) => {
+      if (messageId === "101") throw new Error("ObsError: HTTP 500");
+      return jpegFile();
+    };
+    h.client.boxes = [
+      {
+        id: PEER,
+        lastDeliveredMessageId: { deliveredTime: 100n, messageId: 1n },
+      },
+    ];
+    h.client.pages.set(PEER, images(2));
+    await h.session.backfill();
+    const statuses = h.messages().map((event) => attachmentOf(event)?.status);
+    expect(statuses).toEqual(["available", "pending"]);
+  });
+
+  test("an image over the size limit is not downloaded", async () => {
+    const h = await connected();
+    h.client.plainDownload = async () => jpegFile();
+    h.client.boxes = [
+      {
+        id: PEER,
+        lastDeliveredMessageId: { deliveredTime: 100n, messageId: 1n },
+      },
+    ];
+    h.client.pages.set(PEER, [
+      raw({
+        contentType: 1,
+        text: null,
+        contentMetadata: { FILE_SIZE: String(64 * 1024 * 1024) },
+      }),
+    ]);
+    await h.session.backfill();
+    expect(h.client.plainDownloads).toEqual([]);
+    expect(attachmentOf(h.messages()[0])?.status).toBe("pending");
+  });
+
+  test("a repeated import reuses what is stored instead of downloading it again", async () => {
+    const h = await connected();
+    h.client.plainDownload = async () => jpegFile();
+    h.held.set("101", {
+      storageUri: "s3://media/held",
+      contentType: "image/jpeg",
+      byteSize: 6,
+    });
+    h.client.boxes = [
+      {
+        id: PEER,
+        lastDeliveredMessageId: { deliveredTime: 100n, messageId: 1n },
+      },
+    ];
+    h.client.pages.set(PEER, images(2));
+    await h.session.backfill({ imagesPerChat: 1 });
+    // 101 is the newest and is held; nothing older is fetched in its place
+    // beyond the per-chat allowance, and 101 itself is never asked for.
+    expect(h.client.plainDownloads).not.toContain("101");
+    const byId = new Map(
+      h.messages().map((event) => [event.payload.externalMessageId, event]),
+    );
+    expect(attachmentOf(byId.get("101"))).toEqual({
+      ordinal: 0,
+      kind: "image",
+      providerAttachmentId: "101",
+      status: "available",
+      storageUri: "s3://media/held",
+      contentType: "image/jpeg",
+      byteSize: 6,
+    });
   });
 
   test("stopping the session ends the import after the chat in progress", async () => {
@@ -1160,6 +1326,109 @@ describe("LINE older history on demand", () => {
       h.session.loadOlderHistory(PEER, { before: "1700000000000:100" }),
     ).rejects.toThrow("Request internal failed");
     expect(h.emitted).toEqual([]);
+  });
+});
+
+describe("LINE history image on demand", () => {
+  test("an image that is not sealed is fetched by its id, without asking for history", async () => {
+    const h = await connected();
+    h.client.plainDownload = async () => jpegFile("old.jpg");
+    const image = await h.session.fetchHistoryImage(PEER, {
+      id: "1000",
+      deliveredTime: 1_700_000_000_000,
+      sealed: false,
+    });
+    expect(h.client.plainDownloads).toEqual(["1000"]);
+    expect(h.client.pageRequests).toEqual([]);
+    expect(image.mimeType).toBe("image/jpeg");
+    expect(image.fileName).toBe("old.jpg");
+    expect([...image.data]).toEqual([...JPEG]);
+    // Fetching is not storing: the caller decides where the bytes go.
+    expect(h.stored).toEqual([]);
+  });
+
+  test("a sealed image is found again by a small page ending just past it", async () => {
+    const h = await connected();
+    const opened: LineRawMessage[] = [];
+    h.client.download = async (message) => {
+      opened.push(message);
+      return jpegFile();
+    };
+    h.client.pages.set(PEER, [
+      raw({ id: "999" }),
+      raw({ id: "1000", contentType: 1, text: null, chunks: ["k"] }),
+    ]);
+    await h.session.fetchHistoryImage(PEER, {
+      id: "1000",
+      deliveredTime: 1_700_000_000_000,
+      sealed: true,
+    });
+    expect(h.client.pageRequests).toHaveLength(1);
+    expect(h.client.pageRequests[0]).toMatchObject({
+      messageBoxId: PEER,
+      endMessageId: {
+        deliveredTime: 1_700_000_000_001,
+        messageId: 1001n,
+      },
+    });
+    expect(Number(h.client.pageRequests[0]?.messagesCount)).toBeLessThanOrEqual(
+      5,
+    );
+    expect(opened.map((message) => message.id)).toEqual(["1000"]);
+    expect(opened[0]?.chunks).toEqual(["k"]);
+    // Nothing is imported by looking a message up again.
+    expect(h.events()).toEqual([]);
+  });
+
+  test("a message LINE no longer returns is reported as not found", async () => {
+    const h = await connected();
+    h.client.pages.set(PEER, [raw({ id: "999" })]);
+    await expect(
+      h.session.fetchHistoryImage(PEER, {
+        id: "1000",
+        deliveredTime: 1_700_000_000_000,
+      }),
+    ).rejects.toThrow("line_history_message_not_found");
+    await expect(
+      h.session.fetchHistoryImage(PEER, { id: "local-1", deliveredTime: 1 }),
+    ).rejects.toThrow("line_history_message_not_found");
+  });
+
+  test("media LINE has dropped is told apart from a fault", async () => {
+    const h = await connected();
+    h.client.plainDownload = async () => {
+      throw Object.assign(new Error("download: HTTP 404"), {
+        data: { status: 404 },
+      });
+    };
+    await expect(
+      h.session.fetchHistoryImage(PEER, {
+        id: "1000",
+        deliveredTime: 1,
+        sealed: false,
+      }),
+    ).rejects.toThrow(LINE_MEDIA_EXPIRED);
+    h.client.plainDownload = async () => {
+      throw new Error("download: HTTP 503");
+    };
+    await expect(
+      h.session.fetchHistoryImage(PEER, {
+        id: "1000",
+        deliveredTime: 1,
+        sealed: false,
+      }),
+    ).rejects.toThrow("HTTP 503");
+  });
+
+  test("fetching needs a signed-in session", async () => {
+    const h = harness();
+    await expect(
+      h.session.fetchHistoryImage(PEER, {
+        id: "1000",
+        deliveredTime: 1,
+        sealed: false,
+      }),
+    ).rejects.toThrow("line_session_not_ready");
   });
 });
 

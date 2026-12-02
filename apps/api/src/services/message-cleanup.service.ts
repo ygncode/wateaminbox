@@ -463,9 +463,14 @@ export async function releaseStrandedMediaDownloads(
         eb("media_downloaded_at", "<=", cutoff),
       ]),
     )
-    // Only rows that can actually be retried; without a direct path the
-    // download route rejects the request anyway.
-    .where("media_direct_path", "is not", null)
+    // Only rows that can actually be retried: a WhatsApp row needs its direct
+    // path, and a row of another channel is retried through its attachment.
+    .where((eb) =>
+      eb.or([
+        eb("media_direct_path", "is not", null),
+        eb("whatsapp_connection_id", "is", null),
+      ]),
+    )
     .executeTakeFirst();
 
   const released = Number(result.numUpdatedRows ?? 0n);

@@ -54,6 +54,11 @@ import {
   recordOutboundConversationActivity,
 } from "../../services/channel-message-fanout.service.js";
 import {
+  describeOutboundMedia,
+  insertOutboundAttachment,
+  outboundMediaColumns,
+} from "../../services/channel-outbound.service.js";
+import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "../../services/channel-spine-authority.service.js";
@@ -687,6 +692,10 @@ messageRoutes.post(
             resolveMediaKeyForCompany(mediaUrl, companyId),
           )
         : null;
+      const media = await describeOutboundMedia(
+        storedMediaReference,
+        companyId,
+      );
       const normalizedPayload = {
         messageType,
         textContent: content ?? "",
@@ -771,13 +780,17 @@ messageRoutes.post(
             message_id: null,
             from_me: true,
             sender_jid: null,
-            sender_name: user.name,
+            // `sender_*` describe the provider-side participant, and a message
+            // we send has none: the teammate who pressed send is recorded in
+            // `sent_by_user_id`, which is what attribution is rendered from.
+            // Writing the teammate's name here made an agent look like a
+            // conversation participant to anything reading the column.
+            sender_name: null,
             sender_avatar_url: null,
             message_type: messageType,
             content: content ?? "",
             media_url: storedMediaReference,
-            media_mime_type: null,
-            media_size: null,
+            ...outboundMediaColumns(media),
             media_direct_path: null,
             media_key: null,
             media_file_sha256: null,
@@ -807,6 +820,12 @@ messageRoutes.post(
             provider_metadata: {},
           })
           .execute();
+        await insertOutboundAttachment(trx, {
+          messageId,
+          kind: messageType,
+          storageUri: storedMediaReference,
+          media,
+        });
         // Queued with the message, in the same transaction, so the sender's
         // own thread and chat list update without a reload. Without this the
         // message reached the provider and the recipient but no client was

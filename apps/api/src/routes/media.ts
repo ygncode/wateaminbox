@@ -20,6 +20,7 @@ import { getRouteContext } from "../middleware/context.js";
 import { createConditionalRateLimiter } from "../middleware/rate-limit.js";
 import { requireMessageVisibility } from "../middleware/resource-visibility.js";
 import { tenantMiddleware } from "../middleware/tenant.js";
+import { requestChannelAttachmentFetch } from "../services/channel-attachment-fetch.service.js";
 
 const logger = createLogger("MediaRoutes");
 
@@ -167,6 +168,31 @@ mediaRoutes.post(
           companyId,
         );
         return successData(c, { status: "completed", mediaUrl });
+      }
+
+      // A message of any other channel holds no WhatsApp media reference:
+      // its media is fetched through its attachment.
+      if (
+        message.whatsapp_connection_id === null &&
+        !message.media_direct_path
+      ) {
+        const requested = await requestChannelAttachmentFetch(
+          companyId,
+          messageId,
+        );
+        if (requested.status === "completed") {
+          const mediaUrl = await getAuthorizedMediaUrl(
+            requested.reference,
+            companyId,
+          );
+          return successData(c, { status: "completed", mediaUrl });
+        }
+        if (requested.status === "downloading") {
+          return successData(c, { status: "downloading" });
+        }
+        return requested.status === "offline"
+          ? serviceUnavailable(c, "Channel is not connected")
+          : badRequest(c, "No media reference available for this message");
       }
 
       // If no media reference data, cannot download

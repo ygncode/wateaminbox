@@ -6,6 +6,7 @@ import {
   type ExternalEndpointReference,
   isDurableChannelEvent,
   type MessageUpsertEventPayload,
+  type NormalizedAttachment,
   type NormalizedChannelEvent,
 } from "@wateaminbox/shared";
 import type { Kysely, Transaction } from "kysely";
@@ -394,7 +395,12 @@ async function applyMessageUpsert(
     media_key: null,
     media_file_sha256: null,
     media_file_enc_sha256: null,
-    media_download_status: null,
+    // Media the provider has announced but nobody has fetched yet. The inbox
+    // reads this to show "not downloaded" instead of "unavailable".
+    media_download_status:
+      payload.historySync && awaitsFetch(payload.attachments?.[0])
+        ? ("pending" as const)
+        : null,
     media_download_error: null,
     media_downloaded_at: null,
     quoted_message_id: payload.replyToExternalMessageId ?? null,
@@ -548,6 +554,9 @@ async function applyMessageUpsert(
     }
   }
   await replaceAttachments(trx, messageId, payload);
+  if (existing && payload.historySync) {
+    await projectAttachmentOntoMessage(trx, messageId);
+  }
   await trx
     .updateTable("conversations")
     .set({
@@ -1187,15 +1196,91 @@ async function touchConversationPreview(
     .execute();
 }
 
+/** `next_fetch_at` of an attachment nobody has asked for yet. */
+const UNSCHEDULED_FETCH = sql<Date>`'infinity'::timestamptz`;
+
+/** An attachment the provider named whose bytes are not stored yet. */
+function awaitsFetch(attachment: NormalizedAttachment | undefined): boolean {
+  return attachment?.status === "pending" && !attachment.storageUri;
+}
+
+/**
+ * Bring a re-imported message's media columns in line with its attachment.
+ *
+ * A new row is written with them already. A row that existed is not: a repeat
+ * import can bring media the first one left behind, and the inbox reads the
+ * message row. Rows a WhatsApp connection owns keep their own download state.
+ */
+async function projectAttachmentOntoMessage(
+  trx: Transaction<TenantDatabase>,
+  messageId: string,
+): Promise<void> {
+  const attachment = await trx
+    .selectFrom("message_attachments")
+    .select([
+      "status",
+      "storage_uri",
+      "content_type",
+      "byte_size",
+      sql<boolean>`next_fetch_at = 'infinity'`.as("unscheduled"),
+    ])
+    .where("message_id", "=", messageId)
+    .where("ordinal", "=", 0)
+    .executeTakeFirst();
+  if (!attachment) return;
+  const size = Number(attachment.byte_size);
+  if (attachment.status === "available" && attachment.storage_uri) {
+    await trx
+      .updateTable("messages")
+      .set({
+        media_url: attachment.storage_uri,
+        ...(attachment.content_type
+          ? { media_mime_type: attachment.content_type }
+          : {}),
+        ...(Number.isSafeInteger(size) && size > 0 && size <= 2_147_483_647
+          ? { media_size: size }
+          : {}),
+        media_download_status: "completed",
+        media_download_error: null,
+      })
+      .where("id", "=", messageId)
+      .where("whatsapp_connection_id", "is", null)
+      // A message that already shows media keeps the copy it shows.
+      .where("media_url", "is", null)
+      .execute();
+    return;
+  }
+  if (
+    attachment.status === "pending" &&
+    !attachment.storage_uri &&
+    attachment.unscheduled
+  ) {
+    await trx
+      .updateTable("messages")
+      .set({ media_download_status: "pending" })
+      .where("id", "=", messageId)
+      .where("whatsapp_connection_id", "is", null)
+      .where("media_url", "is", null)
+      .execute();
+  }
+}
+
 async function replaceAttachments(
   trx: Transaction<TenantDatabase>,
   messageId: string,
   payload: MessageUpsertEventPayload,
 ): Promise<void> {
+  // Imported history is fetched when someone looks at it, not on arrival: an
+  // account can bring years of media with it, and downloading all of it is
+  // neither wanted nor something the provider would overlook. A fetch time
+  // that never comes means not scheduled; asking for the media sets a real one.
+  const onDemand = payload.historySync === true;
   for (const attachment of payload.attachments ?? []) {
+    const unscheduled = onDemand && awaitsFetch(attachment);
     await trx
       .insertInto("message_attachments")
       .values({
+        ...(unscheduled ? { next_fetch_at: UNSCHEDULED_FETCH } : {}),
         message_id: messageId,
         ordinal: attachment.ordinal,
         kind: attachment.kind,
@@ -1215,20 +1300,45 @@ async function replaceAttachments(
         oc.columns(["message_id", "ordinal"]).doUpdateSet({
           kind: attachment.kind,
           provider_attachment_id: attachment.providerAttachmentId ?? null,
-          file_name: attachment.fileName ?? null,
-          content_type: attachment.contentType ?? null,
-          byte_size: attachment.byteSize?.toString() ?? null,
+          // "Not fetched yet" knows nothing about the file, and must not
+          // erase what a fetch has since learned about it.
+          file_name:
+            attachment.fileName ??
+            (unscheduled ? sql`message_attachments.file_name` : null),
+          content_type:
+            attachment.contentType ??
+            (unscheduled ? sql`message_attachments.content_type` : null),
+          byte_size:
+            attachment.byteSize?.toString() ??
+            (unscheduled ? sql`message_attachments.byte_size` : null),
           storage_uri: attachment.storageUri
             ? attachment.storageUri
             : sql`message_attachments.storage_uri`,
-          status: sql`CASE
-            WHEN message_attachments.status = 'available' AND ${attachment.status} = 'pending'
-              THEN message_attachments.status
-            ELSE ${attachment.status}
-          END`,
-          error_code: attachment.errorCode
-            ? attachment.errorCode
-            : sql`message_attachments.error_code`,
+          // A repeat import says "not fetched yet" about media whose fetch
+          // has already been answered. That answer stands: a file LINE no
+          // longer holds is not asked for again every few hours.
+          status: unscheduled
+            ? sql`CASE
+                WHEN message_attachments.status IN ('available', 'failed')
+                  THEN message_attachments.status
+                ELSE ${attachment.status}
+              END`
+            : sql`CASE
+                WHEN message_attachments.status = 'available' AND ${attachment.status} = 'pending'
+                  THEN message_attachments.status
+                ELSE ${attachment.status}
+              END`,
+          error_code: unscheduled
+            ? sql`CASE
+                WHEN message_attachments.status IN ('available', 'failed')
+                  THEN message_attachments.error_code
+                ELSE ${attachment.errorCode ?? null}
+              END`
+            : attachment.errorCode
+              ? attachment.errorCode
+              : attachment.status === "available"
+                ? null
+                : sql`message_attachments.error_code`,
           provider_metadata: attachment.providerMetadata ?? {},
           updated_at: new Date(),
         }),

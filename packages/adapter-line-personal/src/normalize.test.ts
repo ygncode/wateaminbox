@@ -177,7 +177,7 @@ describe("LINE message normalization", () => {
     ]);
   });
 
-  test("an image without stored media is a failed attachment, not a missing message", () => {
+  test("an image without stored media is still a message: failed live, deferred in history", () => {
     const live = only(
       normalizeLineMessage(raw({ contentType: "IMAGE", text: null }), context),
     );
@@ -196,9 +196,17 @@ describe("LINE message normalization", () => {
         historySync: true,
       }),
     );
-    expect(history.payload.attachments?.[0]?.errorCode).toBe(
-      "line_history_media_not_fetched",
-    );
+    // Imported history brings most of its media later: that is a state to
+    // wait in, not a failure.
+    expect(history.payload.attachments).toEqual([
+      {
+        ordinal: 0,
+        kind: "image",
+        providerAttachmentId: "1000",
+        status: "pending",
+        errorCode: "line_history_media_deferred",
+      },
+    ]);
   });
 
   test("a message type outside v1 is kept as a labelled placeholder", () => {

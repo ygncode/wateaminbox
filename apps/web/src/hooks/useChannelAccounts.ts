@@ -102,7 +102,28 @@ export function useLineLoginStatus(
 }
 
 export function useRestartLineLogin() {
-  return useMutation({ mutationFn: restartLineLogin });
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: restartLineLogin,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.channelAccounts.all,
+      });
+    },
+    /**
+     * Say something when the restart is refused.
+     *
+     * The card's Reconnect used to call this and open the dialog in
+     * `onSuccess` only, so a refusal - a server that cannot reach LINE, an
+     * account another replica is already connecting - left the click looking
+     * ignored: no dialog, no error, nothing.
+     */
+    onError: (error: unknown) => {
+      toast.error(
+        mutationErrorMessage(error, "Could not start a new LINE login"),
+      );
+    },
+  });
 }
 
 export function useRenameChannelAccount() {

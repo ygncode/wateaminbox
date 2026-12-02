@@ -238,6 +238,50 @@ export function invalidateCustomerTimelines(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: customerTimelineKeys.all });
 }
 
+/** The ids a channel-spine thread can be addressed by. */
+export interface ChannelThreadRef {
+  conversationId: string;
+  /** Present when the thread is bridged to a contact row in the inbox. */
+  legacyContactId?: string | null;
+}
+
+/**
+ * Every id the screen may have opened a channel thread under.
+ *
+ * A bridged thread has two names. The inbox lists it as its contact row, so
+ * selecting it there opens - and caches - the thread under the legacy contact
+ * id, while a deep link or the `?thread=` parameter opens the same thread
+ * under its conversation id. The server accepts either and always reports the
+ * conversation id, so a refresh addressed to one name alone can miss the
+ * thread that is actually on screen.
+ */
+function channelThreadIds(thread: ChannelThreadRef): string[] {
+  const { conversationId, legacyContactId } = thread;
+  return legacyContactId && legacyContactId !== conversationId
+    ? [conversationId, legacyContactId]
+    : [conversationId];
+}
+
+/**
+ * Mark a channel thread stale under every key it can be read by.
+ *
+ * Invalidating only the conversation id leaves a thread opened from its inbox
+ * row untouched: the message is stored, the event arrives, and the open
+ * thread still shows pre-message data until a reload. See `channelThreadIds`.
+ */
+export function invalidateChannelThread(
+  queryClient: QueryClient,
+  thread: ChannelThreadRef,
+): void {
+  for (const id of channelThreadIds(thread)) {
+    queryClient.invalidateQueries({ queryKey: infiniteMessageKeys.list(id) });
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.channelConversations.detail(id),
+    });
+  }
+  invalidateCustomerTimelines(queryClient);
+}
+
 export function invalidateChatList(queryClient: QueryClient): void {
   // Every inbox projection becomes stale immediately; only active queries fetch.
   // Infinite lists retain a bounded window, and bursts share one refresh.

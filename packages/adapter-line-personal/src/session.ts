@@ -46,6 +46,13 @@ export interface LineMediaInput {
   fileName?: string;
 }
 
+export interface LineStoredMedia {
+  storageUri: string;
+  contentType?: string;
+  byteSize?: number;
+  fileName?: string;
+}
+
 export type LineLoginResult =
   | { ok: true; mid: string; displayName?: string }
   | { ok: false; code: string; message: string };
@@ -62,6 +69,16 @@ export interface LineSessionPorts {
     target: LineSessionTarget,
     media: LineMediaInput,
   ): Promise<{ storageUri: string }>;
+  /**
+   * The media already stored for these messages, by message id.
+   *
+   * An import is repeated after a long gap, and without this every repeat
+   * would download and store the same recent images again.
+   */
+  storedMedia?(
+    target: LineSessionTarget,
+    messageIds: readonly string[],
+  ): Promise<ReadonlyMap<string, LineStoredMedia>>;
   onLoginPrompt(target: LineSessionTarget, prompt: LineLoginPrompt): void;
   onLoginResult(target: LineSessionTarget, result: LineLoginResult): void;
   log?(
@@ -142,8 +159,22 @@ export interface LineClientLike {
       name: string;
       arrayBuffer(): Promise<ArrayBuffer>;
     } | null>;
+    /** Media of a message that is not sealed, by the message's id. */
+    downloadMessageData(options: { messageId: string }): Promise<{
+      type: string;
+      name: string;
+      arrayBuffer(): Promise<ArrayBuffer>;
+    }>;
   };
   push: { closeAll(): void };
+  /**
+   * Ends this device's registration on LINE.
+   *
+   * Without it, every abandoned QR attempt leaves a "WATeamInbox, Windows"
+   * device behind on the account: they accumulate, and a personal account has
+   * a limited number of them.
+   */
+  auth?: { logoutZ?(): Promise<unknown> };
 }
 
 export interface LineRuntime {
@@ -182,6 +213,25 @@ export const LINE_HISTORY_PAGE_SIZE = 50;
  * and each one costs a request, so the import stops at the most recent ones.
  */
 export const LINE_BACKFILL_CHAT_LIMIT = 200;
+/**
+ * Images downloaded per history page, newest first.
+ *
+ * The page already holds each sealed envelope, so these cost one download
+ * each and no extra history request. Everything past the budget is left
+ * `pending` for the host to fetch later, one at a time.
+ */
+export const LINE_HISTORY_IMAGES_PER_CHAT = 3;
+/** Images downloaded across one whole import at connect. */
+export const LINE_BACKFILL_IMAGE_LIMIT = 20;
+/** The largest image this adapter holds in memory and hands to storage. */
+export const LINE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** Messages asked for when one envelope is recovered by id. */
+const LINE_MEDIA_LOOKUP_COUNT = 3;
+
+/** Downloads left in the import that is running. */
+interface ImageBudget {
+  remaining: number;
+}
 
 const AUTH_TOKEN_KEY = "authToken";
 const NAME_LOOKUP_BATCH = 100;
@@ -263,6 +313,26 @@ export class LineSession {
    */
   async startQrLogin(): Promise<void> {
     await this.#login({ qr: true });
+  }
+
+  /**
+   * Give up this device on LINE, then stop.
+   *
+   * Used when the workspace unlinks the account or pauses it: keeping the
+   * registration would leave the phone's device list growing with entries
+   * nobody can use, and each one is a step towards LINE refusing the next
+   * verification.
+   */
+  async logout(): Promise<void> {
+    const client = this.#runtime?.client;
+    if (client?.authToken) {
+      try {
+        await client.auth?.logoutZ?.();
+      } catch (error) {
+        this.#log("warn", "LINE logout was refused; stopping anyway", error);
+      }
+    }
+    await this.stop();
   }
 
   async stop(): Promise<void> {
@@ -347,10 +417,19 @@ export class LineSession {
    * history, and nothing here is retried.
    */
   async backfill(
-    options: { chatLimit?: number; count?: number; pauseMs?: number } = {},
+    options: {
+      chatLimit?: number;
+      count?: number;
+      pauseMs?: number;
+      imageLimit?: number;
+      imagesPerChat?: number;
+    } = {},
   ): Promise<LineBackfillResult> {
     const client = this.#requireClient();
     const count = options.count ?? LINE_HISTORY_PAGE_SIZE;
+    const imageBudget: ImageBudget = {
+      remaining: options.imageLimit ?? LINE_BACKFILL_IMAGE_LIMIT,
+    };
     const boxes = await client.talk.getMessageBoxes({
       messageBoxListRequest: {},
     });
@@ -385,7 +464,10 @@ export class LineSession {
           count,
         );
         result.messages += (
-          await this.#emitHistoryPage(chat.id, page, count)
+          await this.#emitHistoryPage(chat.id, page, count, {
+            imageBudget,
+            imagesPerChat: options.imagesPerChat,
+          })
         ).messageCount;
       } catch (error) {
         result.failedChats += 1;
@@ -427,6 +509,52 @@ export class LineSession {
     );
   }
 
+  /**
+   * The bytes of one image of a chat's history, fetched on demand.
+   *
+   * History is imported without most of its media, and a sealed image can
+   * only be opened with its envelope, which is deliberately not stored. So
+   * the envelope is asked for again: one small page ending just past the
+   * message, from which the message is picked by id. Nothing of the envelope
+   * outlives this call.
+   *
+   * A message known not to be sealed has no envelope to recover, and is
+   * downloaded by its id without asking for history at all.
+   */
+  async fetchHistoryImage(
+    chatMid: string,
+    message: { id: string; deliveredTime: number; sealed?: boolean },
+  ): Promise<LineMediaInput> {
+    if (!/^\d+$/.test(message.id)) {
+      throw new Error("line_history_message_not_found");
+    }
+    if (message.sealed === false) {
+      return this.#downloadImage({
+        id: message.id,
+        from: chatMid,
+        to: chatMid,
+        createdTime: message.deliveredTime,
+        contentType: 1,
+      });
+    }
+    if (!(message.deliveredTime > 0)) {
+      throw new Error("line_history_message_not_found");
+    }
+    const page = await this.#fetchPage(
+      chatMid,
+      {
+        deliveredTime: message.deliveredTime + 1,
+        messageId: BigInt(message.id) + 1n,
+      },
+      LINE_MEDIA_LOOKUP_COUNT,
+    );
+    const raw = page.find((entry) => entry.id === message.id);
+    if (!raw || !isImage(raw)) {
+      throw new Error("line_history_message_not_found");
+    }
+    return this.#downloadImage(raw);
+  }
+
   async #fetchPage(
     chatMid: string,
     end: LineMessageBoxCursor,
@@ -449,7 +577,12 @@ export class LineSession {
     chatMid: string,
     page: RawWithStatus[],
     count: number,
-    options: { requestGeneration?: number; fetched?: number } = {},
+    options: {
+      requestGeneration?: number;
+      fetched?: number;
+      imageBudget?: ImageBudget;
+      imagesPerChat?: number;
+    } = {},
   ): Promise<LineHistoryPageResult> {
     const selfMid = this.#requireSelfMid();
     const messages = page
@@ -468,10 +601,16 @@ export class LineSession {
     if (lineChatKind(chatMid) === "direct" && messages.length > 0) {
       events.push(normalizeLineDirectParticipant(chatMid, context));
     }
+    const images = await this.#storeHistoryImages(
+      messages,
+      options.imageBudget ?? { remaining: Number.POSITIVE_INFINITY },
+      options.imagesPerChat ?? LINE_HISTORY_IMAGES_PER_CHAT,
+    );
     for (const message of messages) {
       events.push(
         ...normalizeLineMessage(message, {
           ...context,
+          attachment: images.get(message.id),
           undecryptable: message[UNDECRYPTABLE] === true,
         }),
       );
@@ -487,6 +626,59 @@ export class LineSession {
     );
     await this.#ports.emitEvents(this.#target, events);
     return { messageCount: messages.length, exhausted };
+  }
+
+  /**
+   * Download the newest images of a history page, within the budget.
+   *
+   * Answers the images that are stored, including the ones a previous import
+   * or the live stream already stored, which cost nothing. An image that is
+   * over budget, too large, or that fails to download is simply absent, and
+   * its message is emitted with a deferred attachment: one bad image must not
+   * cost the page.
+   */
+  async #storeHistoryImages(
+    messages: readonly RawWithStatus[],
+    budget: ImageBudget,
+    perChat: number,
+  ): Promise<Map<string, NormalizedAttachment>> {
+    const stored = new Map<string, NormalizedAttachment>();
+    // Oldest first on the way in, so the newest are at the end.
+    const images = messages.filter(isImage);
+    if (images.length === 0) return stored;
+    try {
+      const held = await this.#ports.storedMedia?.(
+        this.#target,
+        images.map((message) => message.id),
+      );
+      for (const [id, media] of held ?? []) {
+        stored.set(id, {
+          ordinal: 0,
+          kind: "image",
+          providerAttachmentId: id,
+          status: "available",
+          storageUri: media.storageUri,
+          ...(media.contentType ? { contentType: media.contentType } : {}),
+          ...(media.byteSize ? { byteSize: media.byteSize } : {}),
+          ...(media.fileName ? { fileName: media.fileName } : {}),
+        });
+      }
+    } catch (error) {
+      // Not knowing what is held must not turn into downloading it twice.
+      this.#log("debug", "LINE stored media lookup failed", error);
+      return stored;
+    }
+    for (const message of images.slice(-perChat).reverse()) {
+      if (budget.remaining <= 0) break;
+      if (stored.has(message.id)) continue;
+      if (declaredImageSize(message) > LINE_IMAGE_MAX_BYTES) continue;
+      budget.remaining -= 1;
+      const attachment = await this.#storeImage(message);
+      if (attachment.status === "available") {
+        stored.set(message.id, attachment);
+      }
+    }
+    return stored;
   }
 
   async #emitFailedCheckpoint(chatMid: string): Promise<void> {
@@ -714,32 +906,54 @@ export class LineSession {
     return sending;
   }
 
+  /** The bytes of one image, opened with the envelope of its message. */
+  async #downloadImage(raw: LineRawMessage): Promise<LineMediaInput> {
+    const client = this.#requireClient();
+    if (declaredImageSize(raw) > LINE_IMAGE_MAX_BYTES) {
+      throw new Error("line_media_too_large");
+    }
+    // Letter Sealing is per chat and per person: an image from someone who
+    // has it off is a plain object, and the sealed path answers nothing for
+    // it. Which one a message is can only be read off its envelope.
+    const sealed = Array.isArray(raw.chunks) && raw.chunks.length > 0;
+    let file: Awaited<ReturnType<typeof client.obs.downloadMediaByE2EE>>;
+    try {
+      file = sealed
+        ? await client.obs.downloadMediaByE2EE(raw)
+        : await client.obs.downloadMessageData({ messageId: raw.id });
+    } catch (error) {
+      // LINE keeps media for a limited time. Gone is an answer, not a fault
+      // to retry, and callers need to tell the two apart.
+      if (lineMediaIsGone(error)) throw new Error(LINE_MEDIA_EXPIRED);
+      throw error;
+    }
+    if (!file) throw new Error("line_media_unavailable");
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (data.byteLength > LINE_IMAGE_MAX_BYTES) {
+      throw new Error("line_media_too_large");
+    }
+    const mimeType =
+      file.type || sniffLineImageType(data) || "application/octet-stream";
+    return { data, mimeType, ...(file.name ? { fileName: file.name } : {}) };
+  }
+
   /**
-   * Download and persist a live image before its message row is created, so
-   * the row carries a media reference from the first render.
+   * Download and persist an image before its message row is created, so the
+   * row carries a media reference from the first render.
    */
   async #storeImage(raw: LineRawMessage): Promise<NormalizedAttachment> {
     try {
-      const client = this.#requireClient();
-      const file = await client.obs.downloadMediaByE2EE(raw);
-      if (!file) throw new Error("line_media_unavailable");
-      const data = new Uint8Array(await file.arrayBuffer());
-      const mimeType =
-        file.type || sniffLineImageType(data) || "application/octet-stream";
-      const stored = await this.#ports.storeMedia(this.#target, {
-        data,
-        mimeType,
-        fileName: file.name || undefined,
-      });
+      const image = await this.#downloadImage(raw);
+      const stored = await this.#ports.storeMedia(this.#target, image);
       return {
         ordinal: 0,
         kind: "image",
         providerAttachmentId: raw.id,
         status: "available",
         storageUri: stored.storageUri,
-        contentType: mimeType,
-        byteSize: data.byteLength,
-        ...(file.name ? { fileName: file.name } : {}),
+        contentType: image.mimeType,
+        byteSize: image.data.byteLength,
+        ...(image.fileName ? { fileName: image.fileName } : {}),
       };
     } catch (error) {
       this.#log("warn", "LINE image could not be stored", error);
@@ -748,7 +962,10 @@ export class LineSession {
         kind: "image",
         providerAttachmentId: raw.id,
         status: "failed",
-        errorCode: "line_media_download_failed",
+        errorCode:
+          error instanceof Error && error.message === "line_media_too_large"
+            ? "line_media_too_large"
+            : "line_media_download_failed",
       };
     }
   }
@@ -863,6 +1080,23 @@ export class LineSession {
 function isImage(message: LineRawMessage): boolean {
   const type = String(message.contentType ?? "");
   return type === "1" || type === "IMAGE";
+}
+
+/** The media of a message is no longer held by LINE. */
+export const LINE_MEDIA_EXPIRED = "line_media_expired";
+
+/** Whether a download failed because the object no longer exists. */
+function lineMediaIsGone(error: unknown): boolean {
+  const status = (error as { data?: { status?: unknown } } | null)?.data
+    ?.status;
+  if (status === 404 || status === 410) return true;
+  return error instanceof Error && /\bHTTP (404|410)\b/.test(error.message);
+}
+
+/** The size LINE states for an image, or 0 when it states none. */
+function declaredImageSize(message: LineRawMessage): number {
+  const size = Number(message.contentMetadata?.FILE_SIZE);
+  return Number.isFinite(size) && size > 0 ? size : 0;
 }
 
 function asMessages(value: unknown): RawWithStatus[] {

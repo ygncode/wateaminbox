@@ -18,7 +18,6 @@ import type {
 import { advanceMessageStatus } from "@wateaminbox/shared";
 import type { Dispatch, SetStateAction } from "react";
 import { queryKeys } from "../../hooks/query-keys";
-import { infiniteMessageKeys } from "../../hooks/useInfiniteMessages";
 import { markConversationAsRead } from "../../lib/api/conversations";
 import { bindEvent, bindUserEvent } from "../../lib/realtime";
 import { showRealtimeToast } from "../../lib/toast-notifications";
@@ -26,6 +25,7 @@ import type { TypingIndicator } from "../../stores/chat-store";
 import { useChatStore } from "../../stores/chat-store";
 import {
   addMessageToCache,
+  invalidateChannelThread,
   invalidateChatList,
   invalidateCustomerTimelines,
   refetchConversationMessages,
@@ -74,6 +74,12 @@ interface ChannelMessageNewPayload {
   };
   conversation: {
     id: string;
+    /**
+     * The inbox row this thread is listed under, when it is bridged to a
+     * customer. The event names the conversation, but the screen may be
+     * reading the thread under this id instead.
+     */
+    legacyContactId?: string | null;
   };
 }
 
@@ -261,14 +267,14 @@ export function registerRealtimeEventHandlers({
       // first; this path has no such write, so a thread that is momentarily
       // unmounted must still come back stale rather than silently keeping
       // pre-message data.
-      qc.invalidateQueries({
-        queryKey: infiniteMessageKeys.list(conversationId),
+      //
+      // The event names the conversation, but a thread opened from its inbox
+      // row is read under the legacy contact id, so both are covered.
+      invalidateChannelThread(qc, {
+        conversationId,
+        legacyContactId: data.payload.conversation.legacyContactId,
       });
-      invalidateCustomerTimelines(qc);
       refreshChatList();
-      qc.invalidateQueries({
-        queryKey: queryKeys.channelConversations.detail(conversationId),
-      });
       qc.invalidateQueries({
         queryKey: queryKeys.channelMessages.lists(),
         predicate: ({ queryKey }) =>

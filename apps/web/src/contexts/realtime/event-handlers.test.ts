@@ -301,6 +301,41 @@ describe("conversation events are bound to the user channel", () => {
     cleanup();
   });
 
+  test("a channel message refreshes a bridged thread opened from its inbox row", () => {
+    setCompanyId("company-a");
+    const client = new QueryClient();
+    // A bridged thread is listed as its contact row, so selecting it in the
+    // inbox reads and caches it under the legacy contact id. The event only
+    // ever names the conversation id.
+    const openedFromInboxRow = infiniteMessageKeys.list("contact-1");
+    const openedByConversationId = infiniteMessageKeys.list("conversation-1");
+    const detailFromInboxRow =
+      queryKeys.channelConversations.detail("contact-1");
+    const otherThread = infiniteMessageKeys.list("contact-2");
+    for (const key of [openedFromInboxRow, openedByConversationId, otherThread])
+      client.setQueryData(key, { pages: [], pageParams: [] });
+    client.setQueryData(detailFromInboxRow, {});
+    const cleanup = register(client);
+
+    emit("channel_message:new", {
+      message: {
+        id: "message-1",
+        conversationId: "conversation-1",
+        channelAccountId: "account-1",
+        direction: "outbound",
+      },
+      conversation: { id: "conversation-1", legacyContactId: "contact-1" },
+    });
+
+    expect(client.getQueryState(openedFromInboxRow)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(openedByConversationId)?.isInvalidated).toBe(
+      true,
+    );
+    expect(client.getQueryState(detailFromInboxRow)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherThread)?.isInvalidated).toBe(false);
+    cleanup();
+  });
+
   test("workspace control events stay on the company channel", () => {
     const cleanup = register(new QueryClient());
     try {

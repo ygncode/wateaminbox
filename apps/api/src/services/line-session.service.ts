@@ -10,6 +10,7 @@ import { sql } from "kysely";
 import {
   createLineStoragePort,
   emitLineEvents,
+  readStoredLineMedia,
   storeLineMedia,
 } from "../channel-spine/providers/line-personal/ports.js";
 import { env } from "../lib/env.js";
@@ -72,6 +73,26 @@ export function getLineSession(
   channelAccountId: string,
 ): LineSession | null {
   return sessions.get(`${companyId}:${channelAccountId}`)?.session ?? null;
+}
+
+/**
+ * The accounts of a workspace this replica can make LINE requests for now.
+ *
+ * Work that needs a session (a deferred media download) is only worth
+ * claiming for these; for any other account it would fail on arrival.
+ */
+export function liveLineAccountIds(companyId: string): string[] {
+  const ids: string[] = [];
+  for (const live of sessions.values()) {
+    if (
+      live.target.companyId === companyId &&
+      !live.loginPending &&
+      live.session.isListening
+    ) {
+      ids.push(live.target.channelAccountId);
+    }
+  }
+  return ids;
 }
 
 /**
@@ -227,7 +248,10 @@ async function markLoginSettled(
           qrUrl: null,
           pincode: null,
           issuedAt: new Date().toISOString(),
-          error: outcome.message,
+          // LINE answers in its own words, in Japanese, inside a thrift error
+          // blob. That belongs in this server's log - which already has it -
+          // not in a dialog an operator reads.
+          error: describeLineLoginFailure(outcome.code, outcome.message),
           code: outcome.code,
         },
       })}::jsonb`,
@@ -235,6 +259,37 @@ async function markLoginSettled(
     })
     .where("id", "=", target.channelAccountId)
     .execute();
+}
+
+/**
+ * A LINE login failure, in words an operator can act on.
+ *
+ * The provider reports trouble as a thrift error whose `reason` is a Japanese
+ * sentence, frequently under a code that means something else entirely - a
+ * block on new device verifications arrives as `E2EE_GROUP_TOO_MANY_MEMBERS`.
+ * Showing that verbatim is how a dialog ends up full of mojibake-looking text
+ * that says nothing about what to do next.
+ */
+export function describeLineLoginFailure(
+  code: string,
+  message: string,
+): string {
+  const text = `${code} ${message}`;
+  if (/NOT_AUTHORIZED_DEVICE|LOGGED_OUT/i.test(text)) {
+    return "LINE ended this session. Choose Reconnect and scan again.";
+  }
+  if (/本人確認|identity verification|temporarily/i.test(text)) {
+    return "LINE is temporarily refusing to verify a new device. Wait a few minutes, then choose New code.";
+  }
+  if (/E2EE_GROUP_TOO_MANY_MEMBERS/i.test(text)) {
+    // LINE reuses this code for several refusals; the reason alongside it is
+    // the only signal, and an expired code is by far the most common.
+    return "LINE did not accept this attempt. Issue a new code and scan it while it is fresh.";
+  }
+  if (/有効期限|expired/i.test(text)) {
+    return "The QR code expired before the phone confirmed it. Choose New code and scan again.";
+  }
+  return "LINE could not complete the login. Try again in a moment.";
 }
 
 /** Called when LINE ends the session: the stored token is no longer usable. */
@@ -257,6 +312,7 @@ function portsFor(target: LineSessionTarget) {
     storage: () => createLineStoragePort(target),
     emitEvents: emitLineEvents,
     storeMedia: storeLineMedia,
+    storedMedia: readStoredLineMedia,
     onLoginPrompt: (
       promptTarget: LineSessionTarget,
       prompt: LineLoginPrompt,
@@ -437,11 +493,17 @@ export async function startLineSession(
 export async function stopLineSession(
   companyId: string,
   channelAccountId: string,
+  options: { logout?: boolean } = {},
 ): Promise<void> {
   const target = { companyId, channelAccountId };
   const live = sessions.get(key(target));
   sessions.delete(key(target));
-  await live?.session.stop();
+  // `logout` is for the workspace's own decisions - unlink, pause, a fresh
+  // scan - where this device should stop existing on LINE. A shutdown or a
+  // lost lease keeps the registration, because the same account is expected
+  // to resume on another replica.
+  if (options.logout) await live?.session.logout();
+  else await live?.session.stop();
   await releaseLease(target);
 }
 

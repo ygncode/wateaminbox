@@ -230,3 +230,40 @@ describe("contact card formatting", () => {
     ]);
   });
 });
+
+describe("media that has not been downloaded", () => {
+  const pending = (overrides: Partial<MessageDbRow>) =>
+    formatMessageForConversation(
+      baseMessage({ message_type: "image", ...overrides }),
+      new Map(),
+      new Map(),
+    ).metadata.mediaPending;
+
+  test("a WhatsApp row is pending only while it can still be fetched", () => {
+    expect(
+      pending({ media_download_status: "pending", media_direct_path: "/v/1" }),
+    ).toBe(true);
+    expect(pending({ media_download_status: "pending" })).toBe(false);
+    expect(
+      pending({ media_download_status: "failed", media_direct_path: "/v/1" }),
+    ).toBe(false);
+  });
+
+  test("a row of another channel is pending through its attachment's fetch", () => {
+    const neutral = { whatsapp_connection_id: null };
+    // Imported without its media, asked for, and failed in a way that may
+    // pass: each of these still has an image to offer.
+    for (const status of ["pending", "downloading", "failed"]) {
+      expect(pending({ ...neutral, media_download_status: status })).toBe(true);
+    }
+    // Nothing was ever going to be fetched, or the provider said no for good.
+    expect(pending({ ...neutral, media_download_status: null })).toBe(false);
+    expect(
+      pending({
+        ...neutral,
+        media_download_status: "completed",
+        media_url: "s3://media/1",
+      }),
+    ).toBe(false);
+  });
+});

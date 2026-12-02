@@ -114,26 +114,26 @@ linePersonalAccountRoutes.post(
       .select("schema_name")
       .where("id", "=", companyId)
       .executeTakeFirstOrThrow();
-    // One in-flight attempt at a time. A second account for the same LINE
-    // login would be a second device registration on the same phone, which is
-    // how LINE ends up locking an account.
-    const pending = await tenantDb
+    // One account per LINE login, whatever state it is in. A second row for
+    // the same phone is a second device registration, which is exactly what
+    // gets an account flagged - and it also splits one conversation history
+    // across two accounts. So an existing account is reused: a paused or
+    // signed-out one is simply put back into a fresh login attempt.
+    const existing = await tenantDb
       .selectFrom("channel_accounts")
       .select(["id", "status", "display_name"])
       .where("provider", "=", LINE_PERSONAL_PROVIDER)
       .where("archived_at", "is", null)
-      .where("status", "in", ["connecting", "connected"])
+      .orderBy("created_at", "asc")
       .executeTakeFirst();
-    if (pending) {
-      return conflict(
-        c,
-        pending.status === "connected"
-          ? "This LINE account is already connected"
-          : "A LINE login is already in progress",
-      );
+    if (existing?.status === "connected") {
+      return conflict(c, "This LINE account is already connected");
+    }
+    if (existing?.status === "connecting") {
+      return conflict(c, "A LINE login is already in progress");
     }
 
-    const accountId = crypto.randomUUID();
+    const accountId = existing?.id ?? crypto.randomUUID();
     const recorded = await db.transaction().execute(async (trx) => {
       const tenant = trx.withSchema(
         company.schema_name,
@@ -144,6 +144,23 @@ linePersonalAccountRoutes.post(
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${companyId}, 0))`.execute(
         trx,
       );
+      if (existing) {
+        // It already holds a connection slot; only a genuinely new account is
+        // counted against the plan.
+        await tenant
+          .updateTable("channel_accounts")
+          .set({
+            display_name: displayName ?? existing.display_name,
+            status: "connecting",
+            provider_status: "login_pending",
+            provider_metadata: sql`provider_metadata - 'lineLogin'`,
+            connected_at: null,
+            updated_at: new Date(),
+          })
+          .where("id", "=", accountId)
+          .execute();
+        return null;
+      }
       const max = await getMaxConnections(companyId);
       const used = await countUsedConnectionSlots(tenant);
       if (used >= max) return { used, max };
@@ -317,7 +334,9 @@ linePersonalAccountRoutes.post("/:id/line-login/restart", async (c) => {
   if (!preconditions.ok) {
     return c.json({ error: preconditions.error }, preconditions.status);
   }
-  await stopLineSession(companyId, account.id);
+  // A restart abandons the device the previous attempt registered; leaving it
+  // behind is how an account's device list fills with dead entries.
+  await stopLineSession(companyId, account.id, { logout: true });
   await tenantDb
     .updateTable("channel_accounts")
     .set({

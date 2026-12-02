@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type { WhatsAppConnectionIdentity } from "@wateaminbox/shared";
 import {
   ArrowLeft,
@@ -45,6 +46,10 @@ import {
   MessageActionsProvider,
   type SharedContactCard,
 } from "../contexts/message-actions-context";
+import {
+  invalidateChannelThread,
+  invalidateChatList,
+} from "../contexts/realtime/cache-utils";
 import { useWorkspace } from "../contexts/workspace-context";
 import { useChatPageState } from "../hooks/chat";
 import { useCustomerChats } from "../hooks/contact/useCustomerChats";
@@ -186,6 +191,21 @@ export function ChatPage() {
     data: channelCapabilities,
     isLoading: areChannelCapabilitiesLoading,
   } = useChannelAccountCapabilities(channelConversation?.channelAccountId);
+  const queryClient = useQueryClient();
+  // A channel send has no optimistic bubble: the thread shows the message
+  // only once it is re-read. The server also announces it over realtime, but
+  // the sender's own screen must not depend on that - a dropped or rejected
+  // socket would leave a message that was accepted invisible until a reload.
+  // So the thread is marked stale as soon as the request settles, under every
+  // id it can be open as.
+  const refreshChannelThread = useCallback(() => {
+    if (!channelConversation) return;
+    invalidateChannelThread(queryClient, {
+      conversationId: channelConversation.id,
+      legacyContactId: channelConversation.legacyContactId,
+    });
+    invalidateChatList(queryClient);
+  }, [channelConversation, queryClient]);
   const handleChannelSendMessage = useCallback(
     (content: string, replyToMessageId?: string, mentionedJids?: string[]) => {
       if (channelConversation) {
@@ -193,13 +213,18 @@ export function ChatPage() {
           content,
           messageType: "text",
           replyToMessageId,
-        });
+        }).finally(refreshChannelThread);
         handleClearReply();
         return;
       }
       handleSendMessage(content, replyToMessageId, mentionedJids);
     },
-    [channelConversation, handleClearReply, handleSendMessage],
+    [
+      channelConversation,
+      handleClearReply,
+      handleSendMessage,
+      refreshChannelThread,
+    ],
   );
   const handleChannelAttachFile = useCallback(
     async (
@@ -232,9 +257,12 @@ export function ChatPage() {
           error instanceof Error ? error.message : "Failed to send attachment",
         );
         return false;
+      } finally {
+        // Also on failure: files before the one that failed were sent.
+        refreshChannelThread();
       }
     },
-    [channelConversation, handleAttachFile],
+    [channelConversation, handleAttachFile, refreshChannelThread],
   );
 
   const handleOpenSharedContact = useCallback((contact: SharedContactCard) => {

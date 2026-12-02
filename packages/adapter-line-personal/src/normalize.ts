@@ -10,6 +10,8 @@ import {
 export const LINE_PERSONAL_CHANNEL = "line" as const;
 export const LINE_PERSONAL_PROVIDER = "line_personal" as const;
 export const LINE_USER_IDENTITY_SCOPE = "line-user";
+/** An image of imported history that has not been downloaded yet. */
+export const LINE_HISTORY_MEDIA_DEFERRED = "line_history_media_deferred";
 
 /**
  * The fields of a LINE talk message this adapter reads.
@@ -208,15 +210,24 @@ export function normalizeLineMessage(
   } else if (contentType === "IMAGE") {
     normalizedType = "image";
     attachments = [
-      context.attachment ?? {
-        ordinal: 0,
-        kind: "image",
-        providerAttachmentId: message.id,
-        status: "failed",
-        errorCode: context.historySync
-          ? "line_history_media_not_fetched"
-          : "line_media_unavailable",
-      },
+      context.attachment ??
+        (context.historySync
+          ? // Not fetched yet is not broken: imported history brings only its
+            // newest images with it, and the host fetches the rest later.
+            {
+              ordinal: 0,
+              kind: "image",
+              providerAttachmentId: message.id,
+              status: "pending",
+              errorCode: LINE_HISTORY_MEDIA_DEFERRED,
+            }
+          : {
+              ordinal: 0,
+              kind: "image",
+              providerAttachmentId: message.id,
+              status: "failed",
+              errorCode: "line_media_unavailable",
+            }),
     ];
   } else {
     // Kept as text, deliberately: v1 carries no stickers, files or locations,

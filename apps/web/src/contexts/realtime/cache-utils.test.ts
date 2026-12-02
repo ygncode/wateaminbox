@@ -9,6 +9,7 @@ import { setCompanyId } from "../../lib/api/client";
 import {
   addMessageToCache,
   type InfiniteMessageData,
+  invalidateChannelThread,
   invalidateChatList,
   updateContactInChatList,
   updateMessageInCache,
@@ -182,5 +183,33 @@ describe("realtime React Query reconciliation", () => {
 
     expect(client.getQueryState(current.chatKey)?.isInvalidated).toBe(true);
     expect(client.getQueryState(current.groupKey)?.isInvalidated).toBe(true);
+  });
+
+  test("a channel thread is invalidated under both ids it can be opened by", () => {
+    const client = new QueryClient();
+    setCompanyId("company-a");
+    const byConversation = infiniteMessageKeys.list("conversation-1");
+    const byContactRow = infiniteMessageKeys.list("contact-1");
+    const unrelated = infiniteMessageKeys.list("contact-2");
+    for (const key of [byConversation, byContactRow, unrelated])
+      client.setQueryData(key, { pages: [], pageParams: [] });
+
+    invalidateChannelThread(client, {
+      conversationId: "conversation-1",
+      legacyContactId: "contact-1",
+    });
+
+    expect(client.getQueryState(byConversation)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(byContactRow)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+
+    // An unbridged thread has only its conversation id.
+    const unbridged = infiniteMessageKeys.list("conversation-2");
+    client.setQueryData(unbridged, { pages: [], pageParams: [] });
+    invalidateChannelThread(client, {
+      conversationId: "conversation-2",
+      legacyContactId: null,
+    });
+    expect(client.getQueryState(unbridged)?.isInvalidated).toBe(true);
   });
 });

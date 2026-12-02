@@ -46,6 +46,13 @@ export async function dispatchChannelMessageDelivery(
     const tenant = trx.withSchema(
       getTenantSchemaName(job.company_id),
     ) as unknown as Transaction<TenantDatabase>;
+    // Delivery reads the tenant's tables in this same transaction. A statement
+    // that fails there aborts the transaction, and the retry record below
+    // would then be refused too (25P02) and rolled back with the claim: the
+    // job kept its place at the head of the lane with no backoff, retried
+    // every second, ahead of every other workspace's messages. The savepoint
+    // lets the failure be undone and the retry recorded.
+    await sql`SAVEPOINT delivery`.execute(trx);
     try {
       await deliver(job, tenant);
       await sql`DELETE FROM public.channel_message_delivery_outbox
@@ -53,6 +60,7 @@ export async function dispatchChannelMessageDelivery(
           AND message_id = ${job.message_id}::uuid
           AND kind = ${job.kind}`.execute(trx);
     } catch (error) {
+      await sql`ROLLBACK TO SAVEPOINT delivery`.execute(trx);
       await sql`UPDATE public.channel_message_delivery_outbox
         SET attempts = LEAST(attempts + 1, 30),
           next_attempt_at = statement_timestamp() + interval '1 second' *

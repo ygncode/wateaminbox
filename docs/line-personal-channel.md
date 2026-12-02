@@ -29,16 +29,16 @@ bun run apps/api/src/scripts/set-channel-spine-flags.ts \
 
 ## What v1 does
 
-| Capability | State |
-| --- | --- |
-| QR login with PIN step | implemented |
-| Session survives a restart without a scan | implemented |
-| 1:1 text, both directions | implemented |
-| Group text, both directions | implemented |
-| Images, both directions | implemented |
-| Initial history | last 50 messages per chat, up to 25 chats |
-| Older history | on demand, one page per request, from the chat's scroll-up |
-| Read receipts, typing, reactions, edit, delete | not implemented (`unsupported`) |
+| Capability                                     | State                                                      |
+| ---------------------------------------------- | ---------------------------------------------------------- |
+| QR login with PIN step                         | implemented                                                |
+| Session survives a restart without a scan      | implemented                                                |
+| 1:1 text, both directions                      | implemented                                                |
+| Group text, both directions                    | implemented                                                |
+| Images, both directions                        | implemented; imported history is partly deferred           |
+| Initial history                                | last 50 messages per chat, up to 25 chats                  |
+| Older history                                  | on demand, one page per request, from the chat's scroll-up |
+| Read receipts, typing, reactions, edit, delete | not implemented (`unsupported`)                            |
 
 ## Limits worth knowing
 
@@ -77,9 +77,17 @@ bun run apps/api/src/scripts/set-channel-spine-flags.ts \
   answers from the row, and `POST /channel-accounts/:id/line-login/restart`
   issues a fresh code.
 - **Media.** Inbound images are downloaded live and stored through the normal
-  media pipeline, so authorization, quota and cleanup apply unchanged. Media
-  of imported history is not downloaded — storing the key material needed to
-  fetch it later would put Letter Sealing keys in a table the inbox can read.
+  media pipeline, so authorization, quota and cleanup apply unchanged. Imported
+  history is different: the newest images per chat are fetched _while_ the
+  import runs (the sealed envelope is in hand there, so a download costs no
+  extra request), and the rest are stored as deferred — `pending` with no fetch
+  scheduled — and downloaded when someone actually opens one. Nothing keeps
+  Letter Sealing key material in message metadata: the envelope is recovered by
+  re-reading the message from LINE instead. An image sent from the composer
+  writes the same attachment row as an inbound one, so both render alike.
+- **Device hygiene.** Unlinking, pausing or restarting an attempt calls LINE's
+  logout first. A registration left behind is a dead entry in the account's
+  device list, and enough of them is how an account starts being refused.
 - **Outbound images** are uploaded over LINE's E2EE object path for 1:1 and
   group chats; a room (`r…` mid) takes the plain object path, which has never
   been exercised.
@@ -89,8 +97,13 @@ bun run apps/api/src/scripts/set-channel-spine-flags.ts \
 Nothing here has been run against a live LINE account since the evaluation, by
 instruction. Unverified behaviours, in order of risk:
 
-1. Images in either direction (code path implemented, never exercised).
-2. Sending in a Letter Sealing *group* (1:1 sealed sends were accepted during
+1. **Live images in either direction, and any reconnect at all**: during the
+   prototype review LINE began refusing new device verification for the test
+   account (`qrCodeLoginV2ForSecure` → `E2EE_GROUP_TOO_MANY_MEMBERS`,
+   "本人確認が一時的にできません"), after five QR logins in twenty minutes. The
+   imported-image path is proven with real files in storage; the live path is
+   implemented but unverified, and the block is on LINE's side.
+2. Sending in a Letter Sealing _group_ (1:1 sealed sends were accepted during
    the evaluation; group sends were only tested unsealed).
 3. Reconnect after a dropped connection, and conflict with LINE Desktop signed
    in on the same account.

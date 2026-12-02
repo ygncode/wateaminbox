@@ -41,7 +41,10 @@ import {
   finalizeBulkJobIfComplete,
   markBulkJobRunning,
 } from "./bulk-job.service.js";
-import { insertNeutralOutboundSend } from "./channel-outbound.service.js";
+import {
+  insertNeutralOutboundSend,
+  type OutboundMedia,
+} from "./channel-outbound.service.js";
 import { getChannelSpineWorkspaceAuthority } from "./channel-spine-authority.service.js";
 import { conversationIdForContact } from "./channel-workflow.service.js";
 import { enqueueCommand } from "./command-outbox.service.js";
@@ -616,9 +619,15 @@ async function sendScheduledChannelMessage(
   if (!conversation) {
     throw new PermanentDispatchError("Conversation is not ready for send");
   }
+  let media: OutboundMedia | null = null;
   if (row.media_url) {
     try {
-      await getMediaObjectReference(row.media_url, companyId);
+      const object = await getMediaObjectReference(row.media_url, companyId);
+      media = {
+        contentType: object.mimeType,
+        byteSize: object.size,
+        fileName: object.filename,
+      };
     } catch (error) {
       if (isMediaMissingError(error)) {
         throw new PermanentDispatchError(
@@ -672,6 +681,7 @@ async function sendScheduledChannelMessage(
       content: row.content,
       messageType: row.message_type,
       mediaUrl: row.media_url,
+      media,
       caseId,
       replyToMessageId: row.reply_to_message_id,
       replyToExternalMessageId,

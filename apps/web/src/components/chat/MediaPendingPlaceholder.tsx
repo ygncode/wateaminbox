@@ -65,9 +65,17 @@ export function MediaPendingPlaceholder({
     return () => observer.disconnect();
   }, [downloadStatus, requestDownload, messageId, conversationId]);
 
-  const isDownloading =
-    downloadStatus === "downloading" || requestDownload.isPending;
   const hasFailed = downloadStatus === "failed";
+  // The server has taken the request and answers over realtime. Until it
+  // does, the request is under way even where the cached message could not
+  // be marked so: a channel thread can be open under an id its messages do
+  // not carry.
+  const isRequested =
+    requestDownload.data?.status === "downloading" && !hasFailed;
+  const isDownloading =
+    downloadStatus === "downloading" ||
+    requestDownload.isPending ||
+    isRequested;
 
   const handleRetryDownload = useCallback(() => {
     hasTriggeredDownload.current = true;

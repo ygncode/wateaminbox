@@ -4,6 +4,7 @@ import {
   type LineSessionPorts,
   type LineSessionTarget,
   type LineStoragePort,
+  type LineStoredMedia,
 } from "@wateaminbox/adapter-line-personal";
 import type { NormalizedChannelEvent } from "@wateaminbox/shared";
 import {
@@ -125,6 +126,71 @@ export async function storeLineMedia(
     media.fileName,
   );
   return { storageUri: uploaded.reference };
+}
+
+/**
+ * The media this workspace already holds for these LINE messages.
+ *
+ * Asked before an import downloads anything, so a repeated import re-emits
+ * the reference it already has instead of fetching the image again, and so a
+ * re-imported message does not fall back from "available" to "deferred".
+ */
+export async function readStoredLineMedia(
+  target: LineSessionTarget,
+  messageIds: readonly string[],
+): Promise<ReadonlyMap<string, LineStoredMedia>> {
+  const held = new Map<string, LineStoredMedia>();
+  if (messageIds.length === 0) return held;
+  // Read from the message, not only its attachment: an image sent from the
+  // inbox is stored on the message row and has no attachment row at all, and
+  // downloading our own upload back from LINE would store it a second time.
+  const rows = await getTenantConnection(target.companyId)
+    .selectFrom("messages as message")
+    .leftJoin("message_attachments as attachment", (join) =>
+      join
+        .onRef("attachment.message_id", "=", "message.id")
+        .on("attachment.ordinal", "=", 0)
+        .on("attachment.status", "=", "available")
+        .on("attachment.storage_uri", "is not", null),
+    )
+    .select([
+      "message.external_message_id",
+      "message.media_url",
+      "message.media_mime_type",
+      "message.media_size",
+      "attachment.storage_uri",
+      "attachment.content_type",
+      "attachment.byte_size",
+      "attachment.file_name",
+    ])
+    .where("message.channel_account_id", "=", target.channelAccountId)
+    .where("message.external_message_id", "in", [...messageIds])
+    .where((eb) =>
+      eb.or([
+        eb("attachment.storage_uri", "is not", null),
+        eb("message.media_url", "is not", null),
+      ]),
+    )
+    .execute();
+  for (const row of rows) {
+    const storageUri = row.storage_uri ?? row.media_url;
+    if (!row.external_message_id || !storageUri) continue;
+    const contentType = row.storage_uri
+      ? row.content_type
+      : row.media_mime_type;
+    const byteSize = row.storage_uri
+      ? row.byte_size === null
+        ? Number.NaN
+        : Number(row.byte_size)
+      : (row.media_size ?? Number.NaN);
+    held.set(row.external_message_id, {
+      storageUri,
+      ...(contentType ? { contentType } : {}),
+      ...(Number.isSafeInteger(byteSize) && byteSize > 0 ? { byteSize } : {}),
+      ...(row.file_name ? { fileName: row.file_name } : {}),
+    });
+  }
+  return held;
 }
 
 /** Apply normalized LINE events through the one spine pipeline. */

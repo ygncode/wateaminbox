@@ -18,6 +18,7 @@ import {
 } from "../channel-spine/application/contact-policy.js";
 import { channelAdapterRegistry } from "../channel-spine/registry.js";
 import { createLogger, formatError } from "../lib/logger.js";
+import { getMediaObjectReference } from "../lib/storage.js";
 import {
   enqueueOutboundRealtimeFanout,
   recordOutboundConversationActivity,
@@ -44,6 +45,103 @@ interface ClaimedIntent extends OutboundMessageIntent {
   provider: ChannelProvider;
 }
 
+/** What the object store says about a file a message is about to carry. */
+export interface OutboundMedia {
+  contentType?: string;
+  byteSize?: number;
+  fileName?: string;
+}
+
+/**
+ * Read a stored file's type and size for the attachment row of a send.
+ *
+ * Asked of the object store before the transaction opens, so no transaction
+ * waits on it. A file that cannot be described does not stop the send: the
+ * dispatch is where a missing file is reported, as it was before this
+ * existed, and the row is written without the two facts.
+ */
+export async function describeOutboundMedia(
+  mediaUrl: string | null | undefined,
+  companyId: string,
+): Promise<OutboundMedia | null> {
+  if (!mediaUrl) return null;
+  try {
+    const object = await getMediaObjectReference(mediaUrl, companyId);
+    return {
+      contentType: object.mimeType,
+      byteSize: object.size,
+      fileName: object.filename,
+    };
+  } catch (error) {
+    logger.warn(
+      { err: formatError(error), companyId },
+      "Outbound media could not be described",
+    );
+    return {};
+  }
+}
+
+/** The message-row media columns that mirror attachment 0. */
+export function outboundMediaColumns(media: OutboundMedia | null | undefined): {
+  media_mime_type: string | null;
+  media_size: number | null;
+} {
+  const size = media?.byteSize;
+  return {
+    media_mime_type: media?.contentType ?? null,
+    media_size:
+      size !== undefined &&
+      Number.isSafeInteger(size) &&
+      size > 0 &&
+      size <= 2_147_483_647
+        ? size
+        : null,
+  };
+}
+
+/**
+ * Record the file a sent message carries as its attachment 0.
+ *
+ * Received media has always had this row; sent media had only the message
+ * columns, so anything reading attachments saw an image we received and not
+ * the one we answered with. Written in the transaction that inserts the
+ * message. The file is already in storage, so there is nothing to fetch.
+ */
+export async function insertOutboundAttachment(
+  trx: Transaction<TenantDatabase>,
+  input: {
+    messageId: string;
+    kind: string;
+    storageUri: string | null | undefined;
+    media?: OutboundMedia | null;
+  },
+): Promise<void> {
+  if (!input.storageUri) return;
+  const size = input.media?.byteSize;
+  await trx
+    .insertInto("message_attachments")
+    .values({
+      message_id: input.messageId,
+      ordinal: 0,
+      kind: input.kind,
+      provider_attachment_id: null,
+      file_name: input.media?.fileName ?? null,
+      content_type: input.media?.contentType ?? null,
+      byte_size:
+        size !== undefined && Number.isSafeInteger(size) && size > 0
+          ? size.toString()
+          : null,
+      storage_uri: input.storageUri,
+      provider_locator: null,
+      content_id: null,
+      content_disposition: null,
+      status: "available",
+      error_code: null,
+      provider_metadata: {},
+    })
+    .execute();
+}
+
 export async function insertNeutralOutboundSend(
   trx: Transaction<TenantDatabase>,
   input: {
@@ -55,6 +153,8 @@ export async function insertNeutralOutboundSend(
     content: string;
     messageType: string;
     mediaUrl?: string | null;
+    /** From `describeOutboundMedia`, read before this transaction opened. */
+    media?: OutboundMedia | null;
     caseId: string | null;
     replyToMessageId?: string | null;
     replyToExternalMessageId?: string | null;
@@ -104,6 +204,7 @@ export async function insertNeutralOutboundSend(
       message_type: input.messageType as MessageType,
       content: input.content,
       media_url: input.mediaUrl ?? null,
+      ...outboundMediaColumns(input.mediaUrl ? input.media : null),
       sent_by_user_id: input.actorUserId,
       status: "pending",
       // The inbox reads album membership from message metadata to lay the
@@ -127,6 +228,12 @@ export async function insertNeutralOutboundSend(
       provider_metadata: {},
     })
     .execute();
+  await insertOutboundAttachment(trx, {
+    messageId,
+    kind: input.messageType,
+    storageUri: input.mediaUrl,
+    media: input.media,
+  });
   // Realtime fanout is queued with the message, in the same transaction. The
   // inbound path has always done this; outbound never did, so a message the
   // user had just sent stayed invisible in their own thread and chat list

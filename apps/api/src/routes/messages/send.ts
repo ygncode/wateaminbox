@@ -39,7 +39,10 @@ import { createConditionalRateLimiter } from "../../middleware/rate-limit.js";
 import { requireMessageVisibility } from "../../middleware/resource-visibility.js";
 import { broadcastAutoAssignment } from "../../services/assignment-broadcast.service.js";
 import { toAuthUserResponse } from "../../services/auth.service.js";
-import { insertNeutralOutboundSend } from "../../services/channel-outbound.service.js";
+import {
+  describeOutboundMedia,
+  insertNeutralOutboundSend,
+} from "../../services/channel-outbound.service.js";
 import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
@@ -131,6 +134,7 @@ async function sendChannelContactMessage(
         resolveMediaKeyForCompany(body.mediaUrl, companyId),
       )
     : null;
+  const media = await describeOutboundMedia(storedMediaReference, companyId);
   let autoAssigned = false;
   let messageId = "";
   await tenantDb.transaction().execute(async (trx) => {
@@ -161,6 +165,7 @@ async function sendChannelContactMessage(
       content: body.content ?? "",
       messageType: body.messageType,
       mediaUrl: storedMediaReference,
+      media,
       caseId: access.caseId,
       replyToMessageId: body.replyToMessageId,
       replyToExternalMessageId,
