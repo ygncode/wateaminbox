@@ -68,6 +68,7 @@ inboxRoutes.get("/", zValidator("query", listInboxQuerySchema), async (c) => {
       cursor: cursor ?? undefined,
       direction: query.before ? "before" : "after",
       includeGroups: query.includeGroups,
+      channelGroupsOnly: query.channelGroupsOnly,
       accountId: query.accountId,
       tagIds: query.tagIds,
       assignedToMe: filter === "assignedToMe",

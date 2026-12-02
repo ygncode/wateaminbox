@@ -1,3 +1,4 @@
+import { isAwaitingAcceptance } from "../../services/conversation-acceptance.service.js";
 import { Hono } from "hono";
 import { successData } from "../../lib/response.js";
 import { listConversationsQuerySchema } from "../../lib/schemas/conversation.js";
@@ -325,6 +326,9 @@ conversationRoutes.get("/:id", requireConversationVisibility(), async (c) => {
       companyId,
       await resolveConversationCounterpart(tenantDb, conversation.id),
     ),
+    // True while the other person has yet to accept this account on their
+    // network. The composer stays shut until then.
+    awaitingAcceptance: await isAwaitingAcceptance(tenantDb, conversation.id),
   });
 });
 

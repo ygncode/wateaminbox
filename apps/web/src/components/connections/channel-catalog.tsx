@@ -116,6 +116,39 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
   },
 ];
 
+/** The provider key of an account or tile served by a channel gateway. */
+export const GATEWAY_PROVIDER: ChannelProvider = "external_gateway";
+
+/**
+ * The catalog as this deployment can actually serve it.
+ *
+ * A channel gateway is deployment configuration, not something this build
+ * knows about: the server lists one per channel it has a gateway for. When it
+ * does, that channel's placeholder tile becomes a real one. Without a gateway
+ * the catalog is returned untouched, so a channel is never offered on the
+ * strength of this list alone.
+ */
+export function resolveChannelCatalog(
+  availability: ChannelProviderAvailability[] | undefined,
+): ChannelCatalogEntry[] {
+  const gatewayChannels = new Set(
+    (availability ?? [])
+      .filter((record) => record.provider === GATEWAY_PROVIDER)
+      .map((record) => record.channel),
+  );
+  if (gatewayChannels.size === 0) return CHANNEL_CATALOG;
+  return CHANNEL_CATALOG.map((entry) =>
+    entry.provider === null && gatewayChannels.has(entry.channel)
+      ? {
+          ...entry,
+          provider: GATEWAY_PROVIDER,
+          implemented: true,
+          note: undefined,
+        }
+      : entry,
+  );
+}
+
 /**
  * The catalog entry that owns a connected account, for list rendering.
  *
@@ -157,7 +190,12 @@ export function channelUnavailableReason(
   if (!entry.implemented) return entry.note ?? "Not available yet";
   if (isLoading) return "Checking availability";
   const record = availability?.find(
-    (candidate) => candidate.provider === entry.provider,
+    (candidate) =>
+      candidate.provider === entry.provider &&
+      // Several channels can each have a gateway, and they all share one
+      // provider key, so a gateway tile is matched on its channel as well.
+      (entry.provider !== GATEWAY_PROVIDER ||
+        candidate.channel === entry.channel),
   );
   if (!record) return "Unavailable for this workspace";
   if (record.available) return null;

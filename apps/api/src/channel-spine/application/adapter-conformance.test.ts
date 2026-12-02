@@ -13,6 +13,7 @@ import {
   type ResolvedCapabilities,
 } from "@wateaminbox/shared";
 import { storedContentType } from "../../services/channel-attachment-fetch.service";
+import { unwiredGatewayAdapter } from "../providers/external-gateway/test-fixtures";
 import { WhatsAppLinkedDeviceAdapter } from "../providers/whatsapp-linked-device/adapter";
 import {
   ChannelAdapterRegistry,
@@ -110,7 +111,11 @@ describe("channel adapter conformance", () => {
     resolveWebhookSecret: async () => "correct-secret",
   });
   const linkedDevice = new WhatsAppLinkedDeviceAdapter();
-  const adapters: ChannelAdapter[] = [telegram, linkedDevice];
+  const adapters: ChannelAdapter[] = [
+    telegram,
+    linkedDevice,
+    unwiredGatewayAdapter(),
+  ];
 
   test("every adapter publishes identity and fail-closed capabilities", async () => {
     const registry = new ChannelAdapterRegistry();

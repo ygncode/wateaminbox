@@ -548,7 +548,8 @@
     "failedCount": "{{count}} fallidos",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Desconectada",
-    "whatsappAccountAria": "Cuenta de WhatsApp: {{title}}"
+    "whatsappAccountAria": "Cuenta de WhatsApp: {{title}}",
+    "awaitingAcceptance": "{{name}} aún no ha aceptado. Podrás escribirle cuando lo haga."
   },
   "settings": {
     "title": "Ajustes",
@@ -1174,7 +1175,14 @@
     "newLabel": "Nuevo",
     "andMore_one": "Y {{count}} contacto más...",
     "andMore_many": "Y {{count}} contactos más...",
-    "andMore_other": "Y {{count}} contactos más..."
+    "andMore_other": "Y {{count}} contactos más...",
+    "channelLabel": "Canal",
+    "channelHint": "Busca a alguien en {{channel}} para iniciar una conversación. No se envía nada hasta que le escribas.",
+    "lookupBy": "Buscar por",
+    "lookupHandle": "ID de {{channel}}",
+    "lookupPhone": "Número de teléfono",
+    "lookupNotFound": "Nadie en {{channel}} coincide con eso.",
+    "openConversation": "Abrir conversación"
   },
   "groups": {
     "participants": "Participantes",
@@ -1767,6 +1775,26 @@
       "groupRestricted": "Los mensajes de grupo están limitados: este bot tiene activado el modo de privacidad de Telegram, por lo que en los grupos solo recibe comandos y respuestas. Envía <code>/setprivacy</code> a @BotFather, elige este bot, selecciona Disable y luego sácalo y vuelve a añadirlo a cada grupo. Los chats directos no se ven afectados.",
       "webhookTakenOver": "No está recibiendo mensajes: otra aplicación registró su propio webhook con el token de este bot, así que Telegram envía los mensajes allí. Crea un bot propio para esa aplicación y luego elige Reconectar. Los mensajes enviados mientras tanto no llegan aquí.",
       "webhookMissing": "No está recibiendo mensajes: el webhook de este bot se eliminó de Telegram. Elige Reconectar para volver a recibir mensajes. Los mensajes enviados mientras tanto no llegan aquí."
+    },
+    "gateway": {
+      "linkTitle": "Vincular una cuenta de {{name}}",
+      "linkHint": "Escanea el código con {{name}} en el teléfono al que pertenece la cuenta. Sus chats llegarán a la bandeja de entrada de este espacio de trabajo.",
+      "preparing": "Preparando un código",
+      "scanTitle": "Escanea este código con {{name}} en tu teléfono",
+      "codeTitle": "Introduce este código en tu teléfono",
+      "codeHint": "{{name}} pide un código de verificación en tu teléfono. Escribe el código que aparece aquí.",
+      "finishing": "Terminando la vinculación",
+      "connectedTitle": "{{name}} vinculado",
+      "connectedBody": "{{account}} ya entrega mensajes en la bandeja de entrada de este espacio de trabajo.",
+      "startFailed": "No se pudo preparar un código.",
+      "expired": "El código caducó antes de usarse.",
+      "rejected": "La vinculación se rechazó o caducó en el teléfono.",
+      "failed": "No se pudo vincular la cuenta.",
+      "tryAgain": "Obtener un código nuevo",
+      "noticeSingleSession": "Vincular aquí cierra la sesión de esta cuenta en su extensión de navegador de escritorio. Si vuelves a iniciar sesión allí, se desconectará aquí.",
+      "noticeRecentHistory": "Solo se pueden importar los mensajes que la red aún conserva, normalmente los recientes. Los chats antiguos aparecen sin su historial, que permanece en el teléfono. Todo lo que llegue a partir de ahora se conserva.",
+      "sessionEnded": "Sesión cerrada: la sesión de esta cuenta se cerró desde otro dispositivo. Vincúlala de nuevo para reconectar. Los mensajes enviados mientras tanto no se entregan aquí.",
+      "unlinkDescription": "Esto cierra la sesión de la cuenta aquí y borra su sesión almacenada, por lo que reconectar requiere un nuevo escaneo. Las conversaciones, asignaciones y notas se conservan."
     },
     "archived": "Archivada",
     "identityRetained": "Identidad conservada para el historial de la bandeja",

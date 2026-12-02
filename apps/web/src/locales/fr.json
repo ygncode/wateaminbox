@@ -548,7 +548,8 @@
     "failedCount": "{{count}} en échec",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Déconnecté",
-    "whatsappAccountAria": "Compte WhatsApp : {{title}}"
+    "whatsappAccountAria": "Compte WhatsApp : {{title}}",
+    "awaitingAcceptance": "{{name}} n’a pas encore accepté. Vous pourrez lui écrire une fois que ce sera fait."
   },
   "settings": {
     "title": "Paramètres",
@@ -1174,7 +1175,14 @@
     "newLabel": "Nouveau",
     "andMore_one": "Et {{count}} autre contact...",
     "andMore_many": "Et {{count}} autres contacts...",
-    "andMore_other": "Et {{count}} autres contacts..."
+    "andMore_other": "Et {{count}} autres contacts...",
+    "channelLabel": "Canal",
+    "channelHint": "Trouvez quelqu’un sur {{channel}} pour démarrer une conversation. Rien n’est envoyé tant que vous ne lui écrivez pas.",
+    "lookupBy": "Rechercher par",
+    "lookupHandle": "ID {{channel}}",
+    "lookupPhone": "Numéro de téléphone",
+    "lookupNotFound": "Personne sur {{channel}} ne correspond.",
+    "openConversation": "Ouvrir la conversation"
   },
   "groups": {
     "participants": "Participants",
@@ -1767,6 +1775,26 @@
       "groupRestricted": "Les messages de groupe sont limités : ce bot a le mode confidentialité de Telegram activé, il ne reçoit donc que les commandes et les réponses dans les groupes. Envoyez <code>/setprivacy</code> à @BotFather, choisissez ce bot, sélectionnez Disable, puis retirez-le et rajoutez-le dans chaque groupe. Les discussions directes ne sont pas concernées.",
       "webhookTakenOver": "Aucun message reçu : une autre application a enregistré son propre webhook avec le jeton de ce bot, donc Telegram lui envoie les messages. Donnez-lui son propre bot, puis choisissez Reconnecter. Les messages envoyés entre-temps ne sont pas remis ici.",
       "webhookMissing": "Aucun message reçu : le webhook de ce bot a été supprimé de Telegram. Choisissez Reconnecter pour recevoir à nouveau les messages. Les messages envoyés entre-temps ne sont pas remis ici."
+    },
+    "gateway": {
+      "linkTitle": "Associer un compte {{name}}",
+      "linkHint": "Scannez le code avec {{name}} sur le téléphone auquel appartient le compte. Ses discussions arriveront dans la boîte de réception de cet espace de travail.",
+      "preparing": "Préparation d’un code",
+      "scanTitle": "Scannez ce code avec {{name}} sur votre téléphone",
+      "codeTitle": "Saisissez ce code sur votre téléphone",
+      "codeHint": "{{name}} demande un code de vérification sur votre téléphone. Saisissez le code affiché ici.",
+      "finishing": "Finalisation de l’association",
+      "connectedTitle": "{{name}} associé",
+      "connectedBody": "{{account}} achemine désormais les messages vers la boîte de réception de cet espace de travail.",
+      "startFailed": "Impossible de préparer un code.",
+      "expired": "Le code a expiré avant d’être utilisé.",
+      "rejected": "L’association a été refusée ou a expiré sur le téléphone.",
+      "failed": "Impossible d’associer le compte.",
+      "tryAgain": "Obtenir un nouveau code",
+      "noticeSingleSession": "L’association ici déconnecte ce compte de son extension de navigateur sur ordinateur. S’y reconnecter le déconnectera ici.",
+      "noticeRecentHistory": "Seuls les messages que le réseau conserve encore peuvent être importés, en général les plus récents. Les discussions plus anciennes apparaissent sans leur historique, qui reste sur le téléphone. Tout ce qui arrive désormais est conservé.",
+      "sessionEnded": "Déconnecté : la session de ce compte a été fermée depuis un autre appareil. Associez-le de nouveau pour le reconnecter. Les messages envoyés entre-temps ne sont pas remis ici.",
+      "unlinkDescription": "Cette action déconnecte le compte ici et efface sa session enregistrée ; la reconnexion nécessitera un nouveau scan. Les conversations, attributions et notes sont conservées."
     },
     "archived": "Archivé",
     "identityRetained": "Identité conservée pour l’historique de la boîte de réception",

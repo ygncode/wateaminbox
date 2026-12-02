@@ -325,6 +325,18 @@ async function applyMessageUpsert(
     conversationId,
     payload.direction === "inbound" ? senderEndpointId : null,
   );
+  // Someone who writes has, on any network, accepted being written to. So a
+  // message from a person still marked as pending ends the wait, whether or
+  // not the channel ever reports the acceptance on its own.
+  if (payload.direction === "inbound" && senderEndpointId) {
+    await trx
+      .updateTable("endpoint_account_states")
+      .set({ provider_status: "reachable", updated_at: new Date() })
+      .where("channel_account_id", "=", event.channelAccountId)
+      .where("contact_endpoint_id", "=", senderEndpointId)
+      .where("provider_status", "=", "pending")
+      .execute();
+  }
   const occurredAt = new Date(event.providerOccurredAt ?? event.receivedAt);
   const existing = await trx
     .selectFrom("messages")
@@ -403,7 +415,9 @@ async function applyMessageUpsert(
       payload.direction === "outbound"
         ? ("sent" as const)
         : ("delivered" as const),
-    metadata: {},
+    // Kept on the row so that everything announcing this message later (the
+    // realtime fanout runs after this transaction) can tell it is history.
+    metadata: payload.historySync === true ? { historySync: true } : {},
     timestamp: occurredAt,
     case_id: null,
     channel_account_id: event.channelAccountId,
@@ -482,7 +496,29 @@ async function applyMessageUpsert(
       )
       .execute();
   }
-  if (!existing && payload.direction === "inbound" && !silenced) {
+  // Imported history is not news: it is what the account already held before
+  // it was connected. It is stored and shown in its conversation, but it
+  // raises no unread count, opens no case and wakes nobody. Without this,
+  // connecting an account with a year of messages would page the team about
+  // all of it at once.
+  const historySync = payload.historySync === true;
+  if (!existing && historySync) {
+    // The conversation row still says what was last said. Left blank, the
+    // inbox list looks broken rather than caught up.
+    await touchConversationPreview(
+      trx,
+      conversationId,
+      contactId,
+      occurredAt,
+      messagePreview(payload.textContent, payload.normalizedType),
+    );
+  }
+  if (
+    !existing &&
+    payload.direction === "inbound" &&
+    !silenced &&
+    !historySync
+  ) {
     const conversation = await trx
       .selectFrom("conversations")
       .select("kind")
@@ -498,7 +534,7 @@ async function applyMessageUpsert(
         message: { id: messageId, timestamp: occurredAt },
       },
     );
-    const preview = (payload.textContent ?? "").slice(0, 100) || null;
+    const preview = messagePreview(payload.textContent, payload.normalizedType);
     const unreadUpdate = await trx
       .updateTable("conversation_states")
       .set((eb) => ({
@@ -541,7 +577,7 @@ async function applyMessageUpsert(
     messageId,
     // A muted person's message still refreshes open screens, but raises no
     // push notification.
-    silenced ? ["realtime"] : ["realtime", "push"],
+    silenced || historySync ? ["realtime"] : ["realtime", "push"],
   );
   return { conversationId, messageId };
 }
@@ -618,6 +654,7 @@ async function applyReactionMutation(
       .where("external_event_scope", "=", eventScope)
       .where("external_reaction_id", "=", reactionId)
       .execute();
+    await announceMessageChange(trx, event, message.id);
     return { messageId: message.id };
   }
   const existing = await trx
@@ -656,7 +693,33 @@ async function applyReactionMutation(
       })
       .execute();
   }
+  await announceMessageChange(trx, event, message.id);
   return { messageId: message.id };
+}
+
+/**
+ * Tell open screens that a stored message changed (a reaction arrived or was
+ * taken back). Without it the change only appeared on the next reload.
+ */
+async function announceMessageChange(
+  trx: Transaction<TenantDatabase>,
+  event: NormalizedChannelEvent,
+  messageId: string,
+): Promise<void> {
+  const row = await trx
+    .selectFrom("messages")
+    .select(["conversation_id"])
+    .where("id", "=", messageId)
+    .executeTakeFirst();
+  if (!row?.conversation_id) return;
+  await enqueueFanout(
+    trx,
+    event.companyId,
+    event.channelAccountId,
+    row.conversation_id,
+    messageId,
+    ["realtime"],
+  );
 }
 
 async function applyAttachmentEvent(
@@ -755,6 +818,23 @@ async function applyDeliveryUpdate(
       })
       .where("id", "=", message.id)
       .execute();
+    // Tell open screens. Without this a tick only changed on the next
+    // reload, so a reply that had been read still looked merely sent.
+    const row = await trx
+      .selectFrom("messages")
+      .select(["conversation_id"])
+      .where("id", "=", message.id)
+      .executeTakeFirst();
+    if (row?.conversation_id) {
+      await enqueueFanout(
+        trx,
+        event.companyId,
+        event.channelAccountId,
+        row.conversation_id,
+        message.id,
+        ["realtime"],
+      );
+    }
   }
   return { messageId: message.id };
 }
@@ -1244,6 +1324,80 @@ type LegacyMessageType =
   | "contact"
   | "reaction"
   | "template";
+
+/**
+ * The first hundred characters of a message, for the inbox list.
+ *
+ * Cut by code point, not by UTF-16 unit. A cut that lands inside an emoji
+ * leaves half a surrogate pair, which is not valid UTF-8, and PostgreSQL
+ * rejects the whole message with "invalid byte sequence".
+ */
+function messagePreview(
+  text: string | undefined,
+  normalizedType?: string,
+): string | null {
+  if (text) return Array.from(text).slice(0, 100).join("") || null;
+  // A photo or a sticker has no text, and a row with no preview reads as
+  // "No messages yet" on a conversation that has plenty.
+  return (normalizedType && MEDIA_PREVIEW[normalizedType]) ?? null;
+}
+
+const MEDIA_PREVIEW: Readonly<Record<string, string>> = {
+  image: "Photo",
+  video: "Video",
+  audio: "Audio",
+  voice: "Voice message",
+  document: "File",
+  sticker: "Sticker",
+  location: "Location",
+  contact: "Contact",
+};
+
+/**
+ * Record what was last said in a conversation, without counting it.
+ *
+ * Used for imported history. An import does not arrive newest-last across
+ * conversations, and a live message can land while it runs, so the preview
+ * only ever moves forward in time.
+ */
+async function touchConversationPreview(
+  trx: Transaction<TenantDatabase>,
+  conversationId: string,
+  contactId: string | null,
+  occurredAt: Date,
+  preview: string | null,
+): Promise<void> {
+  const state = await trx
+    .selectFrom("conversation_states")
+    .select("last_message_at")
+    .where("conversation_id", "=", conversationId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!state) {
+    await trx
+      .insertInto("conversation_states")
+      .values({
+        contact_id: contactId,
+        conversation_id: conversationId,
+        unread_count: 0,
+        last_message_at: occurredAt,
+        last_message_preview: preview,
+        status: "open",
+      })
+      .execute();
+    return;
+  }
+  if (state.last_message_at && state.last_message_at >= occurredAt) return;
+  await trx
+    .updateTable("conversation_states")
+    .set({
+      last_message_at: occurredAt,
+      last_message_preview: preview,
+      updated_at: new Date(),
+    })
+    .where("conversation_id", "=", conversationId)
+    .execute();
+}
 
 function legacyMessageType(value: string): LegacyMessageType {
   const supported = new Set([

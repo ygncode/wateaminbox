@@ -29,6 +29,8 @@ import type { AssignmentFilter, ConversationStatusFilter } from "./useChats";
 export interface InboxFilters {
   search?: string;
   includeGroups?: boolean;
+  /** Only group conversations on channel accounts (the Groups view). */
+  channelGroupsOnly?: boolean;
   assignmentFilter?: AssignmentFilter;
   accountId?: string;
   conversationStatus?: ConversationStatusFilter;
@@ -91,6 +93,7 @@ export function buildInboxQueryParams(
   if (page.before) params.before = page.before;
   if (filters.search?.trim()) params.search = filters.search.trim();
   if (filters.includeGroups === false) params.includeGroups = "false";
+  if (filters.channelGroupsOnly) params.channelGroupsOnly = "true";
   if (filters.accountId) params.accountId = filters.accountId;
   if (filters.tagIds?.length) params.tagIds = filters.tagIds.join(",");
   if (filters.assignmentFilter && filters.assignmentFilter !== "all") {

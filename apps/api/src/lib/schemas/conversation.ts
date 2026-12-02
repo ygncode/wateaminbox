@@ -145,6 +145,13 @@ export const listInboxQuerySchema = z.object({
     .enum(["true", "false"])
     .optional()
     .transform((value) => value !== "false"),
+  // Only group conversations on channel accounts (not WhatsApp linked
+  // devices, whose groups have their own listing). The Groups view uses it
+  // so groups on every channel sit in one place.
+  channelGroupsOnly: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value === "true"),
   filter: z.enum(["all", "assignedToMe", "unassigned", "unread"]).optional(),
   conversationStatus: z.enum(["open", "pending", "resolved", "all"]).optional(),
 });

@@ -78,6 +78,79 @@ export function connectTelegramBot(input: {
   return api.post<ChannelAccount>("/channel-accounts/telegram-bot", input);
 }
 
+/**
+ * Where a gateway pairing stands.
+ *
+ * A gateway channel is linked the way a phone is: a code is shown, the
+ * operator scans it (and sometimes types a second one), and the account
+ * connects. The server finishes the link on the poll that first sees it
+ * complete, so `connected` is the only success state there is.
+ */
+export interface GatewayPairing {
+  state: "starting" | "qr" | "code" | "connected" | "failed" | "expired";
+  /** Text to render as a QR code while `state` is `qr`. */
+  qr?: string;
+  /** A code the operator types on their phone while `state` is `code`. */
+  code?: string;
+  expiresAt?: string;
+  errorCode?: string;
+  /** Codes for what to know before linking, such as `single_session`. */
+  notices?: string[];
+  account?: {
+    id: string;
+    channel: Channel;
+    provider: ChannelProvider;
+    displayName: string;
+    status: ChannelAccountStatus;
+  };
+}
+
+/** Begin linking. `accountId` links an existing account again. */
+export function startGatewayPairing(
+  channel: Channel,
+  accountId?: string,
+): Promise<{ pairingId: string }> {
+  return api.post<{ pairingId: string }>(
+    `/channel-accounts/gateway/${encodeURIComponent(channel)}/pairings`,
+    accountId ? { accountId } : {},
+  );
+}
+
+export function getGatewayPairing(
+  channel: Channel,
+  pairingId: string,
+): Promise<GatewayPairing> {
+  return api.get<GatewayPairing>(
+    `/channel-accounts/gateway/${encodeURIComponent(channel)}/pairings/${encodeURIComponent(pairingId)}`,
+  );
+}
+
+export function cancelGatewayPairing(
+  channel: Channel,
+  pairingId: string,
+): Promise<void> {
+  return api.delete(
+    `/channel-accounts/gateway/${encodeURIComponent(channel)}/pairings/${encodeURIComponent(pairingId)}`,
+  );
+}
+
+/** The ways a channel says a new person can be found. */
+export type ContactLookupKind = "handle" | "phone";
+
+/**
+ * Start a conversation with someone this account has not talked to yet.
+ * Nothing is sent: the conversation is opened for the first message.
+ */
+export function addChannelContact(
+  channelAccountId: string,
+  input: { kind: ContactLookupKind; value: string },
+): Promise<{ conversationId: string; displayName: string | null }> {
+  return api.post<{ conversationId: string; displayName: string | null }>(
+    `/channel-accounts/${encodeURIComponent(channelAccountId)}/contacts`,
+    input,
+  );
+}
+
 export function renameChannelAccount(
   channelAccountId: string,
   displayName: string,

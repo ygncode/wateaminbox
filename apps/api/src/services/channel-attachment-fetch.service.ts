@@ -1,6 +1,9 @@
 import { downloadTelegramFile } from "@wateaminbox/adapter-telegram";
 import { db } from "@wateaminbox/database";
+import type { ChannelProvider } from "@wateaminbox/shared";
 import { sql } from "kysely";
+import { GatewayRequestError } from "../channel-spine/providers/external-gateway/client.js";
+import { channelGatewayFor } from "../channel-spine/providers/external-gateway/gateways.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import { deleteMedia, uploadMedia } from "../lib/storage.js";
 import { readChannelCredential } from "./channel-credential.service.js";
@@ -13,6 +16,14 @@ import { getTenantConnection } from "./tenant.service.js";
 const logger = createLogger("ChannelAttachmentFetch");
 const LEASE_MS = 60_000;
 const MAX_ATTEMPTS = 6;
+/**
+ * Providers whose inbound attachments are fetched after the message arrives.
+ * Each has a branch in `downloadAttachment`.
+ */
+const FETCHING_PROVIDERS: readonly ChannelProvider[] = [
+  "telegram_bot",
+  "external_gateway",
+];
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let stopping = false;
@@ -22,6 +33,8 @@ interface AttachmentClaim {
   attachmentId: string;
   messageId: string;
   channelAccountId: string;
+  channel: string;
+  provider: string;
   providerAttachmentId: string;
   fileName: string | null;
   contentType: string | null;
@@ -38,12 +51,11 @@ export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
     .execute();
   for (const company of companies) {
     const authority = await getChannelSpineWorkspaceAuthority(company.id);
-    if (
-      authority.writeAuthority !== "neutral" ||
-      !isChannelProviderEnabled(authority, "telegram_bot")
-    ) {
-      continue;
-    }
+    if (authority.writeAuthority !== "neutral") continue;
+    const providers = FETCHING_PROVIDERS.filter((provider) =>
+      isChannelProviderEnabled(authority, provider),
+    );
+    if (providers.length === 0) continue;
     const tenantDb = await getTenantConnection(company.id);
     const claim = await tenantDb.transaction().execute(async (trx) => {
       const row = await trx
@@ -62,6 +74,8 @@ export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
           "attachment.content_type",
           "attachment.fetch_attempts",
           "account.id as channel_account_id",
+          "account.channel as channel",
+          "account.provider as provider",
         ])
         .where("attachment.status", "=", "pending")
         .where("attachment.provider_attachment_id", "is not", null)
@@ -72,7 +86,7 @@ export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
             eb("attachment.fetch_lease_expires_at", "<", new Date()),
           ]),
         )
-        .where("account.provider", "=", "telegram_bot")
+        .where("account.provider", "in", providers)
         .where("account.archived_at", "is", null)
         .orderBy("attachment.next_fetch_at")
         .orderBy("attachment.created_at")
@@ -96,6 +110,8 @@ export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
         attachmentId: row.id,
         messageId: row.message_id,
         channelAccountId: row.channel_account_id,
+        channel: row.channel,
+        provider: row.provider,
         providerAttachmentId: row.provider_attachment_id,
         fileName: row.file_name,
         contentType: row.content_type,
@@ -113,17 +129,7 @@ export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
 async function fetchClaim(claim: AttachmentClaim): Promise<void> {
   const tenantDb = await getTenantConnection(claim.companyId);
   try {
-    const token = await readChannelCredential(
-      tenantDb,
-      claim.companyId,
-      claim.channelAccountId,
-      "telegram_bot_token",
-    );
-    if (!token) throw new Error("telegram_credential_unavailable");
-    const downloaded = await downloadTelegramFile(
-      token,
-      claim.providerAttachmentId,
-    );
+    const downloaded = await downloadAttachment(claim);
     const contentType = storedContentType(
       downloaded.contentType,
       claim.contentType,
@@ -132,7 +138,7 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
       downloaded.data,
       contentType,
       claim.companyId,
-      claim.fileName ?? undefined,
+      claim.fileName ?? downloaded.fileName ?? undefined,
     );
     const stored = await tenantDb.transaction().execute(async (trx) => {
       const attachment = await trx
@@ -180,9 +186,13 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
     if (!stored) await deleteMedia(uploaded.key);
   } catch (error) {
     const permanent =
-      error instanceof Error &&
-      (error.message.includes("exceeds the download limit") ||
-        error.message.includes("invalid file"));
+      // A gateway answers 410 for a file that can never be fetched and 413
+      // for one over the limit; neither improves with another attempt.
+      (error instanceof GatewayRequestError &&
+        (error.status === 410 || error.status === 413)) ||
+      (error instanceof Error &&
+        (error.message.includes("exceeds the download limit") ||
+          error.message.includes("invalid file")));
     await tenantDb
       .updateTable("message_attachments")
       .set({
@@ -211,6 +221,32 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
       "Channel attachment fetch failed",
     );
   }
+}
+
+/** Fetch one attachment's bytes from the provider that holds them. */
+async function downloadAttachment(claim: AttachmentClaim): Promise<{
+  data: Uint8Array;
+  contentType?: string;
+  fileName?: string;
+}> {
+  if (claim.provider === "external_gateway") {
+    const gateway = channelGatewayFor(claim.channel);
+    if (!gateway) throw new Error("channel_gateway_not_configured");
+    return gateway.client.fetchAttachment(
+      claim.channelAccountId,
+      claim.companyId,
+      claim.providerAttachmentId,
+    );
+  }
+  const tenantDb = await getTenantConnection(claim.companyId);
+  const token = await readChannelCredential(
+    tenantDb,
+    claim.companyId,
+    claim.channelAccountId,
+    "telegram_bot_token",
+  );
+  if (!token) throw new Error("telegram_credential_unavailable");
+  return downloadTelegramFile(token, claim.providerAttachmentId);
 }
 
 async function poll(): Promise<void> {

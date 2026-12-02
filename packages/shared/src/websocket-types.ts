@@ -215,6 +215,11 @@ export interface ChannelMessageNewPayload {
     status?: string | null;
     senderName?: string | null;
     createdAt?: string;
+    /**
+     * Imported history: the message predates the account being connected.
+     * Clients show it but must not alert for it.
+     */
+    historySync?: boolean;
   };
   conversation: {
     id: string;

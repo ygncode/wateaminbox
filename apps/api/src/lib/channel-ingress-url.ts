@@ -17,3 +17,17 @@ export function channelIngressBaseUrl(): string {
 export function telegramIngressUrlPrefix(): string {
   return `${channelIngressBaseUrl()}/api/channel-ingress/telegram_bot/`;
 }
+
+/**
+ * The base a channel gateway delivers events to.
+ *
+ * A gateway is this deployment's own process on the private network, so it
+ * usually reaches the API directly and never through the public address.
+ * Falls back to the public base for a gateway that does live outside.
+ */
+export function gatewayIngressBaseUrl(): string {
+  return (env.CHANNEL_GATEWAY_INGRESS_URL || channelIngressBaseUrl()).replace(
+    /\/$/,
+    "",
+  );
+}

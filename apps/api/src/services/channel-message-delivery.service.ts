@@ -95,6 +95,7 @@ async function deliver(
       "message.timestamp",
       "message.deleted_by_sender",
       "message.sender_name",
+      "message.metadata",
       "conversation.id as conversation_id",
       "conversation.subject",
       "conversation.legacy_contact_id",
@@ -139,6 +140,12 @@ async function deliver(
           status: row.status,
           senderName: row.sender_name,
           createdAt: row.timestamp,
+          // Imported history refreshes open screens like any other message,
+          // but a client must not ring or pop a notification for it.
+          ...((row.metadata as { historySync?: unknown } | null)
+            ?.historySync === true
+            ? { historySync: true }
+            : {}),
         },
         conversation: {
           id: row.conversation_id,

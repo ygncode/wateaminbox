@@ -536,7 +536,8 @@
     "failedCount": "{{count}} failed",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Disconnected",
-    "whatsappAccountAria": "WhatsApp account: {{title}}"
+    "whatsappAccountAria": "WhatsApp account: {{title}}",
+    "awaitingAcceptance": "{{name}} has not accepted yet. You can write to them once they do."
   },
   "settings": {
     "title": "Settings",
@@ -1154,7 +1155,14 @@
     "exists": "Exists",
     "newLabel": "New",
     "andMore_one": "And {{count}} more contact...",
-    "andMore_other": "And {{count}} more contacts..."
+    "andMore_other": "And {{count}} more contacts...",
+    "channelLabel": "Channel",
+    "channelHint": "Find someone on {{channel}} to start a conversation. Nothing is sent until you write to them.",
+    "lookupBy": "Find by",
+    "lookupHandle": "{{channel}} ID",
+    "lookupPhone": "Phone number",
+    "lookupNotFound": "No one on {{channel}} matches that.",
+    "openConversation": "Open conversation"
   },
   "groups": {
     "participants": "Participants",
@@ -1743,6 +1751,26 @@
       "groupRestricted": "Group messages are limited: this bot has Telegram's privacy mode on, so it only receives commands and replies in groups. Send <code>/setprivacy</code> to @BotFather, choose this bot, select Disable, then remove and re-add it to each group. Direct chats are unaffected.",
       "webhookTakenOver": "Not receiving messages: another app registered its own webhook with this bot's token, so Telegram sends the messages there. Give that app its own bot, then choose Reconnect. Messages sent in the meantime are not delivered here.",
       "webhookMissing": "Not receiving messages: this bot's webhook was removed from Telegram. Choose Reconnect to receive messages again. Messages sent in the meantime are not delivered here."
+    },
+    "gateway": {
+      "linkTitle": "Link a {{name}} account",
+      "linkHint": "Scan the code with {{name}} on the phone that owns the account. Its chats then arrive in this workspace inbox.",
+      "preparing": "Preparing a code",
+      "scanTitle": "Scan this code with {{name}} on your phone",
+      "codeTitle": "Enter this code on your phone",
+      "codeHint": "{{name}} is asking for a verification code on your phone. Type the code shown here.",
+      "finishing": "Finishing the link",
+      "connectedTitle": "{{name}} linked",
+      "connectedBody": "{{account}} is now delivering messages into this workspace inbox.",
+      "startFailed": "A code could not be prepared.",
+      "expired": "The code expired before it was used.",
+      "rejected": "The link was declined or timed out on the phone.",
+      "failed": "The account could not be linked.",
+      "tryAgain": "Get a new code",
+      "noticeSingleSession": "Linking here signs this account out of its desktop browser extension. Signing in there again disconnects it here.",
+      "noticeRecentHistory": "Only messages the network still holds can be imported, which is usually the recent ones. Older chats appear without their history; that stays on the phone. Everything from now on is kept.",
+      "sessionEnded": "Signed out: this account's session was ended from another device. Link it again to reconnect. Messages sent in the meantime are not delivered here.",
+      "unlinkDescription": "This signs the account out here and erases its stored session, so reconnecting needs a new scan. Conversations, assignments, and notes are retained."
     },
     "archived": "Archived",
     "identityRetained": "Identity retained for historical inbox",

@@ -3,7 +3,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChannelAccountCard } from "@/components/connections/ChannelAccountCard";
 import { ChannelPickerDialog } from "@/components/connections/ChannelPickerDialog";
-import type { ChannelCatalogEntry } from "@/components/connections/channel-catalog";
+import {
+  type ChannelCatalogEntry,
+  catalogEntryForAccount,
+  GATEWAY_PROVIDER,
+} from "@/components/connections/channel-catalog";
+import { GatewayPairingDialog } from "@/components/connections/GatewayPairingDialog";
 import { TelegramConnectDialog } from "@/components/connections/TelegramConnectDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -95,6 +100,12 @@ export function MultiConnectionPanel({
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [telegramOpen, setTelegramOpen] = useState(false);
+  // The channel being linked through a gateway, and the account being linked
+  // again when this is a re-link rather than a new connection.
+  const [gatewayPairing, setGatewayPairing] = useState<{
+    entry: ChannelCatalogEntry;
+    accountId?: string;
+  } | null>(null);
   const [connectedTelegramName, setConnectedTelegramName] = useState<
     string | null
   >(null);
@@ -149,6 +160,10 @@ export function MultiConnectionPanel({
         connectTelegram.reset();
         setConnectedTelegramName(null);
         setTelegramOpen(true);
+        return;
+      }
+      if (entry.provider === GATEWAY_PROVIDER) {
+        setGatewayPairing({ entry });
       }
     },
     [connectTelegram, openWhatsAppSetup],
@@ -170,7 +185,14 @@ export function MultiConnectionPanel({
       whatsapp_linked_device: connections.length,
     };
     for (const account of channelAccounts) {
-      counts[account.provider] = (counts[account.provider] ?? 0) + 1;
+      // Tiles are keyed by provider, except gateway channels: they share one
+      // provider key, so each is counted under its own channel's tile.
+      const key =
+        account.provider === GATEWAY_PROVIDER
+          ? (catalogEntryForAccount(account.channel, account.provider)?.key ??
+            account.channel)
+          : account.provider;
+      counts[key] = (counts[key] ?? 0) + 1;
     }
     return counts;
   }, [channelAccounts, connections.length]);
@@ -461,6 +483,14 @@ export function MultiConnectionPanel({
         />
       )}
 
+      {gatewayPairing && (
+        <GatewayPairingDialog
+          entry={gatewayPairing.entry}
+          accountId={gatewayPairing.accountId}
+          onClose={() => setGatewayPairing(null)}
+        />
+      )}
+
       {/* Resumable naming and QR setup dialog. */}
       {showAddDialog && (
         <AddConnectionDialog
@@ -515,6 +545,15 @@ export function MultiConnectionPanel({
               isRenaming={renamingAccountId === account.id}
               isPausing={pausingAccountId === account.id}
               isResuming={resumingAccountId === account.id}
+              onRelink={() => {
+                const entry = catalogEntryForAccount(
+                  account.channel,
+                  account.provider,
+                );
+                if (entry) {
+                  setGatewayPairing({ entry, accountId: account.id });
+                }
+              }}
               onPause={() => {
                 setPausingAccountId(account.id);
                 pauseChannelAccount.mutate(account.id, {

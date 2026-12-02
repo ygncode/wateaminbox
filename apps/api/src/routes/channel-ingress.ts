@@ -4,6 +4,7 @@ import { isChannel, isChannelProvider } from "@wateaminbox/shared";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { applyNormalizedChannelEvent } from "../channel-spine/application/event-processor.js";
+import { ChannelIngressPayloadError } from "../channel-spine/application/ingress-errors.js";
 import { channelAdapterRegistry } from "../channel-spine/registry.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import { ChannelCredentialKeyError } from "../services/channel-credential.service.js";
@@ -113,6 +114,17 @@ channelIngressRoutes.post("/:provider/:routeKey", async (c) => {
       );
       throw new HTTPException(503, {
         message: "Channel credentials are unavailable",
+      });
+    }
+    // The sender is authentic but the delivery is not usable. Not a 401:
+    // see ChannelIngressPayloadError.
+    if (error instanceof ChannelIngressPayloadError) {
+      logger.warn(
+        { err: formatError(error), companyId: route.company_id, provider },
+        "Channel ingress delivery rejected",
+      );
+      throw new HTTPException(422, {
+        message: "Channel ingress delivery rejected",
       });
     }
     throw new HTTPException(401, {

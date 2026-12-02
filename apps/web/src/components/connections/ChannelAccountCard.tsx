@@ -4,6 +4,7 @@ import {
   MoreVertical,
   Power,
   PowerOff,
+  QrCode,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import type { ChannelAccount } from "@/lib/api/channel-accounts";
 import { cn } from "@/lib/utils";
-import { catalogEntryForAccount } from "./channel-catalog";
+import { catalogEntryForAccount, GATEWAY_PROVIDER } from "./channel-catalog";
 
 interface ChannelAccountCardProps {
   account: ChannelAccount;
@@ -25,6 +26,8 @@ interface ChannelAccountCardProps {
   isRenaming: boolean;
   onPause: () => void;
   onResume: () => void;
+  /** Start a new pairing for an account whose session has ended. */
+  onRelink: () => void;
   isPausing: boolean;
   isResuming: boolean;
 }
@@ -50,6 +53,7 @@ export function ChannelAccountCard({
   isRenaming,
   onPause,
   onResume,
+  onRelink,
   isPausing,
   isResuming,
 }: ChannelAccountCardProps) {
@@ -66,6 +70,11 @@ export function ChannelAccountCard({
     account.status === "error" &&
     (account.providerStatus === "webhook_taken_over" ||
       account.providerStatus === "webhook_missing");
+  const isGateway = account.provider === GATEWAY_PROVIDER;
+  // A gateway account in error has lost its session: it was signed out from
+  // another device, or the link failed to start. Resuming cannot bring back a
+  // session that no longer exists, so the only way forward is to pair again.
+  const needsRelink = isGateway && account.status === "error";
   const canResume = isPaused || webhookLost;
   const isBusy = isPausing || isResuming;
   const name = account.displayName?.trim() || entry?.name || account.channel;
@@ -173,16 +182,21 @@ export function ChannelAccountCard({
                 and it is what their customers see. */}
             {account.username
               ? ` · @${account.username}`
-              : account.externalAccountId
+              : // A gateway account's remote ID is an opaque internal key,
+                // not something an operator or their customer ever sees.
+                account.externalAccountId && !isGateway
                 ? ` · ${account.externalAccountId}`
                 : ""}
           </p>
           {/* A provider status is the only clue when a webhook half-registered. */}
-          {account.providerStatus && !isLive && !webhookLost && (
-            <p className="truncate text-xs text-warning">
-              {account.providerStatus.split("_").join(" ")}
-            </p>
-          )}
+          {account.providerStatus &&
+            !isLive &&
+            !webhookLost &&
+            !needsRelink && (
+              <p className="truncate text-xs text-warning">
+                {account.providerStatus.split("_").join(" ")}
+              </p>
+            )}
         </div>
 
         {/*
@@ -230,7 +244,19 @@ export function ChannelAccountCard({
                   <Edit2 className="h-4 w-4 text-fg-subtle" />
                   {t("connections.rename", "Rename")}
                 </button>
-                {canResume ? (
+                {needsRelink ? (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-start text-sm text-accent transition-colors hover:bg-accent-soft"
+                    onClick={() => {
+                      onRelink();
+                      setShowMenu(false);
+                    }}
+                  >
+                    <QrCode className="h-4 w-4" />
+                    {t("connections.linkAgain")}
+                  </button>
+                ) : canResume ? (
                   <button
                     type="button"
                     disabled={isBusy}
@@ -296,6 +322,17 @@ export function ChannelAccountCard({
         </p>
       )}
 
+      {needsRelink && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-warning/30 bg-warning-soft px-3.5 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-warning">
+            {t("connections.gateway.sessionEnded")}
+          </p>
+          <Button size="sm" variant="outline" onClick={onRelink}>
+            {t("connections.linkAgain")}
+          </Button>
+        </div>
+      )}
+
       {groupMessagesRestricted && (
         <p className="border-t border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs leading-5 text-warning">
           <Trans
@@ -332,11 +369,15 @@ export function ChannelAccountCard({
           defaultValue: "Archive and unlink {{name}}?",
           name,
         })}
-        description={t("connections.channelArchiveUnlinkDescription", {
-          defaultValue:
-            "This removes the webhook from {{channel}} and erases the stored credential, so reconnecting needs the bot token again. Conversations, assignments, and notes are retained.",
-          channel: entry?.name ?? account.channel,
-        })}
+        description={
+          isGateway
+            ? t("connections.gateway.unlinkDescription")
+            : t("connections.channelArchiveUnlinkDescription", {
+                defaultValue:
+                  "This removes the webhook from {{channel}} and erases the stored credential, so reconnecting needs the bot token again. Conversations, assignments, and notes are retained.",
+                channel: entry?.name ?? account.channel,
+              })
+        }
         confirmText={t("connections.archiveUnlink", "Archive & unlink")}
         onConfirm={() => {
           onDisconnect();

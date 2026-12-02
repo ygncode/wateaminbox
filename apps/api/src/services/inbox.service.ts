@@ -39,6 +39,8 @@ export interface InboxQuery {
   /** Page down from the cursor ("after", default) or back up ("before"). */
   direction?: InboxDirection;
   includeGroups?: boolean;
+  /** Only group conversations on channel accounts; no customer rows. */
+  channelGroupsOnly?: boolean;
   /** Narrow to one account: a WhatsApp connection or a channel account. */
   accountId?: string;
   tagIds?: string[];
@@ -107,22 +109,27 @@ export async function getInboxPage(
   // One extra row from each side tells us whether anything follows the page.
   const probe = query.limit + 1;
   const [contactPage, threads] = await Promise.all([
-    getContactsWithLastMessage(tenantDb, companyId, {
-      search: query.search,
-      limit: probe,
-      cursor: query.cursor,
-      cursorDirection: query.direction,
-      skipCount: true,
-      includeGroups: query.includeGroups,
-      channelAccountId: query.accountId,
-      tagIds: query.tagIds,
-      assignedToMe: query.assignedToMe,
-      unassigned: query.unassigned,
-      userId: query.userId,
-      restrictToAssigned: query.restrictToAssigned,
-      conversationStatus: query.conversationStatus,
-      unreadOnly: query.unreadOnly,
-    }),
+    // Customer rows are people and WhatsApp's own groups; neither is a
+    // channel group, so that half is skipped entirely when only those are
+    // asked for.
+    query.channelGroupsOnly
+      ? Promise.resolve({ contacts: [] })
+      : getContactsWithLastMessage(tenantDb, companyId, {
+          search: query.search,
+          limit: probe,
+          cursor: query.cursor,
+          cursorDirection: query.direction,
+          skipCount: true,
+          includeGroups: query.includeGroups,
+          channelAccountId: query.accountId,
+          tagIds: query.tagIds,
+          assignedToMe: query.assignedToMe,
+          unassigned: query.unassigned,
+          userId: query.userId,
+          restrictToAssigned: query.restrictToAssigned,
+          conversationStatus: query.conversationStatus,
+          unreadOnly: query.unreadOnly,
+        }),
     query.includeThreads
       ? listInboxThreads(tenantDb, companyId, { ...query, limit: probe })
       : Promise.resolve([]),
@@ -230,7 +237,9 @@ export async function listInboxThreads(
       query.accountId,
     );
   }
-  if (!query.includeGroups) {
+  if (query.channelGroupsOnly) {
+    builder = builder.where("conversation.kind", "!=", "direct");
+  } else if (!query.includeGroups) {
     builder = builder.where("conversation.kind", "=", "direct");
   }
   if (query.conversationStatus && query.conversationStatus !== "all") {
