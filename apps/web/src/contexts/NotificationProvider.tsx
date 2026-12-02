@@ -388,7 +388,9 @@ export function NotificationProvider({
     const unsubscribeChannel = subscribeUser<ChannelMessageNewPayload>(
       "channel_message:new",
       ({ message, conversation }) => {
-        if (message.direction !== "inbound") return;
+        // Imported history is what the account already held before it was
+        // connected. It fills in the thread; it is not news to ring for.
+        if (message.direction !== "inbound" || message.historySync) return;
         const threadId = message.conversationId || conversation.id;
         const rowId = conversation.legacyContactId ?? null;
         alert({

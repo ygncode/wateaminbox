@@ -463,7 +463,16 @@ export function ChatPage() {
             isSending={isSending}
             contactName={threadContact.name}
           >
-            {channelConversation ? (
+            {channelConversation?.awaitingAcceptance ? (
+              // No composer at all: a disabled box invites typing a message
+              // that cannot be sent, and says nothing about why.
+              <p
+                role="status"
+                className="border-t border-line bg-subtle px-4 py-3 text-center text-sm text-fg-muted"
+              >
+                {t("chat.awaitingAcceptance", { name: threadContact.name })}
+              </p>
+            ) : channelConversation ? (
               <ChannelComposerGate
                 capabilities={channelCapabilities}
                 isLoading={areChannelCapabilitiesLoading}

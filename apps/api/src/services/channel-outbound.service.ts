@@ -1,3 +1,4 @@
+import { isAwaitingAcceptance } from "./conversation-acceptance.service.js";
 import { createHash } from "node:crypto";
 import { db } from "@wateaminbox/database";
 import type {
@@ -389,6 +390,10 @@ async function isClaimStillAuthorized(claim: ClaimedIntent): Promise<boolean> {
   const member = await getMemberWithPermissions(claim.companyId, actorUserId);
   if (!member?.permissions.can_send_messages) return false;
   const tenantDb = await getTenantConnection(claim.companyId);
+  // Checked here as well as where the message was composed: a scheduled
+  // message or an automation queues its intent by another road, and none of
+  // them may reach someone who has not accepted the account yet.
+  if (await isAwaitingAcceptance(tenantDb, claim.conversationId)) return false;
   const conversation = await tenantDb
     .selectFrom("conversations as conversation")
     .innerJoin(

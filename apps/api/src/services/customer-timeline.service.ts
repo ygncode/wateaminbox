@@ -91,6 +91,10 @@ export async function resolveCustomerThreads(
       JOIN ${schema}.${sql.ref("conversations")} conversation
         ON conversation.id = participant.conversation_id
        AND conversation.archived_at IS NULL
+       -- Personal threads only. A group the customer is a member of is a
+       -- place, not a conversation with them: folding it in here showed
+       -- every member's messages inside one customer's own thread.
+       AND conversation.kind = 'direct'
     UNION
     SELECT (SELECT id FROM canonical), NULL, grp.id FROM grp
   `.execute(db);

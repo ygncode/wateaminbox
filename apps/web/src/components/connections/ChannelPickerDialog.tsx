@@ -12,9 +12,9 @@ import { Input } from "@/components/ui/input";
 import type { ChannelProviderAvailability } from "@/lib/api/channel-accounts";
 import { cn } from "@/lib/utils";
 import {
-  CHANNEL_CATALOG,
   type ChannelCatalogEntry,
   channelUnavailableReason,
+  resolveChannelCatalog,
 } from "./channel-catalog";
 
 interface ChannelPickerDialogProps {
@@ -44,12 +44,11 @@ export function ChannelPickerDialog({
   const [query, setQuery] = useState("");
 
   const entries = useMemo(() => {
+    const catalog = resolveChannelCatalog(availability);
     const needle = query.trim().toLowerCase();
-    if (!needle) return CHANNEL_CATALOG;
-    return CHANNEL_CATALOG.filter((entry) =>
-      entry.name.toLowerCase().includes(needle),
-    );
-  }, [query]);
+    if (!needle) return catalog;
+    return catalog.filter((entry) => entry.name.toLowerCase().includes(needle));
+  }, [availability, query]);
 
   const reasonFor = (entry: ChannelCatalogEntry): string | null =>
     channelUnavailableReason(entry, availability, isLoadingAvailability);

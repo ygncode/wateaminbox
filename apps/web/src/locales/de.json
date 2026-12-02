@@ -536,7 +536,8 @@
     "failedCount": "{{count}} fehlgeschlagen",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Getrennt",
-    "whatsappAccountAria": "WhatsApp-Konto: {{title}}"
+    "whatsappAccountAria": "WhatsApp-Konto: {{title}}",
+    "awaitingAcceptance": "{{name}} hat noch nicht angenommen. Sie können schreiben, sobald das geschehen ist."
   },
   "settings": {
     "title": "Einstellungen",
@@ -1154,7 +1155,14 @@
     "exists": "Vorhanden",
     "newLabel": "Neu",
     "andMore_one": "Und {{count}} weiterer Kontakt...",
-    "andMore_other": "Und {{count}} weitere Kontakte..."
+    "andMore_other": "Und {{count}} weitere Kontakte...",
+    "channelLabel": "Kanal",
+    "channelHint": "Suchen Sie jemanden auf {{channel}}, um eine Unterhaltung zu beginnen. Es wird nichts gesendet, bis Sie schreiben.",
+    "lookupBy": "Suchen nach",
+    "lookupHandle": "{{channel}}-ID",
+    "lookupPhone": "Telefonnummer",
+    "lookupNotFound": "Niemand auf {{channel}} passt dazu.",
+    "openConversation": "Unterhaltung öffnen"
   },
   "groups": {
     "participants": "Teilnehmer",
@@ -1743,6 +1751,26 @@
       "groupRestricted": "Gruppennachrichten sind eingeschränkt: Bei diesem Bot ist der Datenschutzmodus von Telegram aktiviert, daher empfängt er in Gruppen nur Befehle und Antworten. Senden Sie <code>/setprivacy</code> an @BotFather, wählen Sie diesen Bot, wählen Sie Disable und entfernen Sie ihn dann aus jeder Gruppe und fügen Sie ihn erneut hinzu. Direktchats sind nicht betroffen.",
       "webhookTakenOver": "Keine Nachrichten: Eine andere App hat mit dem Token dieses Bots einen eigenen Webhook registriert, daher sendet Telegram die Nachrichten dorthin. Gib dieser App einen eigenen Bot und wähle dann „Erneut verbinden“. In der Zwischenzeit gesendete Nachrichten kommen hier nicht an.",
       "webhookMissing": "Keine Nachrichten: Der Webhook dieses Bots wurde bei Telegram entfernt. Wähle „Erneut verbinden“, um wieder Nachrichten zu empfangen. In der Zwischenzeit gesendete Nachrichten kommen hier nicht an."
+    },
+    "gateway": {
+      "linkTitle": "{{name}}-Konto verknüpfen",
+      "linkHint": "Scannen Sie den Code mit {{name}} auf dem Telefon, dem das Konto gehört. Die Chats erscheinen dann im Posteingang dieses Workspace.",
+      "preparing": "Code wird vorbereitet",
+      "scanTitle": "Scannen Sie diesen Code mit {{name}} auf Ihrem Telefon",
+      "codeTitle": "Geben Sie diesen Code auf Ihrem Telefon ein",
+      "codeHint": "{{name}} fragt auf Ihrem Telefon nach einem Bestätigungscode. Geben Sie den hier angezeigten Code ein.",
+      "finishing": "Verknüpfung wird abgeschlossen",
+      "connectedTitle": "{{name}} verknüpft",
+      "connectedBody": "{{account}} liefert jetzt Nachrichten in den Posteingang dieses Workspace.",
+      "startFailed": "Es konnte kein Code vorbereitet werden.",
+      "expired": "Der Code ist abgelaufen, bevor er verwendet wurde.",
+      "rejected": "Die Verknüpfung wurde auf dem Telefon abgelehnt oder ist abgelaufen.",
+      "failed": "Das Konto konnte nicht verknüpft werden.",
+      "tryAgain": "Neuen Code anfordern",
+      "noticeSingleSession": "Die Verknüpfung hier meldet dieses Konto von seiner Desktop-Browsererweiterung ab. Eine erneute Anmeldung dort trennt es hier.",
+      "noticeRecentHistory": "Es können nur Nachrichten importiert werden, die das Netzwerk noch gespeichert hat, in der Regel die neueren. Ältere Chats erscheinen ohne Verlauf; dieser bleibt auf dem Telefon. Ab jetzt wird alles aufbewahrt.",
+      "sessionEnded": "Abgemeldet: Die Sitzung dieses Kontos wurde von einem anderen Gerät beendet. Verknüpfen Sie es erneut, um die Verbindung wiederherzustellen. In der Zwischenzeit gesendete Nachrichten werden hier nicht zugestellt.",
+      "unlinkDescription": "Das Konto wird hier abgemeldet und seine gespeicherte Sitzung gelöscht, sodass eine erneute Verbindung einen neuen Scan erfordert. Unterhaltungen, Zuweisungen und Notizen bleiben erhalten."
     },
     "archived": "Archiviert",
     "identityRetained": "Identität für den früheren Posteingang beibehalten",

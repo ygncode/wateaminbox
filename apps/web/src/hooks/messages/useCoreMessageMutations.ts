@@ -193,7 +193,13 @@ export function useStarMessage() {
       messageId: string;
       conversationId: string;
       isStarred: boolean;
-    }) => api.patch<Message>(`/messages/${messageId}`, { isStarred }),
+    }) =>
+      // The API stars with POST and unstars with DELETE on /star. This used
+      // to PATCH the message itself, a route the API does not have, so every
+      // star was answered 404 and rolled back.
+      isStarred
+        ? api.post<{ isStarred: boolean }>(`/messages/${messageId}/star`, {})
+        : api.delete<{ isStarred: boolean }>(`/messages/${messageId}/star`),
     onMutate: async ({ messageId, conversationId, isStarred }) => {
       // Cancel the query the rendered thread actually reads before writing to
       // it, or an in-flight refetch can resolve afterwards and undo the toggle.

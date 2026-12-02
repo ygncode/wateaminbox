@@ -524,7 +524,8 @@
     "failedCount": "{{count}} 条失败",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "已断开",
-    "whatsappAccountAria": "WhatsApp 账号：{{title}}"
+    "whatsappAccountAria": "WhatsApp 账号：{{title}}",
+    "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。"
   },
   "settings": {
     "title": "设置",
@@ -1134,7 +1135,14 @@
     "status": "状态",
     "exists": "已存在",
     "newLabel": "新建",
-    "andMore_other": "以及另外 {{count}} 位联系人…"
+    "andMore_other": "以及另外 {{count}} 位联系人…",
+    "channelLabel": "渠道",
+    "channelHint": "在 {{channel}} 上查找某人以开始会话。在您发送消息之前不会发出任何内容。",
+    "lookupBy": "查找方式",
+    "lookupHandle": "{{channel}} ID",
+    "lookupPhone": "电话号码",
+    "lookupNotFound": "{{channel}} 上没有匹配的用户。",
+    "openConversation": "打开会话"
   },
   "groups": {
     "participants": "群成员",
@@ -1719,6 +1727,26 @@
       "groupRestricted": "群消息受限：此机器人开启了 Telegram 隐私模式，在群里只能收到命令和回复。请向 @BotFather 发送 <code>/setprivacy</code>，选择此机器人并选择 Disable，然后在每个群中移除并重新添加。私聊不受影响。",
       "webhookTakenOver": "未在接收消息：另一个应用使用此机器人的令牌注册了自己的 Webhook，Telegram 会把消息发到那里。请为该应用单独创建一个机器人，然后选择“重新连接”。在此期间发送的消息不会送达这里。",
       "webhookMissing": "未在接收消息：此机器人的 Webhook 已从 Telegram 移除。选择“重新连接”即可重新接收消息。在此期间发送的消息不会送达这里。"
+    },
+    "gateway": {
+      "linkTitle": "关联 {{name}} 账号",
+      "linkHint": "请在该账号所属的手机上用 {{name}} 扫描此二维码。之后其聊天会进入此工作区的收件箱。",
+      "preparing": "正在准备二维码",
+      "scanTitle": "请在手机上用 {{name}} 扫描此二维码",
+      "codeTitle": "请在手机上输入此验证码",
+      "codeHint": "{{name}} 正在您的手机上要求输入验证码，请输入此处显示的验证码。",
+      "finishing": "正在完成关联",
+      "connectedTitle": "{{name}} 已关联",
+      "connectedBody": "{{account}} 的消息现在会进入此工作区的收件箱。",
+      "startFailed": "无法准备二维码。",
+      "expired": "二维码在使用前已过期。",
+      "rejected": "关联在手机上被拒绝或已超时。",
+      "failed": "无法关联该账号。",
+      "tryAgain": "获取新的二维码",
+      "noticeSingleSession": "在此关联会使该账号从其桌面浏览器扩展中退出登录。在那里重新登录会断开此处的连接。",
+      "noticeRecentHistory": "只能导入网络仍保留的消息，通常是较新的消息。较早的聊天会显示但不含历史记录，那些记录只保存在手机上。从现在起的所有消息都会保留。",
+      "sessionEnded": "已退出登录：该账号的会话已被其他设备结束。请重新关联以恢复连接。在此期间发送的消息不会送达此处。",
+      "unlinkDescription": "这会在此处退出该账号并清除其已保存的会话，因此重新连接需要再次扫码。会话、分配和备注都会保留。"
     },
     "archived": "已归档",
     "identityRetained": "已保留身份，用于历史收件箱",

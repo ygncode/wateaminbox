@@ -160,6 +160,15 @@ export const env = {
   // local development means a tunnel; `APP_URL` stays pointed at the app so
   // email, OAuth consent, and invite links keep working.
   CHANNEL_INGRESS_PUBLIC_URL: getEnv("CHANNEL_INGRESS_PUBLIC_URL", ""),
+  // Channel gateways this deployment talks to, as comma-separated
+  // `channel=baseUrl` pairs (for example `line=http://line-gateway:8790`).
+  // Empty means none. See docs/channel-gateway-protocol.md.
+  CHANNEL_GATEWAYS: getEnv("CHANNEL_GATEWAYS", ""),
+  // Shared secret that signs requests to every configured gateway.
+  CHANNEL_GATEWAY_SECRET: getEnv("CHANNEL_GATEWAY_SECRET", ""),
+  // Where a gateway reaches this API to deliver events. A gateway usually
+  // sits on the private network, so this is rarely the public URL.
+  CHANNEL_GATEWAY_INGRESS_URL: getEnv("CHANNEL_GATEWAY_INGRESS_URL", ""),
   CHANNEL_CREDENTIAL_ENCRYPTION_KEYS: getEnv(
     "CHANNEL_CREDENTIAL_ENCRYPTION_KEYS",
     "",

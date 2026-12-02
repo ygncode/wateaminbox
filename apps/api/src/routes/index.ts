@@ -7,6 +7,7 @@ import { authRoutes } from "./auth/index.js";
 import { bulkJobRoutes } from "./bulk-jobs.js";
 import { catalogRoutes } from "./catalogs.js";
 import { channelAccountRoutes } from "./channel-accounts.js";
+import { channelGatewayRoutes } from "./channel-gateway.js";
 import { channelIngressRoutes } from "./channel-ingress.js";
 import { companyRoutes, invitationRoutes } from "./companies.js";
 import { contactRoutes } from "./contacts/index.js";
@@ -48,6 +49,8 @@ routes.route("/invitations", invitationRoutes);
 
 // WhatsApp compatibility and channel-neutral account routes
 routes.route("/whatsapp", whatsappRoutes);
+// Registered first: the more specific prefix must win over `/:id` below.
+routes.route("/channel-accounts/gateway", channelGatewayRoutes);
 routes.route("/channel-accounts", channelAccountRoutes);
 
 // Contact routes

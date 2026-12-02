@@ -524,7 +524,8 @@
     "failedCount": "{{count}} gagal",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Terputus",
-    "whatsappAccountAria": "Akaun WhatsApp: {{title}}"
+    "whatsappAccountAria": "Akaun WhatsApp: {{title}}",
+    "awaitingAcceptance": "{{name}} belum menerima. Anda boleh menulis kepadanya selepas dia menerima."
   },
   "settings": {
     "title": "Tetapan",
@@ -1134,7 +1135,14 @@
     "status": "Status",
     "exists": "Sudah wujud",
     "newLabel": "Baharu",
-    "andMore_other": "Dan {{count}} lagi kenalan..."
+    "andMore_other": "Dan {{count}} lagi kenalan...",
+    "channelLabel": "Saluran",
+    "channelHint": "Cari seseorang di {{channel}} untuk memulakan perbualan. Tiada apa-apa dihantar sehingga anda menulis kepadanya.",
+    "lookupBy": "Cari mengikut",
+    "lookupHandle": "ID {{channel}}",
+    "lookupPhone": "Nombor telefon",
+    "lookupNotFound": "Tiada sesiapa di {{channel}} yang sepadan.",
+    "openConversation": "Buka perbualan"
   },
   "groups": {
     "participants": "Peserta",
@@ -1719,6 +1727,26 @@
       "groupRestricted": "Mesej kumpulan terhad: bot ini mempunyai mod privasi Telegram dihidupkan, jadi ia hanya menerima arahan dan balasan dalam kumpulan. Hantar <code>/setprivacy</code> kepada @BotFather, pilih bot ini, pilih Disable, kemudian alih keluar dan tambah semula ke setiap kumpulan. Sembang terus tidak terjejas.",
       "webhookTakenOver": "Tidak menerima mesej: aplikasi lain mendaftarkan webhook sendiri dengan token bot ini, jadi Telegram menghantar mesej ke sana. Beri aplikasi itu bot sendiri, kemudian pilih Sambung semula. Mesej yang dihantar dalam tempoh itu tidak sampai ke sini.",
       "webhookMissing": "Tidak menerima mesej: webhook bot ini telah dibuang daripada Telegram. Pilih Sambung semula untuk menerima mesej semula. Mesej yang dihantar dalam tempoh itu tidak sampai ke sini."
+    },
+    "gateway": {
+      "linkTitle": "Pautkan akaun {{name}}",
+      "linkHint": "Imbas kod dengan {{name}} pada telefon pemilik akaun. Sembangnya akan masuk ke peti masuk ruang kerja ini.",
+      "preparing": "Menyediakan kod",
+      "scanTitle": "Imbas kod ini dengan {{name}} pada telefon anda",
+      "codeTitle": "Masukkan kod ini pada telefon anda",
+      "codeHint": "{{name}} meminta kod pengesahan pada telefon anda. Taip kod yang dipaparkan di sini.",
+      "finishing": "Menyelesaikan pautan",
+      "connectedTitle": "{{name}} dipautkan",
+      "connectedBody": "{{account}} kini menghantar mesej ke peti masuk ruang kerja ini.",
+      "startFailed": "Kod tidak dapat disediakan.",
+      "expired": "Kod tamat tempoh sebelum digunakan.",
+      "rejected": "Pautan ditolak atau tamat masa pada telefon.",
+      "failed": "Akaun tidak dapat dipautkan.",
+      "tryAgain": "Dapatkan kod baharu",
+      "noticeSingleSession": "Memautkan di sini akan log keluar akaun ini daripada sambungan pelayar desktopnya. Log masuk semula di sana akan memutuskannya di sini.",
+      "noticeRecentHistory": "Hanya mesej yang masih disimpan oleh rangkaian boleh diimport, biasanya yang terkini. Sembang lama muncul tanpa sejarahnya; sejarah itu kekal pada telefon. Semua mesej mulai sekarang disimpan.",
+      "sessionEnded": "Log keluar: sesi akaun ini ditamatkan daripada peranti lain. Pautkan semula untuk menyambung. Mesej yang dihantar dalam tempoh itu tidak diterima di sini.",
+      "unlinkDescription": "Tindakan ini log keluar akaun di sini dan memadam sesi tersimpannya, jadi penyambungan semula memerlukan imbasan baharu. Perbualan, tugasan dan nota dikekalkan."
     },
     "archived": "Diarkibkan",
     "identityRetained": "Identiti dikekalkan untuk peti masuk sejarah",

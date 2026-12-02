@@ -524,7 +524,8 @@
     "failedCount": "{{count}} gagal",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Terputus",
-    "whatsappAccountAria": "Akun WhatsApp: {{title}}"
+    "whatsappAccountAria": "Akun WhatsApp: {{title}}",
+    "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima."
   },
   "settings": {
     "title": "Pengaturan",
@@ -1134,7 +1135,14 @@
     "status": "Status",
     "exists": "Sudah ada",
     "newLabel": "Baru",
-    "andMore_other": "Dan {{count}} kontak lainnya..."
+    "andMore_other": "Dan {{count}} kontak lainnya...",
+    "channelLabel": "Kanal",
+    "channelHint": "Cari seseorang di {{channel}} untuk memulai percakapan. Tidak ada yang dikirim sampai Anda menulis kepadanya.",
+    "lookupBy": "Cari berdasarkan",
+    "lookupHandle": "ID {{channel}}",
+    "lookupPhone": "Nomor telepon",
+    "lookupNotFound": "Tidak ada orang di {{channel}} yang cocok.",
+    "openConversation": "Buka percakapan"
   },
   "groups": {
     "participants": "Peserta",
@@ -1719,6 +1727,26 @@
       "groupRestricted": "Pesan grup terbatas: bot ini menggunakan mode privasi Telegram yang aktif, sehingga di grup hanya menerima perintah dan balasan. Kirim <code>/setprivacy</code> ke @BotFather, pilih bot ini, pilih Disable, lalu keluarkan dan tambahkan kembali ke setiap grup. Obrolan langsung tidak terpengaruh.",
       "webhookTakenOver": "Tidak menerima pesan: aplikasi lain mendaftarkan webhook-nya sendiri dengan token bot ini, jadi Telegram mengirim pesan ke sana. Buat bot tersendiri untuk aplikasi itu, lalu pilih Hubungkan ulang. Pesan yang dikirim selama itu tidak sampai ke sini.",
       "webhookMissing": "Tidak menerima pesan: webhook bot ini dihapus dari Telegram. Pilih Hubungkan ulang untuk menerima pesan lagi. Pesan yang dikirim selama itu tidak sampai ke sini."
+    },
+    "gateway": {
+      "linkTitle": "Tautkan akun {{name}}",
+      "linkHint": "Pindai kode dengan {{name}} di ponsel pemilik akun. Obrolannya akan masuk ke kotak masuk workspace ini.",
+      "preparing": "Menyiapkan kode",
+      "scanTitle": "Pindai kode ini dengan {{name}} di ponsel Anda",
+      "codeTitle": "Masukkan kode ini di ponsel Anda",
+      "codeHint": "{{name}} meminta kode verifikasi di ponsel Anda. Ketik kode yang ditampilkan di sini.",
+      "finishing": "Menyelesaikan penautan",
+      "connectedTitle": "{{name}} tertaut",
+      "connectedBody": "{{account}} kini mengirimkan pesan ke kotak masuk workspace ini.",
+      "startFailed": "Kode tidak dapat disiapkan.",
+      "expired": "Kode kedaluwarsa sebelum digunakan.",
+      "rejected": "Penautan ditolak atau kehabisan waktu di ponsel.",
+      "failed": "Akun tidak dapat ditautkan.",
+      "tryAgain": "Dapatkan kode baru",
+      "noticeSingleSession": "Menautkan di sini akan mengeluarkan akun ini dari ekstensi browser desktopnya. Masuk lagi di sana akan memutuskannya di sini.",
+      "noticeRecentHistory": "Hanya pesan yang masih disimpan jaringan yang dapat diimpor, biasanya yang terbaru. Obrolan lama muncul tanpa riwayatnya; riwayat itu tetap di ponsel. Semua pesan mulai sekarang disimpan.",
+      "sessionEnded": "Keluar: sesi akun ini diakhiri dari perangkat lain. Tautkan lagi untuk menyambungkan kembali. Pesan yang dikirim sementara itu tidak diterima di sini.",
+      "unlinkDescription": "Tindakan ini mengeluarkan akun di sini dan menghapus sesi tersimpannya, sehingga menyambungkan kembali memerlukan pemindaian baru. Percakapan, penugasan, dan catatan tetap disimpan."
     },
     "archived": "Diarsipkan",
     "identityRetained": "Identitas dipertahankan untuk riwayat kotak masuk",

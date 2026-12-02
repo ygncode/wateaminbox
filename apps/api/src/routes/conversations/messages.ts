@@ -62,6 +62,12 @@ import {
   enqueueCommand,
   enqueueSessionCommand,
 } from "../../services/command-outbox.service.js";
+import {
+  ensureActiveCaseWithin,
+  hasCaseHistory,
+  reopenAsNewCaseForConversation,
+} from "../../services/conversation-case.service.js";
+import { isAwaitingAcceptance } from "../../services/conversation-acceptance.service.js";
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
 import { resolveThreadProvenance } from "../../services/message-provenance.service.js";
@@ -535,6 +541,7 @@ messageRoutes.post(
       )
       .select([
         "conversation.id",
+        "conversation.kind",
         "conversation.channel_account_id",
         "conversation.legacy_contact_id",
         "conversation.external_thread_id",
@@ -556,7 +563,16 @@ messageRoutes.post(
       if (
         !isChannel(neutralConversation.channel) ||
         !isChannelProvider(neutralConversation.provider) ||
-        !["telegram_bot", "whatsapp_linked_device"].includes(
+        ![
+          "telegram_bot",
+          "whatsapp_linked_device",
+          "external_gateway",
+        ].includes(neutralConversation.provider) ||
+        // A gateway account outlives the configuration that served it. With
+        // no adapter registered for its channel there is nothing to send
+        // through, and saying so now beats an intent that can never leave.
+        !channelAdapterRegistry.has(
+          neutralConversation.channel,
           neutralConversation.provider,
         )
       ) {
@@ -567,6 +583,19 @@ messageRoutes.post(
       }
       if (!(await isChannelSpineTenantReady(tenantDb, companyId))) {
         return c.json({ error: "Channel storage indexes are not ready" }, 503);
+      }
+      // Refused before anything is stored or queued. On a network that
+      // requires acceptance first, a message to someone who has not accepted
+      // is not merely undelivered: it can cost the workspace its account.
+      if (await isAwaitingAcceptance(tenantDb, neutralConversation.id)) {
+        return c.json(
+          {
+            error:
+              "This person has not accepted yet. You can write once they do.",
+            code: "RECIPIENT_PENDING",
+          },
+          409,
+        );
       }
       // The legacy path refuses a send to an inactive connection outright. The
       // neutral path would instead accept it and retry the intent every
@@ -697,8 +726,44 @@ messageRoutes.post(
       }
       const messageId = crypto.randomUUID();
       let neutralAutoAssigned = false;
+      // A conversation that came in with imported history has no case: the
+      // import opens none, because a case for messages from three weeks ago
+      // starts an SLA clock that is already breached. The lifecycle has to
+      // start somewhere, so the first reply starts it - only when the
+      // conversation has never had a case at all. A thread whose last case
+      // was resolved still refuses the send: reopening is an explicit,
+      // audited action.
+      //
+      // A group has no customer row, so its cases are keyed by the
+      // conversation and opened through the conversation's own path.
+      if (
+        !neutralConversation.legacy_contact_id &&
+        !(await hasCaseHistory(tenantDb, neutralConversation.id))
+      ) {
+        await reopenAsNewCaseForConversation(
+          tenantDb,
+          {
+            id: neutralConversation.id,
+            isGroup: neutralConversation.kind !== "direct",
+          },
+          { companyId, openedBy: user.id, expectedMode: "open" },
+        );
+      }
       await tenantDb.transaction().execute(async (trx) => {
         await reserveMediaReferences(trx, companyId, [storedMediaReference]);
+        if (
+          neutralConversation.legacy_contact_id &&
+          !(await hasCaseHistory(trx, neutralConversation.legacy_contact_id))
+        ) {
+          await ensureActiveCaseWithin(
+            trx,
+            {
+              id: neutralConversation.legacy_contact_id,
+              isGroup: neutralConversation.kind !== "direct",
+            },
+            { companyId, openedBy: user.id, reason: "" },
+          );
+        }
         const access = await requireConversationSendAccess(
           trx,
           neutralConversation.id,

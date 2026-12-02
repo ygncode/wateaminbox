@@ -30,6 +30,11 @@ export interface ChannelConversation {
     addressDisplay: string | null;
     avatarUrl: string | null;
   } | null;
+  /**
+   * True while the other person has yet to accept this account on their
+   * network (a friend request, say). Nothing can be sent until they do.
+   */
+  awaitingAcceptance?: boolean;
 }
 
 export interface ChannelMessageAttachment {

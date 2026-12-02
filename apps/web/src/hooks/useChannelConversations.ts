@@ -23,6 +23,11 @@ export function useChannelConversation(
     },
     enabled: Boolean(conversationId),
     staleTime: 30_000,
+    // Acceptance happens on the other person's phone, with no event that
+    // reaches this screen, so a waiting conversation is checked again
+    // periodically until it opens up.
+    refetchInterval: (query) =>
+      query.state.data?.awaitingAcceptance ? 15_000 : false,
   });
 }
 

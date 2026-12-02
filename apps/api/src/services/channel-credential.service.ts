@@ -6,7 +6,9 @@ import { getTenantConnection } from "./tenant.service.js";
 
 export type ChannelCredentialKind =
   | "telegram_webhook_secret"
-  | "telegram_bot_token";
+  | "telegram_bot_token"
+  // The secret a channel gateway signs this account's deliveries with.
+  | "gateway_ingress_secret";
 
 interface EncryptedCredential {
   encryptedValue: Buffer;
@@ -159,6 +161,31 @@ export async function resolveTelegramWebhookSecret(context: {
     // account has no secret", which the caller can only read as a failed
     // signature check. Everything else stays null: a genuinely absent
     // credential is not exceptional.
+    if (error instanceof ChannelCredentialKeyError) throw error;
+    return null;
+  }
+}
+
+/**
+ * The secret one account's channel gateway signs its deliveries with.
+ *
+ * Same contract as the Telegram resolver: a keyring this process lacks is
+ * rethrown so the ingress route can answer "credentials unavailable", and
+ * anything else reads as "no secret", which fails the signature check closed.
+ */
+export async function resolveGatewayIngressSecret(
+  companyId: string,
+  channelAccountId: string,
+): Promise<string | null> {
+  try {
+    const tenantDb = await getTenantConnection(companyId);
+    return await readChannelCredential(
+      tenantDb,
+      companyId,
+      channelAccountId,
+      "gateway_ingress_secret",
+    );
+  } catch (error) {
     if (error instanceof ChannelCredentialKeyError) throw error;
     return null;
   }

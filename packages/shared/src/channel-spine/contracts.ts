@@ -18,6 +18,10 @@ export const PROVIDERS = [
   "gmail",
   "microsoft_graph",
   "imap_smtp",
+  // An out-of-process gateway that speaks the channel gateway protocol
+  // (docs/channel-gateway-protocol.md). The channel it serves is whatever the
+  // deployment configured it for.
+  "external_gateway",
 ] as const;
 export type ChannelProvider = (typeof PROVIDERS)[number];
 
@@ -140,6 +144,14 @@ export interface MessageUpsertEventPayload {
   replyToExternalMessageId?: string;
   sentByUserId?: string;
   attachments?: NormalizedAttachment[];
+  /**
+   * Imported history rather than a live delivery: the message existed before
+   * the workspace connected the account. It is stored, searchable and shown
+   * in its conversation, but it raises no unread count, opens no case and
+   * sends no push. An account connected today must not page a team about
+   * last month.
+   */
+  historySync?: boolean;
   providerMetadata?: Record<string, unknown>;
 }
 
@@ -206,7 +218,12 @@ export interface EndpointStateEventPayload {
   /** This account has the endpoint on its provider blocklist (we blocked them). */
   providerBlockState?: "allowed" | "blocked";
   /** Whether the endpoint can still receive from this account (they blocked or left us). */
-  reachability?: "reachable" | "unreachable";
+  /**
+   * `pending`: the network requires this endpoint to accept the account
+   * first (a friend request, say) and it has not yet. Nothing may be sent to
+   * it until this becomes `reachable`.
+   */
+  reachability?: "reachable" | "unreachable" | "pending";
   /** Provider reason code, not free text. */
   reason?: string;
 }
