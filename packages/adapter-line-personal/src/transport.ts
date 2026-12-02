@@ -28,6 +28,8 @@ export const LINE_LOCAL_FAILURE_CODES = [
   "line_attachment_missing",
   /** LINE refused the request outright, so nothing was delivered. */
   "line_request_rejected",
+  /** The account is paused, signed out or archived: nothing can be sent. */
+  "line_account_not_connected",
 ] as const;
 
 export type LineLocalFailureCode = (typeof LINE_LOCAL_FAILURE_CODES)[number];
@@ -48,6 +50,11 @@ export interface LineOutboundTarget {
 export interface LineOutboundContext {
   /** The LINE chat mid the conversation mirrors. */
   chatMid: string;
+  /**
+   * The account's status, so a send can tell "no session on this replica"
+   * (retry) from "this account is not connected at all" (final).
+   */
+  accountStatus?: string;
 }
 
 /** The part of a live session an outbound send needs. */
@@ -102,8 +109,17 @@ export class LineSessionTransport implements LineOutboundTransport {
       const context = await this.#ports.resolveOutboundContext(intent);
       const session = this.#ports.getSession(intent);
       if (!session) {
-        // Not a provider failure and not final: the session lives on one
-        // replica, so this queue entry belongs to another one.
+        if (context.accountStatus && context.accountStatus !== "connected") {
+          // A paused or signed-out account will never gain a session by
+          // waiting: retrying forever leaves the message pending in the inbox
+          // with no error to show for it.
+          return {
+            outcome: "permanent_failure",
+            errorCode: "line_account_not_connected",
+          };
+        }
+        // Connected but no session here: the session lives on one replica, so
+        // this queue entry belongs to another one.
         return {
           outcome: "transient_failure",
           errorCode: "line_session_not_ready",

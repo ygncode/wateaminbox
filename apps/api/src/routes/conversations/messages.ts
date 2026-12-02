@@ -63,6 +63,10 @@ import {
   enqueueCommand,
   enqueueSessionCommand,
 } from "../../services/command-outbox.service.js";
+import {
+  ensureActiveCaseWithin,
+  hasCaseHistory,
+} from "../../services/conversation-case.service.js";
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
 import { importLineHistoryPage } from "../../services/line-session.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
@@ -567,6 +571,7 @@ messageRoutes.post(
       )
       .select([
         "conversation.id",
+        "conversation.kind",
         "conversation.channel_account_id",
         "conversation.legacy_contact_id",
         "conversation.external_thread_id",
@@ -731,6 +736,26 @@ messageRoutes.post(
       let neutralAutoAssigned = false;
       await tenantDb.transaction().execute(async (trx) => {
         await reserveMediaReferences(trx, companyId, [storedMediaReference]);
+        // A conversation imported from a provider's history has no case: the
+        // import deliberately opens none, because a case for messages from
+        // three weeks ago starts an SLA clock that is already breached. The
+        // lifecycle has to start somewhere, so the first reply starts it - and
+        // only when this conversation has never had a case at all. A thread
+        // whose last case was resolved still refuses the send, because
+        // reopening one is an explicit, audited action.
+        if (
+          neutralConversation.legacy_contact_id &&
+          !(await hasCaseHistory(trx, neutralConversation.legacy_contact_id))
+        ) {
+          await ensureActiveCaseWithin(
+            trx,
+            {
+              id: neutralConversation.legacy_contact_id,
+              isGroup: neutralConversation.kind !== "direct",
+            },
+            { companyId, openedBy: user.id, reason: "" },
+          );
+        }
         const access = await requireConversationSendAccess(
           trx,
           neutralConversation.id,

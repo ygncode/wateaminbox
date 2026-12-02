@@ -17,7 +17,10 @@ import { readLineOutboundMedia, resolveLineOutboundContext } from "./ports.js";
 export const lineTransportPorts: LineTransportPorts = {
   resolveOutboundContext: async (target: LineOutboundTarget) => {
     const context = await resolveLineOutboundContext(target);
-    return { chatMid: context.chatMid };
+    return {
+      chatMid: context.chatMid,
+      accountStatus: context.accountStatus,
+    };
   },
   readAttachment: async (
     companyId: string,
