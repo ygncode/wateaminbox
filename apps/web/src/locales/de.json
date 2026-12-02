@@ -1778,7 +1778,10 @@
       "passwordHint": "Hinweis: {{hint}}",
       "passwordInvalid": "Dieses Passwort wurde nicht akzeptiert. Versuchen Sie es erneut.",
       "passwordLimited": "Zu viele Versuche. Schließen Sie dieses Fenster und beginnen Sie die Verknüpfung erneut.",
-      "passwordSubmit": "Weiter"
+      "passwordSubmit": "Weiter",
+      "importing": "{{name}}-Verlauf wird importiert",
+      "importingBody": "Frühere Chats treffen noch ein. Sie können weiterarbeiten; dieser Hinweis verschwindet, wenn der Import abgeschlossen ist.",
+      "importingShort": "Frühere Nachrichten werden importiert…"
     },
     "archived": "Archiviert",
     "identityRetained": "Identität für den früheren Posteingang beibehalten",

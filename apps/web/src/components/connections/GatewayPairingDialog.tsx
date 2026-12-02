@@ -179,9 +179,15 @@ export function GatewayPairingDialog({
     if (!isConnected) return;
     // Nothing left to release, and the account list now has a new entry.
     openPairing.current = null;
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.channelAccounts.all,
-    });
+    const refresh = () =>
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.channelAccounts.all,
+      });
+    refresh();
+    // A channel starts importing history a moment after it links. Looking
+    // again shortly catches that, so the screens can say an import is on.
+    const timers = [2_000, 6_000].map((delay) => setTimeout(refresh, delay));
+    return () => timers.forEach(clearTimeout);
   }, [isConnected, queryClient]);
 
   // Releasing an abandoned pairing frees the session the gateway is holding

@@ -1754,7 +1754,10 @@
       "passwordHint": "Petunjuk: {{hint}}",
       "passwordInvalid": "Kata sandi itu tidak diterima. Coba lagi.",
       "passwordLimited": "Terlalu banyak percobaan. Tutup ini dan mulai penautan lagi.",
-      "passwordSubmit": "Lanjutkan"
+      "passwordSubmit": "Lanjutkan",
+      "importing": "Mengimpor riwayat {{name}}",
+      "importingBody": "Percakapan sebelumnya masih berdatangan. Anda dapat terus bekerja; pemberitahuan ini hilang setelah impor selesai.",
+      "importingShort": "Mengimpor pesan sebelumnya…"
     },
     "archived": "Diarsipkan",
     "identityRetained": "Identitas dipertahankan untuk riwayat kotak masuk",

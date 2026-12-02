@@ -1802,7 +1802,10 @@
       "passwordHint": "Dica: {{hint}}",
       "passwordInvalid": "Essa senha não foi aceita. Tente novamente.",
       "passwordLimited": "Tentativas demais. Feche isto e comece a vinculação de novo.",
-      "passwordSubmit": "Continuar"
+      "passwordSubmit": "Continuar",
+      "importing": "Importando o histórico do {{name}}",
+      "importingBody": "As conversas anteriores ainda estão chegando. Você pode continuar trabalhando; este aviso some quando a importação terminar.",
+      "importingShort": "Importando mensagens anteriores…"
     },
     "archived": "Arquivada",
     "identityRetained": "Identidade mantida para o histórico da caixa de entrada",

@@ -1754,7 +1754,10 @@
       "passwordHint": "Petunjuk: {{hint}}",
       "passwordInvalid": "Kata laluan itu tidak diterima. Cuba lagi.",
       "passwordLimited": "Terlalu banyak percubaan. Tutup ini dan mulakan pautan semula.",
-      "passwordSubmit": "Teruskan"
+      "passwordSubmit": "Teruskan",
+      "importing": "Mengimport sejarah {{name}}",
+      "importingBody": "Perbualan terdahulu masih tiba. Anda boleh terus bekerja; notis ini hilang apabila import selesai.",
+      "importingShort": "Mengimport mesej terdahulu…"
     },
     "archived": "Diarkibkan",
     "identityRetained": "Identiti dikekalkan untuk peti masuk sejarah",

@@ -1802,7 +1802,10 @@
       "passwordHint": "Indice : {{hint}}",
       "passwordInvalid": "Ce mot de passe n’a pas été accepté. Réessayez.",
       "passwordLimited": "Trop de tentatives. Fermez cette fenêtre et recommencez l’association.",
-      "passwordSubmit": "Continuer"
+      "passwordSubmit": "Continuer",
+      "importing": "Importation de l’historique {{name}}",
+      "importingBody": "Les conversations précédentes arrivent encore. Vous pouvez continuer à travailler ; cet avis disparaît une fois l’importation terminée.",
+      "importingShort": "Importation des messages précédents…"
     },
     "archived": "Archivé",
     "identityRetained": "Identité conservée pour l’historique de la boîte de réception",

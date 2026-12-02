@@ -1754,7 +1754,10 @@
       "passwordHint": "提示：{{hint}}",
       "passwordInvalid": "密码未被接受，请重试。",
       "passwordLimited": "尝试次数过多。请关闭此窗口并重新开始关联。",
-      "passwordSubmit": "继续"
+      "passwordSubmit": "继续",
+      "importing": "正在导入 {{name}} 历史记录",
+      "importingBody": "之前的聊天仍在陆续到达。您可以继续工作；导入完成后此提示会消失。",
+      "importingShort": "正在导入之前的消息…"
     },
     "archived": "已归档",
     "identityRetained": "已保留身份，用于历史收件箱",

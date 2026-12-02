@@ -1802,7 +1802,10 @@
       "passwordHint": "Pista: {{hint}}",
       "passwordInvalid": "Esa contraseña no fue aceptada. Inténtalo de nuevo.",
       "passwordLimited": "Demasiados intentos. Cierra esto y vuelve a iniciar la vinculación.",
-      "passwordSubmit": "Continuar"
+      "passwordSubmit": "Continuar",
+      "importing": "Importando el historial de {{name}}",
+      "importingBody": "Los chats anteriores siguen llegando. Puedes seguir trabajando; este aviso desaparece cuando termina la importación.",
+      "importingShort": "Importando mensajes anteriores…"
     },
     "archived": "Archivada",
     "identityRetained": "Identidad conservada para el historial de la bandeja",

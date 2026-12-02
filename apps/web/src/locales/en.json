@@ -1778,7 +1778,10 @@
       "passwordHint": "Hint: {{hint}}",
       "passwordInvalid": "That password was not accepted. Try again.",
       "passwordLimited": "Too many attempts. Close this and start linking again.",
-      "passwordSubmit": "Continue"
+      "passwordSubmit": "Continue",
+      "importing": "Importing {{name}} history",
+      "importingBody": "Earlier chats are still arriving. You can keep working; this goes away when the import is done.",
+      "importingShort": "Importing earlier messages…"
     },
     "archived": "Archived",
     "identityRetained": "Identity retained for historical inbox",
