@@ -168,9 +168,6 @@ export function registerRealtimeEventHandlers({
       invalidateCustomerTimelines(qc);
       invalidateChatList(qc);
       qc.invalidateQueries({
-        queryKey: queryKeys.channelConversations.lists(),
-      });
-      qc.invalidateQueries({
         queryKey: queryKeys.channelConversations.detail(conversationId),
       });
       qc.invalidateQueries({

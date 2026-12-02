@@ -19,6 +19,13 @@ out
 .env.test.local
 .env.production.local
 .env.production
+# Hand-made copies taken before editing an env file. These hold the same
+# secrets as the original, so a pattern is safer than naming each one - the
+# file that prompted this was untracked and one `git add -A` from being
+# published.
+.env.backup*
+.env.*.backup
+.env.*.bak
 
 # Operator-created production material
 secrets/
