@@ -87,13 +87,25 @@ export function connectTelegramBot(input: {
  * complete, so `connected` is the only success state there is.
  */
 export interface GatewayPairing {
-  state: "starting" | "qr" | "code" | "connected" | "failed" | "expired";
+  state:
+    | "starting"
+    | "qr"
+    | "code"
+    | "password"
+    | "connected"
+    | "failed"
+    | "expired";
   /** Text to render as a QR code while `state` is `qr`. */
   qr?: string;
   /** A code the operator types on their phone while `state` is `code`. */
   code?: string;
   expiresAt?: string;
   errorCode?: string;
+  /**
+   * While `state` is `password`: the reminder the account's owner saved for
+   * their own password. Plain text.
+   */
+  hint?: string;
   /** Codes for what to know before linking, such as `single_session`. */
   notices?: string[];
   account?: {
@@ -122,6 +134,21 @@ export function getGatewayPairing(
 ): Promise<GatewayPairing> {
   return api.get<GatewayPairing>(
     `/channel-accounts/gateway/${encodeURIComponent(channel)}/pairings/${encodeURIComponent(pairingId)}`,
+  );
+}
+
+/**
+ * Answer a pairing that is waiting in `password`: the account's own
+ * two-step verification password. It is sent once to finish this sign-in.
+ */
+export function submitGatewayPairingInput(
+  channel: Channel,
+  pairingId: string,
+  value: string,
+): Promise<void> {
+  return api.post(
+    `/channel-accounts/gateway/${encodeURIComponent(channel)}/pairings/${encodeURIComponent(pairingId)}/input`,
+    { value },
   );
 }
 

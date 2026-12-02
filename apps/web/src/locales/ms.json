@@ -1746,7 +1746,15 @@
       "noticeSingleSession": "Memautkan di sini akan log keluar akaun ini daripada sambungan pelayar desktopnya. Log masuk semula di sana akan memutuskannya di sini.",
       "noticeRecentHistory": "Hanya mesej yang masih disimpan oleh rangkaian boleh diimport, biasanya yang terkini. Sembang lama muncul tanpa sejarahnya; sejarah itu kekal pada telefon. Semua mesej mulai sekarang disimpan.",
       "sessionEnded": "Log keluar: sesi akaun ini ditamatkan daripada peranti lain. Pautkan semula untuk menyambung. Mesej yang dihantar dalam tempoh itu tidak diterima di sini.",
-      "unlinkDescription": "Tindakan ini log keluar akaun di sini dan memadam sesi tersimpannya, jadi penyambungan semula memerlukan imbasan baharu. Perbualan, tugasan dan nota dikekalkan."
+      "unlinkDescription": "Tindakan ini log keluar akaun di sini dan memadam sesi tersimpannya, jadi penyambungan semula memerlukan imbasan baharu. Perbualan, tugasan dan nota dikekalkan.",
+      "scanHintTelegram": "Dalam Telegram pada telefon anda, buka Tetapan, kemudian Peranti, kemudian Pautkan Peranti Desktop, dan imbas kod ini.",
+      "passwordTitle": "Pengesahan dua langkah",
+      "passwordBody": "Akaun {{name}} ini dilindungi kata laluan. Masukkannya untuk menyelesaikan pautan. Ia digunakan sekali untuk log masuk ini dan tidak disimpan.",
+      "passwordLabel": "Kata laluan akaun",
+      "passwordHint": "Petunjuk: {{hint}}",
+      "passwordInvalid": "Kata laluan itu tidak diterima. Cuba lagi.",
+      "passwordLimited": "Terlalu banyak percubaan. Tutup ini dan mulakan pautan semula.",
+      "passwordSubmit": "Teruskan"
     },
     "archived": "Diarkibkan",
     "identityRetained": "Identiti dikekalkan untuk peti masuk sejarah",

@@ -46,9 +46,15 @@ const PIXEL = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
+/** The two-step password the fake network expects. */
+const FAKE_PASSWORD = "correct horse battery staple";
+
 interface FakePairing {
   companyId: string;
-  state: "qr" | "code" | "authenticated" | "activated" | "failed";
+  state: "qr" | "code" | "password" | "authenticated" | "activated" | "failed";
+  /** Set when a wrong password was given, as a network reports it. */
+  errorCode?: string;
+  inputs: string[];
   claimToken?: string;
   accountId?: string;
   externalAccountId: string;
@@ -112,6 +118,7 @@ class FakeGateway {
         companyId: company,
         state: "qr",
         externalAccountId: `Uline${pairingId}`,
+        inputs: [],
       });
       return Response.json({ pairingId }, { status: 201 });
     }
@@ -126,6 +133,14 @@ class FakeGateway {
             ? { qr: "https://line.test/qr", notices: ["single_session"] }
             : {}),
           ...(pairing.state === "code" ? { code: "123456" } : {}),
+          ...(pairing.state === "password"
+            ? {
+                // A hint is the owner's own text and may contain anything.
+                hint: "first pet\u0000\u0007 <b>name</b>",
+                notices: ["single_session"],
+                ...(pairing.errorCode ? { errorCode: pairing.errorCode } : {}),
+              }
+            : {}),
           ...(pairing.state === "authenticated" || pairing.state === "activated"
             ? {
                 identity: {
@@ -139,6 +154,25 @@ class FakeGateway {
       }
       if (segments.length === 3 && method === "DELETE") {
         this.pairings.delete(segments[2] ?? "");
+        return Response.json({ ok: true });
+      }
+      if (segments[3] === "input" && method === "POST") {
+        if (pairing.state !== "password") {
+          return Response.json(
+            { error: "input_not_expected" },
+            { status: 409 },
+          );
+        }
+        pairing.inputs.push(String(body.value));
+        if (pairing.inputs.length > 3) {
+          return Response.json({ error: "input_limited" }, { status: 429 });
+        }
+        if (body.value !== FAKE_PASSWORD) {
+          pairing.errorCode = "password_invalid";
+          return Response.json({ error: "input_rejected" }, { status: 422 });
+        }
+        pairing.errorCode = undefined;
+        pairing.state = "authenticated";
         return Response.json({ ok: true });
       }
       if (segments[3] === "claim") {
@@ -388,6 +422,8 @@ interface PairingView {
   state: string;
   qr?: string;
   code?: string;
+  hint?: string;
+  errorCode?: string;
   notices?: string[];
   account?: { id: string; displayName: string; status: string };
 }
@@ -610,6 +646,117 @@ describe("channel gateway, end to end through the routes", () => {
         expect(gateway.accounts.get(account.id)!.ingressUrl).toBe(
           live.ingressUrl,
         );
+      });
+    },
+  );
+
+  integration(
+    "a pairing that asks for a password takes it once and keeps it nowhere",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        await withWorkspace({}, async (stranger) => {
+          const { pairingId } = (
+            await json<{ data: { pairingId: string } }>(
+              await startPairing(workspace),
+            )
+          ).data;
+          const pairing = gateway.pairings.get(pairingId)!;
+          const submit = (from: Workspace, value: unknown) =>
+            app.request(
+              `/api/channel-accounts/gateway/line/pairings/${pairingId}/input`,
+              {
+                method: "POST",
+                headers: from.headers,
+                body: JSON.stringify({ value }),
+              },
+            );
+
+          // Not asked for yet: nothing is passed on as a password.
+          const early = await submit(workspace, FAKE_PASSWORD);
+          expect(early.status).toBe(409);
+          expect(await json(early)).toMatchObject({
+            code: "PAIRING_INPUT_NOT_EXPECTED",
+          });
+
+          pairing.state = "password";
+          const asking = (
+            await json<{ data: PairingView }>(await poll(workspace, pairingId))
+          ).data;
+          expect(asking.state).toBe("password");
+          // The owner's hint arrives as plain text with control characters
+          // removed; markup in it is the client's to render as text.
+          expect(asking.hint).toBe("first pet <b>name</b>");
+          expect(asking.notices).toEqual(["single_session"]);
+
+          // Another workspace cannot answer, and learns nothing.
+          expect((await submit(stranger, FAKE_PASSWORD)).status).toBe(404);
+          // An empty or oversized value never reaches the gateway.
+          expect((await submit(workspace, "")).status).toBe(400);
+          expect((await submit(workspace, "x".repeat(2000))).status).toBe(400);
+          expect(pairing.inputs).toEqual([]);
+
+          const wrong = await submit(workspace, "a guess");
+          expect(wrong.status).toBe(422);
+          const wrongBody = await json<Record<string, unknown>>(wrong);
+          expect(wrongBody).toMatchObject({ code: "PAIRING_INPUT_REJECTED" });
+          // The refusal does not repeat what was typed.
+          expect(JSON.stringify(wrongBody)).not.toContain("a guess");
+          expect(wrong.headers.get("Cache-Control")).toBe("no-store");
+          expect(
+            (
+              await json<{ data: PairingView }>(
+                await poll(workspace, pairingId),
+              )
+            ).data,
+          ).toMatchObject({ state: "password", errorCode: "password_invalid" });
+
+          const right = await submit(workspace, FAKE_PASSWORD);
+          expect(right.status).toBe(200);
+          expect(JSON.stringify(await json(right))).not.toContain(
+            FAKE_PASSWORD,
+          );
+          const linked = (
+            await json<{ data: PairingView }>(await poll(workspace, pairingId))
+          ).data;
+          expect(linked.state).toBe("connected");
+
+          // Nothing the application stores holds the password: not the
+          // account, its credential or the event log.
+          for (const table of [
+            "channel_accounts",
+            "channel_account_credentials",
+            "channel_event_inbox",
+          ] as const) {
+            const rows = await workspace.tenantDb
+              .selectFrom(table)
+              .selectAll()
+              .execute();
+            expect(JSON.stringify(rows)).not.toContain(FAKE_PASSWORD);
+            expect(JSON.stringify(rows)).not.toContain("a guess");
+          }
+
+          // A second pairing: the gateway's limit on guesses is passed on.
+          const again = (
+            await json<{ data: { pairingId: string } }>(
+              await startPairing(workspace),
+            )
+          ).data.pairingId;
+          gateway.pairings.get(again)!.state = "password";
+          let last = 0;
+          for (let attempt = 0; attempt < 4; attempt++) {
+            last = (
+              await app.request(
+                `/api/channel-accounts/gateway/line/pairings/${again}/input`,
+                {
+                  method: "POST",
+                  headers: workspace.headers,
+                  body: JSON.stringify({ value: `guess ${attempt}` }),
+                },
+              )
+            ).status;
+          }
+          expect(last).toBe(429);
+        });
       });
     },
   );

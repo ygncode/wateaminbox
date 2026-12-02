@@ -12,6 +12,7 @@ import {
   cancelGatewayPairing,
   pollGatewayPairing,
   startGatewayPairing,
+  submitGatewayPairingInput,
 } from "../services/channel-gateway.service.js";
 
 /**
@@ -89,6 +90,37 @@ channelGatewayRoutes.get("/:channel/pairings/:pairingId", async (c) => {
     return gatewayError(c, error);
   }
 });
+
+const pairingInputSchema = z.object({
+  // A password of the account being linked. Bounded, never logged.
+  value: z.string().min(1).max(1024),
+});
+
+channelGatewayRoutes.post(
+  "/:channel/pairings/:pairingId/input",
+  zValidator("json", pairingInputSchema),
+  async (c) => {
+    const { tenantDb, companyId, role, user } = getRouteContext(c);
+    if (role === "member") return forbidden(c);
+    const channel = c.req.param("channel");
+    const pairingId = c.req.param("pairingId");
+    if (!isChannel(channel) || !PAIRING_ID.test(pairingId)) {
+      return notFound(c, "Pairing");
+    }
+    c.header("Cache-Control", "no-store");
+    try {
+      await submitGatewayPairingInput(
+        { tenantDb, companyId, userId: user.id },
+        channel,
+        pairingId,
+        c.req.valid("json").value,
+      );
+      return c.json({ success: true });
+    } catch (error) {
+      return gatewayError(c, error);
+    }
+  },
+);
 
 channelGatewayRoutes.delete("/:channel/pairings/:pairingId", async (c) => {
   const { tenantDb, companyId, role, user } = getRouteContext(c);

@@ -41,7 +41,7 @@ const PROVIDER = "external_gateway" as const;
 /** A failure the caller should show to the operator, with its HTTP status. */
 export class ChannelGatewayError extends Error {
   constructor(
-    readonly status: 400 | 402 | 404 | 409 | 429 | 502 | 503,
+    readonly status: 400 | 402 | 404 | 409 | 422 | 429 | 502 | 503,
     message: string,
     readonly code?: string,
     readonly details?: Record<string, unknown>,
@@ -184,11 +184,23 @@ function connectionLimitReached(used: number, max: number) {
 
 /** What the operator's screen needs to drive a pairing. */
 export interface GatewayPairingView {
-  state: "starting" | "qr" | "code" | "connected" | "failed" | "expired";
+  state:
+    | "starting"
+    | "qr"
+    | "code"
+    | "password"
+    | "connected"
+    | "failed"
+    | "expired";
   qr?: string;
   code?: string;
   expiresAt?: string;
   errorCode?: string;
+  /**
+   * While `state` is `password`: the reminder the account's owner saved for
+   * their own password. Plain text, shown as text.
+   */
+  hint?: string;
   /**
    * Codes for what the operator should know before linking, such as
    * `single_session`. The client translates the ones it knows.
@@ -238,6 +250,14 @@ export async function pollGatewayPairing(
         expiresAt: status.expiresAt,
         notices: safeCodes(status.notices),
       };
+    case "password":
+      return {
+        state: "password",
+        expiresAt: status.expiresAt,
+        errorCode: safeCodes([status.errorCode])[0],
+        hint: safeHint(status.hint),
+        notices: safeCodes(status.notices),
+      };
     case "failed":
     case "expired":
       return {
@@ -261,6 +281,72 @@ function safeCodes(values: readonly unknown[] | undefined): string[] {
         typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value),
     )
     .slice(0, 8);
+}
+
+/**
+ * A password hint is the one piece of prose a gateway may pass on: the
+ * account owner wrote it for themselves. It is cut short and stripped of
+ * control characters, and the client renders it as text.
+ */
+function safeHint(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = Array.from(value)
+    .filter((character) => {
+      const code = character.codePointAt(0) ?? 0;
+      return code >= 0x20 && code !== 0x7f;
+    })
+    .slice(0, 120)
+    .join("")
+    .trim();
+  return cleaned || undefined;
+}
+
+/**
+ * Pass on the secret a network asked the operator for during pairing.
+ *
+ * The value is a credential of the account being linked (a two-step
+ * verification password). It goes to the gateway and nowhere else: it is not
+ * logged, stored or echoed, and errors never include it.
+ */
+export async function submitGatewayPairingInput(
+  context: GatewayRequestContext,
+  channel: string,
+  pairingId: string,
+  value: string,
+): Promise<void> {
+  const gateway = await requireGateway(context, channel);
+  try {
+    await gateway.client.submitPairingInput(
+      pairingId,
+      context.companyId,
+      value,
+    );
+  } catch (error) {
+    if (error instanceof GatewayRequestError && error.kind === "http") {
+      if (error.code === "input_rejected") {
+        throw new ChannelGatewayError(
+          422,
+          "That password was not accepted",
+          "PAIRING_INPUT_REJECTED",
+        );
+      }
+      if (error.code === "input_limited") {
+        throw new ChannelGatewayError(
+          429,
+          "Too many attempts. Start linking again.",
+          "PAIRING_INPUT_LIMITED",
+        );
+      }
+      if (error.code === "input_not_expected") {
+        throw new ChannelGatewayError(
+          409,
+          "This pairing is not waiting for a password",
+          "PAIRING_INPUT_NOT_EXPECTED",
+        );
+      }
+    }
+    throw gatewayFailure(error, "pairing_input");
+  }
 }
 
 async function activatedView(

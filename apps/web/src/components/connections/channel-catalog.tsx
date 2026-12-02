@@ -27,6 +27,23 @@ export interface ChannelCatalogEntry {
   implemented: boolean;
   /** Short line under an unimplemented provider. */
   note?: string;
+  /**
+   * The channel's own name, where it differs from the tile's. Telegram has a
+   * tile per way of connecting; prose about a conversation says "Telegram".
+   */
+  channelName?: string;
+  /**
+   * An entry that exists only where the deployment runs a gateway for its
+   * channel. Unlike a roadmap placeholder it is not shown greyed without
+   * one: a channel that already has a real tile should not also advertise
+   * a second way of connecting that this deployment does not offer.
+   */
+  gatewayOnly?: boolean;
+  /**
+   * Where the operator finds the scanner in the channel's own app, as a
+   * translation key, when it is not obvious.
+   */
+  scanHintKey?: string;
 }
 
 /**
@@ -72,6 +89,20 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     Mark: TelegramMark,
     tileClassName: "bg-brand-telegram text-white",
     implemented: true,
+    channelName: "Telegram",
+  },
+  {
+    // A person's own Telegram account, linked like a phone. It sees what the
+    // account sees, groups included, which a bot does not.
+    key: "telegram_account",
+    name: "Telegram",
+    channel: "telegram",
+    provider: null,
+    Mark: TelegramMark,
+    tileClassName: "bg-brand-telegram text-white",
+    implemented: false,
+    gatewayOnly: true,
+    scanHintKey: "connections.gateway.scanHintTelegram",
   },
   {
     key: "messenger",
@@ -136,8 +167,10 @@ export function resolveChannelCatalog(
       .filter((record) => record.provider === GATEWAY_PROVIDER)
       .map((record) => record.channel),
   );
-  if (gatewayChannels.size === 0) return CHANNEL_CATALOG;
-  return CHANNEL_CATALOG.map((entry) =>
+  if (gatewayChannels.size === 0) return PLAIN_CATALOG;
+  return CHANNEL_CATALOG.filter(
+    (entry) => !entry.gatewayOnly || gatewayChannels.has(entry.channel),
+  ).map((entry) =>
     entry.provider === null && gatewayChannels.has(entry.channel)
       ? {
           ...entry,
@@ -148,6 +181,9 @@ export function resolveChannelCatalog(
       : entry,
   );
 }
+
+/** The catalog of a deployment that runs no gateway at all. */
+const PLAIN_CATALOG = CHANNEL_CATALOG.filter((entry) => !entry.gatewayOnly);
 
 /**
  * The catalog entry that owns a connected account, for list rendering.
@@ -162,6 +198,15 @@ export function catalogEntryForAccount(
   channel: string,
   provider: string,
 ): ChannelCatalogEntry | undefined {
+  if (provider === GATEWAY_PROVIDER) {
+    // No entry names the gateway provider outright: a gateway serves
+    // whichever channel the deployment gives it. The account's entry is the
+    // one its channel keeps open for a gateway.
+    const gatewayEntry = CHANNEL_CATALOG.find(
+      (entry) => entry.channel === channel && entry.provider === null,
+    );
+    if (gatewayEntry) return gatewayEntry;
+  }
   const byProvider = CHANNEL_CATALOG.find(
     (entry) => entry.provider === provider,
   );
@@ -204,7 +249,8 @@ export function channelUnavailableReason(
 
 /** Human name for a channel, for prose the user reads. */
 export function channelDisplayName(channel: string): string {
-  return (
-    CHANNEL_CATALOG.find((entry) => entry.channel === channel)?.name ?? channel
+  const entry = CHANNEL_CATALOG.find(
+    (candidate) => candidate.channel === channel,
   );
+  return entry?.channelName ?? entry?.name ?? channel;
 }

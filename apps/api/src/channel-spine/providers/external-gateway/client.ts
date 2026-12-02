@@ -20,6 +20,7 @@ export type GatewayPairingState =
   | "starting"
   | "qr"
   | "code"
+  | "password"
   | "authenticated"
   | "activated"
   | "failed"
@@ -34,6 +35,8 @@ export interface GatewayPairingStatus {
   expiresAt?: string;
   identity?: GatewayIdentity;
   errorCode?: string;
+  /** The owner's own reminder for their password, while `state` is `password`. */
+  hint?: string;
   /** The inbox account the pairing became, once `state` is `activated`. */
   accountId?: string;
   /** Codes for what the operator should know before linking. */
@@ -117,6 +120,22 @@ export class ChannelGatewayClient {
     return this.json(
       "GET",
       `/v1/pairings/${encodeURIComponent(pairingId)}?companyId=${encodeURIComponent(companyId)}`,
+    );
+  }
+
+  /**
+   * Hand over a secret the network asked the operator for, such as a
+   * two-step verification password. It is passed through and not kept.
+   */
+  async submitPairingInput(
+    pairingId: string,
+    companyId: string,
+    value: string,
+  ): Promise<void> {
+    await this.json(
+      "POST",
+      `/v1/pairings/${encodeURIComponent(pairingId)}/input`,
+      { companyId, value },
     );
   }
 

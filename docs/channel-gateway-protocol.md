@@ -106,6 +106,7 @@ code, acts on their device, and the account connects.
 |---|---|
 | `POST /v1/pairings` `{companyId, accountId?}` → `201 {pairingId}` | Begin. `accountId` re-links an existing account. `pairingId` is 32 lowercase hex characters. |
 | `GET /v1/pairings/{id}?companyId=` → status | Poll. |
+| `POST /v1/pairings/{id}/input` `{companyId, value}` | Answer a pairing in state `password`. `409` `input_not_expected` when it is not waiting, `422` `input_rejected` when the network refused the value, `429` `input_limited` after too many tries. |
 | `POST /v1/pairings/{id}/claim` `{companyId}` → `{claimToken}` | Reserve an authenticated pairing for one caller. `409` when already claimed. A claim lapses after a minute if unused. |
 | `POST /v1/pairings/{id}/activate` `{claimToken, companyId, accountId, ingressUrl, ingressSecret}` | Bind the pairing to an inbox account and start receiving. |
 | `DELETE /v1/pairings/{id}?companyId=` | Abandon. |
@@ -121,13 +122,37 @@ Status:
   "identity": { "externalAccountId": "…", "displayName": "…", "username": "…" },
   "accountId": "…",
   "errorCode": "expired",
+  "hint": "the owner's own password reminder",
   "notices": ["single_session"]
 }
 ```
 
 `state` is one of `starting`, `qr` (show `qr`), `code` (show `code` for the
-operator to type on their device), `authenticated` (`identity` is set; ready
-to claim), `activated` (`accountId` is set), `failed`, `expired`.
+operator to type on their device), `password` (see below), `authenticated`
+(`identity` is set; ready to claim), `activated` (`accountId` is set),
+`failed`, `expired`.
+
+#### A pairing that asks for a password
+
+Some networks finish a sign-in only after the account's owner proves they
+know a second secret: a two-step verification password. A gateway reports
+that as state `password`, optionally with `hint` (the reminder the owner
+saved for themselves) and, after a wrong answer, `errorCode`
+`password_invalid`. The operator types the password and the application
+passes it on with `POST /v1/pairings/{id}/input`.
+
+That value is a credential of the account being linked, so both sides
+handle it as one:
+
+- The application forwards it once and keeps nothing: it is not logged,
+  stored or echoed, and no error repeats it. The web client clears the
+  field as it sends.
+- A gateway uses it for the one check it was asked for and must not log,
+  store or return it. It should bound the number of tries per pairing, and
+  answer `input_limited` once that is spent.
+- `hint` is the one piece of prose the application shows from a gateway. It
+  is cut to 120 characters, stripped of control characters and rendered as
+  text.
 
 `notices` are short codes for things an operator should know before linking.
 The web client translates the ones it knows (`single_session`: linking here

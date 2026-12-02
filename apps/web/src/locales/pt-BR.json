@@ -1794,7 +1794,15 @@
       "noticeSingleSession": "Vincular aqui encerra a sessão desta conta na extensão do navegador no computador. Entrar lá novamente a desconecta aqui.",
       "noticeRecentHistory": "Só é possível importar as mensagens que a rede ainda guarda, em geral as recentes. Conversas antigas aparecem sem o histórico, que fica no telefone. Tudo o que chegar a partir de agora é mantido.",
       "sessionEnded": "Sessão encerrada: a sessão desta conta foi encerrada por outro dispositivo. Vincule-a novamente para reconectar. As mensagens enviadas nesse intervalo não são entregues aqui.",
-      "unlinkDescription": "Isso encerra a sessão da conta aqui e apaga a sessão armazenada, então reconectar exige uma nova leitura do código. Conversas, atribuições e notas são mantidas."
+      "unlinkDescription": "Isso encerra a sessão da conta aqui e apaga a sessão armazenada, então reconectar exige uma nova leitura do código. Conversas, atribuições e notas são mantidas.",
+      "scanHintTelegram": "No Telegram do seu celular, abra Configurações, depois Dispositivos, depois Conectar dispositivo, e escaneie este código.",
+      "passwordTitle": "Verificação em duas etapas",
+      "passwordBody": "Esta conta do {{name}} é protegida por uma senha. Digite-a para concluir a vinculação. Ela é usada uma vez neste acesso e não é armazenada.",
+      "passwordLabel": "Senha da conta",
+      "passwordHint": "Dica: {{hint}}",
+      "passwordInvalid": "Essa senha não foi aceita. Tente novamente.",
+      "passwordLimited": "Tentativas demais. Feche isto e comece a vinculação de novo.",
+      "passwordSubmit": "Continuar"
     },
     "archived": "Arquivada",
     "identityRetained": "Identidade mantida para o histórico da caixa de entrada",

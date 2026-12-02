@@ -1770,7 +1770,15 @@
       "noticeSingleSession": "Die Verknüpfung hier meldet dieses Konto von seiner Desktop-Browsererweiterung ab. Eine erneute Anmeldung dort trennt es hier.",
       "noticeRecentHistory": "Es können nur Nachrichten importiert werden, die das Netzwerk noch gespeichert hat, in der Regel die neueren. Ältere Chats erscheinen ohne Verlauf; dieser bleibt auf dem Telefon. Ab jetzt wird alles aufbewahrt.",
       "sessionEnded": "Abgemeldet: Die Sitzung dieses Kontos wurde von einem anderen Gerät beendet. Verknüpfen Sie es erneut, um die Verbindung wiederherzustellen. In der Zwischenzeit gesendete Nachrichten werden hier nicht zugestellt.",
-      "unlinkDescription": "Das Konto wird hier abgemeldet und seine gespeicherte Sitzung gelöscht, sodass eine erneute Verbindung einen neuen Scan erfordert. Unterhaltungen, Zuweisungen und Notizen bleiben erhalten."
+      "unlinkDescription": "Das Konto wird hier abgemeldet und seine gespeicherte Sitzung gelöscht, sodass eine erneute Verbindung einen neuen Scan erfordert. Unterhaltungen, Zuweisungen und Notizen bleiben erhalten.",
+      "scanHintTelegram": "Öffnen Sie in Telegram auf Ihrem Telefon Einstellungen, dann Geräte, dann Desktop-Gerät verbinden, und scannen Sie diesen Code.",
+      "passwordTitle": "Zweistufige Bestätigung",
+      "passwordBody": "Dieses {{name}}-Konto ist durch ein Passwort geschützt. Geben Sie es ein, um die Verknüpfung abzuschließen. Es wird einmal für diese Anmeldung verwendet und nicht gespeichert.",
+      "passwordLabel": "Kontopasswort",
+      "passwordHint": "Hinweis: {{hint}}",
+      "passwordInvalid": "Dieses Passwort wurde nicht akzeptiert. Versuchen Sie es erneut.",
+      "passwordLimited": "Zu viele Versuche. Schließen Sie dieses Fenster und beginnen Sie die Verknüpfung erneut.",
+      "passwordSubmit": "Weiter"
     },
     "archived": "Archiviert",
     "identityRetained": "Identität für den früheren Posteingang beibehalten",
