@@ -15,7 +15,7 @@ import {
 import { env } from "../lib/env.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
-import { getSchemaName, getTenantConnection } from "./tenant.service.js";
+import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("LineSessions");
 
@@ -38,18 +38,25 @@ const BACKFILL_REFRESH_MS = 6 * 60 * 60_000;
 interface LiveSession {
   target: LineSessionTarget;
   session: LineSession;
-  displayName: string | null;
+  /**
+   * A QR login is in flight.
+   *
+   * A session that is signing in is not listening yet, and must not be
+   * mistaken for one LINE has ended: reaping it would stop the attempt while
+   * linejs is still waiting for the phone, and the PIN would never reach the
+   * dialog.
+   */
+  loginPending: boolean;
 }
 
 const sessions = new Map<string, LiveSession>();
+/** Accounts whose history import is running, so one attempt imports once. */
+const backfillsInFlight = new Set<string>();
 /** The identity this process uses to claim accounts. */
 const OWNER_ID = `api:${process.pid}:${randomUUID()}`;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
+let heartbeatTicks = 0;
 let stopping = false;
-
-function schemaNameFor(companyId: string): string {
-  return `"${getSchemaName(companyId).replace(/"/g, '""')}"`;
-}
 
 function key(target: LineSessionTarget): string {
   return `${target.companyId}:${target.channelAccountId}`;
@@ -80,25 +87,45 @@ async function acquireLease(target: LineSessionTarget): Promise<boolean> {
   const tenantDb = getTenantConnection(target.companyId);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + LEASE_TTL_MS);
-  // Written as one statement because the arbitration has to be atomic: two
-  // replicas booting together each run this, and the WHERE on the conflict
-  // clause is what decides between them. Kysely's builder cannot express a
-  // conditional upsert, so this is raw - and deliberately not a read followed
-  // by a write, which would let both win.
-  const result = await sql<{ channel_account_id: string }>`
-    INSERT INTO ${sql.table(`${schemaNameFor(target.companyId)}.line_session_leases`)}
-      (channel_account_id, owner_id, acquired_at, expires_at, updated_at)
-    VALUES (${target.channelAccountId}::uuid, ${OWNER_ID}, ${now}, ${expiresAt}, ${now})
-    ON CONFLICT (channel_account_id) DO UPDATE SET
-      owner_id = ${OWNER_ID},
-      acquired_at = ${now},
-      expires_at = ${expiresAt},
-      updated_at = ${now}
-    WHERE line_session_leases.owner_id = ${OWNER_ID}
-       OR line_session_leases.expires_at < ${now}
-    RETURNING channel_account_id
-  `.execute(tenantDb);
-  return result.rows.length > 0;
+  // One transaction so the check and the write cannot interleave: two
+  // replicas booting together both run this, and the row lock is what decides
+  // between them. Written through the query builder rather than raw SQL so the
+  // schema-qualified table name is never assembled by hand - the first attempt
+  // did that, double-quoted the schema, and PostgreSQL read the result as a
+  // relation called ""tenant_x".line_session_leases".
+  return tenantDb.transaction().execute(async (trx) => {
+    const existing = await trx
+      .selectFrom("line_session_leases")
+      .select(["owner_id", "expires_at"])
+      .where("channel_account_id", "=", target.channelAccountId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (
+      existing &&
+      existing.owner_id !== OWNER_ID &&
+      existing.expires_at.getTime() > now.getTime()
+    ) {
+      return false;
+    }
+    await trx
+      .insertInto("line_session_leases")
+      .values({
+        channel_account_id: target.channelAccountId,
+        owner_id: OWNER_ID,
+        acquired_at: now,
+        expires_at: expiresAt,
+        updated_at: now,
+      })
+      .onConflict((oc) =>
+        oc.column("channel_account_id").doUpdateSet({
+          owner_id: OWNER_ID,
+          expires_at: expiresAt,
+          updated_at: now,
+        }),
+      )
+      .execute();
+    return true;
+  });
 }
 
 async function releaseLease(target: LineSessionTarget): Promise<void> {
@@ -174,7 +201,6 @@ async function markLoginSettled(
         external_account_id: outcome.mid,
         display_name: sql`COALESCE(display_name, ${outcome.displayName ?? null})`,
         connected_at: new Date(),
-        last_sync_at: new Date(),
         provider_metadata: sql`provider_metadata || ${JSON.stringify({
           lineLogin: {
             kind: "done",
@@ -251,6 +277,8 @@ function portsFor(target: LineSessionTarget) {
         | { ok: true; mid: string; displayName?: string }
         | { ok: false; code: string; message: string },
     ) => {
+      const live = sessions.get(key(resultTarget));
+      if (live) live.loginPending = false;
       void markLoginSettled(resultTarget, result)
         .then(() => {
           if (result.ok) void backfill(target);
@@ -288,6 +316,21 @@ function portsFor(target: LineSessionTarget) {
 async function backfill(target: LineSessionTarget): Promise<void> {
   const live = sessions.get(key(target));
   if (!live) return;
+  // A resume and the login result can both ask for the import within the same
+  // second; running it twice spent one request per chat twice over.
+  if (backfillsInFlight.has(key(target))) return;
+  backfillsInFlight.add(key(target));
+  try {
+    await runBackfill(target, live);
+  } finally {
+    backfillsInFlight.delete(key(target));
+  }
+}
+
+async function runBackfill(
+  target: LineSessionTarget,
+  live: LiveSession,
+): Promise<void> {
   const tenantDb = getTenantConnection(target.companyId);
   const account = await tenantDb
     .selectFrom("channel_accounts")
@@ -354,7 +397,11 @@ export async function startLineSession(
     return { started: false, reason: "lease_held_elsewhere" };
   }
   const session = new LineSession(target, portsFor(target));
-  sessions.set(key(target), { target, session, displayName: null });
+  sessions.set(key(target), {
+    target,
+    session,
+    loginPending: options.login === "qr",
+  });
   try {
     if (options.login === "qr") {
       // Not awaited: the QR arrives through the prompt port, and the route
@@ -411,6 +458,12 @@ export async function initializeLineSessions(): Promise<void> {
   if (heartbeat) return;
   heartbeat = setInterval(() => {
     void renewAll();
+    // A replica that restarted while a dead one still held a lease could not
+    // claim its accounts, and would otherwise sit idle until the next restart:
+    // leases expire, so the scan has to be repeated rather than done once at
+    // boot. Every fourth beat (two minutes) is enough, and cheap.
+    heartbeatTicks += 1;
+    if (heartbeatTicks % 4 === 0) void startConnectedAccounts();
   }, HEARTBEAT_MS);
   try {
     await startConnectedAccounts();
@@ -455,7 +508,7 @@ async function renewAll(): Promise<void> {
   for (const [sessionKey, live] of sessions) {
     if (stopping) return;
     try {
-      if (!live.session.isListening) {
+      if (!live.session.isListening && !live.loginPending) {
         // LINE ended the session (signed out elsewhere, or the token was
         // rejected). Keeping the lease would make every other replica skip an
         // account nobody is listening to.

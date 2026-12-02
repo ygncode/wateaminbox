@@ -153,7 +153,7 @@ export class LineSessionTransport implements LineOutboundTransport {
 function confirmed(
   chatMid: string,
   messageId: string,
-): Extract<ProviderSendResult, { outcome: "confirmed" }> {
+): Extract<ProviderSendResult, { outcome: "accepted" | "confirmed" }> {
   return {
     outcome: "confirmed",
     externalMessageId: messageId,

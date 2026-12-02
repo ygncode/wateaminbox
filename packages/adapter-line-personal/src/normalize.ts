@@ -120,6 +120,22 @@ const CONTENT_TYPE_NAMES: Record<string, string> = {
   "22": "FLEX",
 };
 
+/** How a message type v1 does not carry is shown to a person. */
+const CONTENT_TYPE_LABELS: Record<string, string> = {
+  STICKER: "Sticker",
+  VIDEO: "Video",
+  AUDIO: "Voice message",
+  FILE: "File",
+  LOCATION: "Location",
+  CONTACT: "Contact",
+  RICH: "Rich message",
+  FLEX: "Rich message",
+  EXTIMAGE: "Photo",
+  CHATEVENT: "Chat event",
+  LINK: "Link",
+  CALL: "Call",
+};
+
 export function lineContentTypeName(value: LineRawMessage["contentType"]) {
   if (value === null || value === undefined) return "NONE";
   const text = String(value);
@@ -203,7 +219,12 @@ export function normalizeLineMessage(
       },
     ];
   } else {
-    textContent = `[Unsupported LINE message: ${contentType.toLowerCase()}]`;
+    // Kept as text, deliberately: v1 carries no stickers, files or locations,
+    // and a bubble that claims to be an image we cannot show is worse than one
+    // that says what arrived. The label is also what the inbox list shows as
+    // the conversation's latest message, so it has to read as a sentence a
+    // person understands rather than a protocol constant.
+    textContent = `[${CONTENT_TYPE_LABELS[contentType] ?? "Unsupported message"}]`;
   }
 
   const deliveredMs = lineTimestampMs(message.deliveredTime);

@@ -1229,6 +1229,7 @@
     "loadFailed": "No se pudieron cargar los grupos",
     "noGroupsFound": "No se encontraron grupos",
     "noGroupsYet": "Aún no hay grupos",
+    "whatsappGroupsOnly": "Esta lista es para grupos de WhatsApp. Los grupos de otros canales aparecen en Chats.",
     "groupsAppearHere": "Los grupos a los que te unas aparecerán aquí",
     "youLeft": "Saliste de este grupo",
     "participantCountUnavailable": "Número de participantes no disponible",

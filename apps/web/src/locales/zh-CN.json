@@ -1189,6 +1189,7 @@
     "loadFailed": "加载群组失败",
     "noGroupsFound": "未找到群组",
     "noGroupsYet": "暂无群组",
+    "whatsappGroupsOnly": "此列表仅用于 WhatsApp 群组。其他渠道的群组会显示在“聊天”中。",
     "groupsAppearHere": "你加入的群组会显示在此处",
     "youLeft": "你已退出该群组",
     "participantCountUnavailable": "无法获取成员数量",

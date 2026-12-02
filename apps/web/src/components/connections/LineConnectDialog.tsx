@@ -14,14 +14,14 @@ import type { LineLoginStatus } from "@/lib/api/channel-accounts";
 import { LineMark } from "./channel-icons";
 
 /**
- * How long a LINE login QR stays worth scanning, in seconds.
+ * How long the dialog treats a QR as fresh, in seconds.
  *
- * The server does not publish an expiry for the URL it hands back, and the
- * phone stops honouring it after roughly three minutes. The dialog shows it
- * ageing from the issue time and offers a new code after that, rather than
- * presenting a dead code as live.
+ * This is a nudge, not a promise: LINE does not publish a lifetime for the URL
+ * it hands back, and the attempt itself dies when the client's long-poll budget
+ * runs out. The countdown exists so an operator who scanned a code that LINE
+ * has since forgotten has an obvious next step - ask for a new one.
  */
-const QR_LIFETIME_SECONDS = 180;
+const QR_LIFETIME_SECONDS = 300;
 
 interface LineConnectDialogProps {
   /** The attempt's current step, once the account exists. */

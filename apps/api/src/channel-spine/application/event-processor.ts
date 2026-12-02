@@ -488,6 +488,19 @@ async function applyMessageUpsert(
   // connecting an account with a year of LINE messages would page the team
   // about all of it at once.
   const historySync = payload.historySync === true;
+  if (!existing && payload.direction === "inbound" && historySync) {
+    // Imported history still describes the conversation: without this the
+    // inbox row is blank where every other thread shows what was last said,
+    // and the list looks broken rather than caught up. Only the counts, the
+    // case and the notifications are withheld - not the text.
+    await touchConversationPreview(
+      trx,
+      conversationId,
+      contactId,
+      occurredAt,
+      (payload.textContent ?? "").slice(0, 100) || null,
+    );
+  }
   if (
     !existing &&
     payload.direction === "inbound" &&
@@ -1136,6 +1149,42 @@ async function ensureParticipant(
       .returning("id")
       .executeTakeFirstOrThrow()
   ).id;
+}
+
+/**
+ * Record what was last said, without counting it.
+ *
+ * Used by imported history: the row keeps its preview and its sort position,
+ * and the unread count is left exactly as it was.
+ */
+async function touchConversationPreview(
+  trx: Transaction<TenantDatabase>,
+  conversationId: string,
+  contactId: string | null,
+  occurredAt: Date,
+  preview: string | null,
+): Promise<void> {
+  const updated = await trx
+    .updateTable("conversation_states")
+    .set({
+      last_message_at: occurredAt,
+      last_message_preview: preview,
+      updated_at: new Date(),
+    })
+    .where("conversation_id", "=", conversationId)
+    .executeTakeFirst();
+  if (Number(updated.numUpdatedRows ?? 0) > 0) return;
+  await trx
+    .insertInto("conversation_states")
+    .values({
+      contact_id: contactId,
+      conversation_id: conversationId,
+      unread_count: 0,
+      last_message_at: occurredAt,
+      last_message_preview: preview,
+      status: "open",
+    })
+    .execute();
 }
 
 async function replaceAttachments(

@@ -1209,6 +1209,7 @@
     "loadFailed": "Failed to load groups",
     "noGroupsFound": "No groups found",
     "noGroupsYet": "No groups yet",
+    "whatsappGroupsOnly": "This list is for WhatsApp groups. Groups on other channels appear under Chats.",
     "groupsAppearHere": "Groups you join will appear here",
     "youLeft": "You left this group",
     "participantCountUnavailable": "Participant count unavailable",

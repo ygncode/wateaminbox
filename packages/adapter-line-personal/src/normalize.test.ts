@@ -206,9 +206,7 @@ describe("LINE message normalization", () => {
       normalizeLineMessage(raw({ contentType: 7, text: null }), context),
     );
     expect(event.payload.normalizedType).toBe("text");
-    expect(event.payload.textContent).toBe(
-      "[Unsupported LINE message: sticker]",
-    );
+    expect(event.payload.textContent).toBe("[Sticker]");
   });
 
   test("a sealed message that could not be opened says so", () => {

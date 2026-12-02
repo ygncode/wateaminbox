@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Select,
@@ -23,7 +24,6 @@ import { useWhatsAppConnections } from "@/hooks/useWhatsAppConnections";
 import { cn } from "@/lib/utils";
 import { getConnectionLabel } from "../chat/ConnectionIdentity";
 import { CreateGroupDialog } from "./CreateGroupDialog";
-import { useTranslation } from "react-i18next";
 
 export interface GroupListProps {
   selectedGroupId?: string | null;
@@ -227,10 +227,21 @@ export function GroupList({
                 <p className="text-fg font-medium">
                   {t("groups.noGroupsYet", "No groups yet")}
                 </p>
-                <p className="text-sm text-fg-muted mt-1">
+                <p className="mt-1 max-w-[15rem] text-sm text-fg-muted">
                   {t(
                     "groups.groupsAppearHere",
                     "Groups you join will appear here",
+                  )}
+                </p>
+                {/* This tab administers WhatsApp groups. A group on another
+                    channel is a conversation, not something this list can
+                    rename, promote members in or leave, so it is not shown
+                    here - saying so is better than an empty list next to a
+                    chat list that clearly has groups in it. */}
+                <p className="mt-1 max-w-[15rem] text-xs text-fg-subtle">
+                  {t(
+                    "groups.whatsappGroupsOnly",
+                    "This list is for WhatsApp groups. Groups on other channels appear under Chats.",
                   )}
                 </p>
               </div>

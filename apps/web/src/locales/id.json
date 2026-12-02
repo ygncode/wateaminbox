@@ -1189,6 +1189,7 @@
     "loadFailed": "Gagal memuat grup",
     "noGroupsFound": "Grup tidak ditemukan",
     "noGroupsYet": "Belum ada grup",
+    "whatsappGroupsOnly": "Daftar ini untuk grup WhatsApp. Grup dari kanal lain muncul di Chats.",
     "groupsAppearHere": "Grup yang Anda ikuti akan muncul di sini",
     "youLeft": "Anda keluar dari grup ini",
     "participantCountUnavailable": "Jumlah peserta tidak tersedia",

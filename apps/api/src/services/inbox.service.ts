@@ -203,6 +203,16 @@ export async function listInboxThreads(
     ])
     .where("conversation.archived_at", "is", null)
     .where("account.archived_at", "is", null)
+    // A conversation with no messages is not a thread yet. The spine creates
+    // the row as soon as an event names the chat - a sync checkpoint is enough
+    // - so importing an account that has an empty chat left a blank row in the
+    // inbox: no name, no preview, nothing to open.
+    .where((eb) =>
+      eb.or([
+        eb("conversation.last_message_at", "is not", null),
+        eb("conversation.first_message_at", "is not", null),
+      ]),
+    )
     // Linked-device WhatsApp conversations mirror contact threads that the
     // customer rows already list (see GET /conversations).
     .where("account.legacy_whatsapp_connection_id", "is", null)

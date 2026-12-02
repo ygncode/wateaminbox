@@ -522,17 +522,69 @@ export class LineSession {
       });
     }) as never);
     client.on("qrcall", ((url: string) => {
-      if (current()) {
-        this.#ports.onLoginPrompt(this.#target, { kind: "qr", value: url });
+      if (!current()) {
+        this.#log("info", "LINE login QR issued by a superseded attempt");
+        return;
       }
+      // The URL is single-use and half of it is a secret, so only its arrival
+      // is recorded. Without this line a stuck login produces no trace at all.
+      this.#log("info", "LINE login QR issued");
+      this.#ports.onLoginPrompt(this.#target, { kind: "qr", value: url });
     }) as never);
     client.on("pincall", ((pincode: string) => {
-      if (current()) {
-        this.#ports.onLoginPrompt(this.#target, {
-          kind: "pin",
-          value: pincode,
-        });
+      // Generation-gated like the token write: a PIN from an attempt the host
+      // already abandoned must not appear over a freshly issued code. That is
+      // safe only because the host keeps a live login alive - see
+      // `loginPending` in line-session.service.ts, without which a session
+      // mid-scan is reaped as if LINE had ended it.
+      if (!current()) {
+        this.#log("info", "LINE login PIN arrived for a superseded attempt");
+        return;
       }
+      this.#log("info", "LINE login PIN requested by the phone");
+      this.#ports.onLoginPrompt(this.#target, {
+        kind: "pin",
+        value: pincode,
+      });
+    }) as never);
+    client.on("log", ((entry: unknown) => {
+      // The library reports transport and protocol trouble only through this
+      // channel - a long-poll that fails, a request the server refused. Left
+      // unforwarded, a login that never reaches the phone is silent. Only the
+      // classification and the message are kept: the payload can carry an
+      // access token.
+      const record = entry as { type?: unknown; data?: { error?: unknown } };
+      const type = String(record?.type ?? "");
+      if (!/error|login|timeout|obs/i.test(type)) return;
+      const data = (record?.data ?? {}) as Record<string, unknown>;
+      const error = data.error as unknown;
+      // Info, not debug: a stuck login is an operator-facing problem, and the
+      // default log level is info. Fields are chosen from what the library
+      // logs here - a login method, a poll budget - never a payload.
+      this.#log(
+        "info",
+        `LINE client reported ${type || "an event"}`,
+        undefined,
+        {
+          ...(typeof data.method === "string" ? { method: data.method } : {}),
+          ...(typeof data.longPollingMaxCount === "number"
+            ? { pollCount: data.longPollingMaxCount }
+            : {}),
+          ...(typeof data.longPollingIntervalSec === "number"
+            ? { pollIntervalSec: data.longPollingIntervalSec }
+            : {}),
+          ...(error === undefined
+            ? {}
+            : {
+                clientError:
+                  typeof error === "string"
+                    ? error.slice(0, 200)
+                    : error instanceof Error
+                      ? error.message.slice(0, 200)
+                      : JSON.stringify(error).slice(0, 200),
+              }),
+        },
+      );
     }) as never);
     client.on("end", (() => {
       // LINE signed this device out: revoked from the phone, or the token was
@@ -796,12 +848,14 @@ export class LineSession {
   #log(
     level: "debug" | "info" | "warn" | "error",
     message: string,
-    error: unknown,
+    error?: unknown,
+    details?: Record<string, unknown>,
   ): void {
     this.#ports.log?.(level, message, {
       companyId: this.#target.companyId,
       channelAccountId: this.#target.channelAccountId,
-      error: errorMessage(error),
+      ...(error === undefined ? {} : { error: errorMessage(error) }),
+      ...details,
     });
   }
 }

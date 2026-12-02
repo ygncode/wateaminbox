@@ -1289,6 +1289,7 @@
     "loadFailed": "تعذر تحميل المجموعات",
     "noGroupsFound": "لم يتم العثور على مجموعات",
     "noGroupsYet": "لا توجد مجموعات بعد",
+    "whatsappGroupsOnly": "هذه القائمة لمجموعات WhatsApp. تظهر مجموعات القنوات الأخرى ضمن الدردشات.",
     "groupsAppearHere": "ستظهر هنا المجموعات التي تنضم إليها",
     "youLeft": "لقد غادرت هذه المجموعة",
     "participantCountUnavailable": "عدد المشاركين غير متاح",
