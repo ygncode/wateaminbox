@@ -1673,6 +1673,96 @@ describe("channel gateway, end to end through the routes", () => {
   );
 
   integration(
+    "a conversation the account has left refuses sends until it is back",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        await gateway.deliver(accountId, inbound("980"));
+        const { id: conversationId } = await workspace.tenantDb
+          .selectFrom("conversations")
+          .select("id")
+          .executeTakeFirstOrThrow();
+        const own = {
+          externalId: "Uself000000000000000000000000001",
+          identityScope: "line-user",
+          endpointKind: "person",
+          displayName: "The shop",
+        };
+        const left = (conversation: typeof thread, round: number) => [
+          {
+            eventId: `line:membership:${conversation.externalThreadId}:${round}`,
+            kind: "participant.remove",
+            payload: { conversation, endpoint: own, isSelf: true },
+          },
+        ];
+        const state = async () =>
+          (
+            await json<{ data: { leftConversation: boolean } }>(
+              await app.request(`/api/conversations/${conversationId}`, {
+                headers: workspace.headers,
+              }),
+            )
+          ).data.leftConversation;
+        const send = (key: string) =>
+          app.request(`/api/conversations/${conversationId}/messages`, {
+            method: "POST",
+            headers: { ...workspace.headers, "Idempotency-Key": key },
+            body: JSON.stringify({ content: "Hello" }),
+          });
+
+        expect(await state()).toBe(false);
+        expect((await gateway.deliver(accountId, left(thread, 1))).status).toBe(
+          200,
+        );
+        expect(await state()).toBe(true);
+        const refused = await send("after-leaving");
+        expect(refused.status).toBe(409);
+        expect(await json(refused)).toMatchObject({
+          code: "CONVERSATION_LEFT",
+        });
+        expect(
+          await workspace.tenantDb
+            .selectFrom("outbound_message_intents")
+            .select("id")
+            .execute(),
+        ).toEqual([]);
+
+        // Leaving a group the inbox never held does not make it appear.
+        const unseen = {
+          externalThreadId: "Cunseen0000000000000000000000001",
+          clientThreadKey: "line:Cunseen0000000000000000000000001",
+          kind: "group",
+        };
+        expect((await gateway.deliver(accountId, left(unseen, 1))).status).toBe(
+          200,
+        );
+        expect(
+          await workspace.tenantDb
+            .selectFrom("conversations")
+            .select("id")
+            .execute(),
+        ).toHaveLength(1);
+
+        // Back in: the same endpoint is reported as a participant again.
+        await gateway.deliver(accountId, [
+          {
+            eventId: `line:membership:${thread.externalThreadId}:back`,
+            kind: "participant.upsert",
+            payload: {
+              conversation: thread,
+              endpoint: own,
+              participantKind: "account",
+              role: "member",
+              isSelf: true,
+            },
+          },
+        ]);
+        expect(await state()).toBe(false);
+      });
+    },
+  );
+
+  integration(
     "a contact who has not accepted yet cannot be written to, by any road",
     async () => {
       await withWorkspace({}, async (workspace) => {

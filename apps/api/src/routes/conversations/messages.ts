@@ -71,7 +71,10 @@ import {
   ChannelGatewayError,
   requestGatewayHistory,
 } from "../../services/channel-gateway.service.js";
-import { isAwaitingAcceptance } from "../../services/conversation-acceptance.service.js";
+import {
+  hasLeftConversation,
+  isAwaitingAcceptance,
+} from "../../services/conversation-acceptance.service.js";
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
 import { resolveThreadProvenance } from "../../services/message-provenance.service.js";
@@ -643,6 +646,15 @@ messageRoutes.post(
             error:
               "This person has not accepted yet. You can write once they do.",
             code: "RECIPIENT_PENDING",
+          },
+          409,
+        );
+      }
+      if (await hasLeftConversation(tenantDb, neutralConversation.id)) {
+        return c.json(
+          {
+            error: "This account is no longer in this conversation.",
+            code: "CONVERSATION_LEFT",
           },
           409,
         );

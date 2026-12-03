@@ -525,6 +525,7 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Terputus",
     "whatsappAccountAria": "Akaun WhatsApp: {{title}}",
+    "leftConversation": "Akaun ini tidak lagi berada dalam perbualan ini, jadi mesej tidak boleh dihantar di sini.",
     "awaitingAcceptance": "{{name}} belum menerima. Anda boleh menulis kepadanya selepas dia menerima.",
     "waitingForOlder": "Memuatkan mesej terdahulu…"
   },

@@ -224,7 +224,10 @@ async function applyParticipantMutation(
     NormalizedChannelEvent,
     { kind: "participant.upsert" | "participant.remove" }
   >,
-): Promise<{ conversationId: string }> {
+): Promise<{ conversationId?: string }> {
+  if (event.kind === "participant.remove" && event.payload.isSelf === true) {
+    return applyAccountLeft(trx, event);
+  }
   const conversationId = await ensureConversation(
     trx,
     event,
@@ -298,6 +301,54 @@ async function applyParticipantMutation(
       .execute();
   }
   return { conversationId };
+}
+
+/**
+ * The account itself left a conversation. Recorded on the account's own
+ * participant row, which is created here if the channel never reported one.
+ *
+ * A conversation the inbox does not hold is left alone: leaving a group
+ * nobody ever saw here is not a reason to start showing it.
+ */
+async function applyAccountLeft(
+  trx: Transaction<TenantDatabase>,
+  event: Extract<NormalizedChannelEvent, { kind: "participant.remove" }>,
+): Promise<{ conversationId?: string }> {
+  if (!event.payload.endpoint) throw new Error("participant_identity_missing");
+  const conversation = await trx
+    .selectFrom("conversations")
+    .select("id")
+    .where("channel_account_id", "=", event.channelAccountId)
+    .where("client_thread_key", "=", event.payload.conversation.clientThreadKey)
+    .executeTakeFirst();
+  if (!conversation) return {};
+  const endpointId = await ensureEndpoint(trx, event, event.payload.endpoint);
+  const leftAt = new Date(
+    event.payload.leftAt ?? event.providerOccurredAt ?? event.receivedAt,
+  );
+  const updated = await trx
+    .updateTable("conversation_participants")
+    .set({ left_at: leftAt, is_self: true, updated_at: new Date() })
+    .where("conversation_id", "=", conversation.id)
+    .where("contact_endpoint_id", "=", endpointId)
+    .executeTakeFirst();
+  if (Number(updated.numUpdatedRows ?? 0) === 0) {
+    await trx
+      .insertInto("conversation_participants")
+      .values({
+        conversation_id: conversation.id,
+        contact_endpoint_id: endpointId,
+        workspace_user_id: null,
+        participant_kind: "account",
+        role: "member",
+        is_self: true,
+        joined_at: null,
+        left_at: leftAt,
+        provider_metadata: {},
+      })
+      .execute();
+  }
+  return { conversationId: conversation.id };
 }
 
 async function applyMessageUpsert(

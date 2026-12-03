@@ -585,6 +585,7 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "غير متصل",
     "whatsappAccountAria": "حساب WhatsApp: {{title}}",
+    "leftConversation": "هذا الحساب لم يعد ضمن هذه المحادثة، لذلك لا يمكن إرسال الرسائل هنا.",
     "awaitingAcceptance": "لم يقبل {{name}} بعد. يمكنك الكتابة إليه بعد أن يقبل.",
     "waitingForOlder": "جارٍ تحميل الرسائل الأقدم…"
   },

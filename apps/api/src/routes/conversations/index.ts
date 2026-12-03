@@ -1,4 +1,7 @@
-import { isAwaitingAcceptance } from "../../services/conversation-acceptance.service.js";
+import {
+  hasLeftConversation,
+  isAwaitingAcceptance,
+} from "../../services/conversation-acceptance.service.js";
 import { Hono } from "hono";
 import { successData } from "../../lib/response.js";
 import { listConversationsQuerySchema } from "../../lib/schemas/conversation.js";
@@ -329,6 +332,9 @@ conversationRoutes.get("/:id", requireConversationVisibility(), async (c) => {
     // True while the other person has yet to accept this account on their
     // network. The composer stays shut until then.
     awaitingAcceptance: await isAwaitingAcceptance(tenantDb, conversation.id),
+    // True once the account is no longer in the conversation (it left the
+    // group or was removed). The composer is replaced by a notice.
+    leftConversation: await hasLeftConversation(tenantDb, conversation.id),
   });
 });
 

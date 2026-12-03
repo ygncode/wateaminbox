@@ -1,4 +1,7 @@
-import { isAwaitingAcceptance } from "./conversation-acceptance.service.js";
+import {
+  hasLeftConversation,
+  isAwaitingAcceptance,
+} from "./conversation-acceptance.service.js";
 import { createHash } from "node:crypto";
 import { db } from "@wateaminbox/database";
 import type {
@@ -394,6 +397,7 @@ async function isClaimStillAuthorized(claim: ClaimedIntent): Promise<boolean> {
   // message or an automation queues its intent by another road, and none of
   // them may reach someone who has not accepted the account yet.
   if (await isAwaitingAcceptance(tenantDb, claim.conversationId)) return false;
+  if (await hasLeftConversation(tenantDb, claim.conversationId)) return false;
   const conversation = await tenantDb
     .selectFrom("conversations as conversation")
     .innerJoin(

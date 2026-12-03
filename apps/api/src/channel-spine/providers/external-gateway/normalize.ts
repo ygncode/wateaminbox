@@ -110,6 +110,7 @@ const payloadSchemas: Readonly<Record<string, z.ZodType<unknown>>> = {
     conversation,
     endpoint: endpoint.optional(),
     leftAt: timestamp.optional(),
+    isSelf: z.boolean().optional(),
   }),
   "message.upsert": z.object({
     conversation,

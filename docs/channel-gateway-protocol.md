@@ -301,6 +301,13 @@ account itself opened, add a `participant.upsert` for the other party
 before the message: that is how the application finds the conversation's
 customer when there is no inbound sender yet.
 
+When the account itself is no longer in a conversation (it left a group,
+was removed, or the group is gone), send `participant.remove` with
+`isSelf: true` and the account's own `endpoint`. The application stops
+accepting sends there and says why. It ignores the event for a conversation
+it does not hold. When the account is back, send `participant.upsert` for
+the same endpoint with `participantKind: "account"` and `isSelf: true`.
+
 Every `conversation` reference must carry the conversation's current
 `subject`. The application replaces the stored subject with what each event
 carries.
