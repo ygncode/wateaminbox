@@ -1738,6 +1738,92 @@ describe("channel gateway, end to end through the routes", () => {
   );
 
   integration(
+    "a report that carries no name does not erase the name already known",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        const named = {
+          externalThreadId: "cnamedgroup0000000000000000000000001",
+          clientThreadKey: "line:cnamedgroup0000000000000000000000001",
+          kind: "group",
+          subject: "Weekend market",
+        };
+        const member = {
+          externalId: "Umember00000000000000000000000001",
+          identityScope: "line-user",
+          endpointKind: "person",
+          displayName: "Daw Mya",
+        };
+        const message = (
+          id: string,
+          conversation: Record<string, unknown>,
+          sender: Record<string, unknown>,
+        ) => [
+          {
+            eventId: `line:message:${id}:1`,
+            kind: "message.upsert",
+            providerOccurredAt: new Date().toISOString(),
+            payload: {
+              conversation,
+              externalMessageId: id,
+              externalIdentityScope: "line",
+              direction: "inbound",
+              sender,
+              normalizedType: "text",
+              textContent: `message ${id}`,
+            },
+          },
+        ];
+        await gateway.deliver(accountId, message("n1", named, member));
+        // A network does not always say what a group is called or who a
+        // sender is: this message names both only by ID.
+        const { subject: _subject, ...unnamedThread } = named;
+        const { displayName: _name, ...unnamedMember } = member;
+        expect(
+          (
+            await gateway.deliver(
+              accountId,
+              message("n2", unnamedThread, unnamedMember),
+            )
+          ).status,
+        ).toBe(200);
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("conversations")
+              .select("subject")
+              .where("external_thread_id", "=", named.externalThreadId)
+              .executeTakeFirstOrThrow()
+          ).subject,
+        ).toBe("Weekend market");
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("contact_endpoints")
+              .select("display_name")
+              .where("external_id", "=", member.externalId)
+              .executeTakeFirstOrThrow()
+          ).display_name,
+        ).toBe("Daw Mya");
+        // A real rename still takes effect.
+        await gateway.deliver(
+          accountId,
+          message("n3", { ...named, subject: "Sunday market" }, member),
+        );
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("conversations")
+              .select("subject")
+              .where("external_thread_id", "=", named.externalThreadId)
+              .executeTakeFirstOrThrow()
+          ).subject,
+        ).toBe("Sunday market");
+      });
+    },
+  );
+
+  integration(
     "older messages are fetched from the gateway on request",
     async () => {
       await withWorkspace({}, async (workspace) => {

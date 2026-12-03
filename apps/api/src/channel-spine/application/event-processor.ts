@@ -1063,7 +1063,11 @@ async function ensureConversation(
       .set({
         external_thread_id: reference.externalThreadId ?? null,
         kind: reference.kind,
-        subject: reference.subject ?? null,
+        // A provider does not always know a thread's name when it reports
+        // on it (a message can arrive without the group's details). Saying
+        // nothing must not erase the name already known: the group would
+        // fall back to being called after one of its members.
+        ...(reference.subject?.trim() ? { subject: reference.subject } : {}),
         provider_status: providerStatus ?? null,
         provider_metadata: providerMetadata ?? {},
         updated_at: new Date(),
@@ -1152,7 +1156,11 @@ async function ensureEndpoint(
         endpoint_kind: endpoint.endpointKind,
         normalized_address: endpoint.normalizedAddress ?? null,
         address_display: endpoint.addressDisplay ?? null,
-        display_name: endpoint.displayName ?? null,
+        // As with a thread's name: a sighting that carries no name does not
+        // mean the person has none.
+        ...(endpoint.displayName?.trim()
+          ? { display_name: endpoint.displayName }
+          : {}),
         last_seen_at: new Date(),
         updated_at: new Date(),
       })
