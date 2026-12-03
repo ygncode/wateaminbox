@@ -1261,6 +1261,78 @@ describe("channel gateway, end to end through the routes", () => {
   );
 
   integration(
+    "a stored message reported in another thread moves there, with both previews",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        await gateway.deliver(
+          accountId,
+          inbound("960", { historySync: true, textContent: "about memes" }),
+        );
+        await gateway.deliver(
+          accountId,
+          inbound("961", { historySync: true, textContent: "general talk" }),
+        );
+        // The channel now says message 960 belongs to a thread of its own.
+        const topic = {
+          ...thread,
+          externalThreadId: `${thread.externalThreadId}t40`,
+          clientThreadKey: `${thread.clientThreadKey}t40`,
+          kind: "group",
+          subject: "Memes",
+        };
+        const placed = (id: string, extra: Record<string, unknown>) =>
+          inbound(id, { conversation: topic, ...extra }).map((event) =>
+            event.kind === "endpoint.upsert"
+              ? event
+              : {
+                  ...event,
+                  eventId: `${event.eventId}:topic`,
+                  payload: { ...event.payload, conversation: topic },
+                },
+          );
+        const delivered = await gateway.deliver(
+          accountId,
+          placed("960", { historySync: true, textContent: "about memes" }),
+        );
+        expect(delivered.status).toBe(200);
+
+        const rows = await workspace.tenantDb
+          .selectFrom("messages")
+          .innerJoin(
+            "conversations",
+            "conversations.id",
+            "messages.conversation_id",
+          )
+          .innerJoin(
+            "conversation_states",
+            "conversation_states.conversation_id",
+            "conversations.id",
+          )
+          .select([
+            "messages.external_message_id as message",
+            "conversations.external_thread_id as thread",
+            "conversation_states.last_message_preview as preview",
+          ])
+          .orderBy("messages.external_message_id")
+          .execute();
+        expect(rows).toEqual([
+          {
+            message: "960",
+            thread: topic.externalThreadId,
+            preview: "about memes",
+          },
+          {
+            message: "961",
+            thread: thread.externalThreadId,
+            preview: "general talk",
+          },
+        ]);
+      });
+    },
+  );
+
+  integration(
     "imported history is stored and previewed without unread counts or cases",
     async () => {
       await withWorkspace({}, async (workspace) => {
