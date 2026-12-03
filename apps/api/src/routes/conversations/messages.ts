@@ -256,15 +256,36 @@ messageRoutes.get(
             .filter((id): id is string => Boolean(id)),
         ),
       ];
-      const quoted =
-        connectionIds.length > 0
+      // A channel message belongs to a channel account, not a WhatsApp
+      // connection. Its quote is looked up within that account: provider
+      // message ids are only unique there.
+      const channelAccountIds = [
+        ...new Set(
+          messages
+            .filter((message) => !message.whatsapp_connection_id)
+            .map((message) => message.channel_account_id)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const quoted = [
+        ...(connectionIds.length > 0
           ? await tenantDb
               .selectFrom("messages")
               .selectAll()
               .where("message_id", "in", quotedIds)
               .where("whatsapp_connection_id", "in", connectionIds)
               .execute()
-          : [];
+          : []),
+        ...(channelAccountIds.length > 0
+          ? await tenantDb
+              .selectFrom("messages")
+              .selectAll()
+              .where("message_id", "in", quotedIds)
+              .where("whatsapp_connection_id", "is", null)
+              .where("channel_account_id", "in", channelAccountIds)
+              .execute()
+          : []),
+      ];
 
       const quotedUserNames = await getUserNames(
         quoted

@@ -1794,6 +1794,43 @@ describe("channel gateway, end to end through the routes", () => {
             .execute(),
         ).toHaveLength(1);
 
+        // A reply shows what it replies to, found within this account.
+        await gateway.deliver(accountId, [
+          {
+            eventId: "line:message:951:1",
+            kind: "message.upsert",
+            providerOccurredAt: new Date().toISOString(),
+            payload: {
+              conversation: thread,
+              externalMessageId: "951",
+              externalIdentityScope: "line",
+              direction: "inbound",
+              sender: customer,
+              normalizedType: "text",
+              textContent: "about that older one",
+              replyToExternalMessageId: "948",
+            },
+          },
+        ]);
+        const page = await json<{
+          data: {
+            messages: {
+              content: string;
+              replyToMessage?: { content?: string } | null;
+            }[];
+          };
+        }>(
+          await app.request(
+            `/api/conversations/${conversation.id}/messages?limit=50`,
+            { headers: workspace.headers },
+          ),
+        );
+        expect(
+          page.data.messages.find(
+            (message) => message.content === "about that older one",
+          )?.replyToMessage?.content,
+        ).toBe("older 948");
+
         // The next request starts from the new oldest message, and finds
         // the beginning.
         expect((await request()).status).toBe(202);
@@ -1801,7 +1838,7 @@ describe("channel gateway, end to end through the routes", () => {
         expect(gateway.historyRequests[1]).toMatchObject({
           beforeExternalMessageId: "948",
         });
-        expect(await texts()).toHaveLength(3);
+        expect(await texts()).toHaveLength(4);
 
         // A gateway failure is not an error for the request that queued it,
         // and leaves the thread as it was.
@@ -1809,7 +1846,7 @@ describe("channel gateway, end to end through the routes", () => {
         expect((await request()).status).toBe(202);
         await settle(3);
         gateway.historyFails = false;
-        expect(await texts()).toHaveLength(3);
+        expect(await texts()).toHaveLength(4);
       });
     },
   );
