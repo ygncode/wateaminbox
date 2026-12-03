@@ -905,6 +905,41 @@ describe("channel gateway, end to end through the routes", () => {
           .executeTakeFirstOrThrow();
         expect(reply.status).toBe("sent");
         expect(reply.external_message_id).toMatch(/^line-out-/);
+
+        // The network reports the same message back, as it does for an echo
+        // or when history is imported again. It is still this operator's.
+        const sender = async () =>
+          (
+            await workspace.tenantDb
+              .selectFrom("messages")
+              .select(["sent_by_user_id", "text_content"])
+              .where("from_me", "=", true)
+              .execute()
+          ).map((row) => [row.sent_by_user_id, row.text_content]);
+        const before = await sender();
+        expect(before).toHaveLength(1);
+        expect(before[0]?.[0]).toBeTruthy();
+        expect(
+          (
+            await gateway.deliver(accountId, [
+              {
+                eventId: "line:message:echo:1",
+                kind: "message.upsert",
+                providerOccurredAt: MESSAGE_TIME,
+                payload: {
+                  conversation: thread,
+                  externalMessageId: reply.external_message_id,
+                  externalIdentityScope: "line",
+                  direction: "outbound",
+                  normalizedType: "text",
+                  textContent: "Yes, until 8pm.",
+                  historySync: true,
+                },
+              },
+            ])
+          ).status,
+        ).toBe(200);
+        expect(await sender()).toEqual(before);
       });
     },
   );

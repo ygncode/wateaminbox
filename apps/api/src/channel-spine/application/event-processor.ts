@@ -454,7 +454,13 @@ async function applyMessageUpsert(
         message_type: legacyMessageType(payload.normalizedType),
         content: payload.textContent ?? payload.sanitizedHtmlContent ?? "",
         quoted_message_id: payload.replyToExternalMessageId ?? null,
-        sent_by_user_id: payload.sentByUserId ?? null,
+        // Who in the workspace sent a message is known only to the
+        // application. A provider reporting the same message again (an echo,
+        // a history import) names no one, and must not erase it: the reply
+        // would turn into one "sent from the phone".
+        ...(payload.sentByUserId
+          ? { sent_by_user_id: payload.sentByUserId }
+          : {}),
         timestamp: occurredAt,
         direction: payload.direction,
         provider_occurred_at: occurredAt,
