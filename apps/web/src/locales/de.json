@@ -537,6 +537,7 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Getrennt",
     "whatsappAccountAria": "WhatsApp-Konto: {{title}}",
+    "leftConversation": "Dieses Konto ist nicht mehr Teil dieser Unterhaltung. Hier können keine Nachrichten gesendet werden.",
     "awaitingAcceptance": "{{name}} hat noch nicht angenommen. Sie können schreiben, sobald das geschehen ist.",
     "waitingForOlder": "Ältere Nachrichten werden geladen…"
   },

@@ -464,7 +464,14 @@ export function ChatPage() {
             isSending={isSending}
             contactName={threadContact.name}
           >
-            {channelConversation?.awaitingAcceptance ? (
+            {channelConversation?.leftConversation ? (
+              <p
+                role="status"
+                className="border-t border-line bg-subtle px-4 py-3 text-center text-sm text-fg-muted"
+              >
+                {t("chat.leftConversation")}
+              </p>
+            ) : channelConversation?.awaitingAcceptance ? (
               // No composer at all: a disabled box invites typing a message
               // that cannot be sent, and says nothing about why.
               <p

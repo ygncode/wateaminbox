@@ -53,3 +53,24 @@ export async function isAwaitingAcceptance(
     .executeTakeFirst();
   return Boolean(row);
 }
+
+/**
+ * Whether the account is no longer in a conversation: it left a group, was
+ * removed from it, or the group is gone. The channel reports that as the
+ * account's own participant leaving. Nothing can be sent there, and saying so
+ * up front beats a message that fails after it was written.
+ */
+export async function hasLeftConversation(
+  db: AcceptanceDb,
+  conversationId: string,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom("conversation_participants")
+    .select("id")
+    .where("conversation_id", "=", conversationId)
+    .where("is_self", "=", true)
+    .where("left_at", "is not", null)
+    .limit(1)
+    .executeTakeFirst();
+  return Boolean(row);
+}

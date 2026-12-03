@@ -549,6 +549,7 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Desconectada",
     "whatsappAccountAria": "Cuenta de WhatsApp: {{title}}",
+    "leftConversation": "Esta cuenta ya no forma parte de esta conversación, por lo que no se pueden enviar mensajes aquí.",
     "awaitingAcceptance": "{{name}} aún no ha aceptado. Podrás escribirle cuando lo haga.",
     "waitingForOlder": "Cargando mensajes anteriores…"
   },

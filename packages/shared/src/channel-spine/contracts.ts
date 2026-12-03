@@ -129,6 +129,13 @@ export interface ParticipantRemoveEventPayload {
   endpoint?: ExternalEndpointReference;
   workspaceUserId?: string;
   leftAt?: string;
+  /**
+   * The account itself is no longer in the conversation: it left a group,
+   * was removed from it, or the group is gone. `endpoint` is the account's
+   * own identity on the channel. Nothing can be sent until a
+   * `participant.upsert` for the same endpoint says it is back.
+   */
+  isSelf?: boolean;
 }
 
 export interface MessageUpsertEventPayload {
