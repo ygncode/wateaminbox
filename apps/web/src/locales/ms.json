@@ -1705,7 +1705,14 @@
       "searchAria": "Cari saluran",
       "noMatch": "Tiada saluran sepadan dengan “{{query}}”.",
       "connect": "Sambungkan {{name}}",
-      "connectedCount": "{{count}} bersambung"
+      "connectedCount": "{{count}} bersambung",
+      "comingSoon": "Akan datang",
+      "about": {
+        "whatsapp_linked_device": "Pautkan telefon dengan kod QR, seperti WhatsApp Web.",
+        "telegram_account": "Akaun Telegram anda sendiri, dipautkan dengan kod QR. Termasuk kumpulan anda.",
+        "telegram_bot": "Bot yang anda cipta dengan BotFather. Pelanggan menulis kepada bot.",
+        "line": "Akaun LINE anda sendiri, dipautkan dengan kod QR."
+      }
     },
     "telegram": {
       "connected": "Telegram bersambung",

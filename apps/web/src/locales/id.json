@@ -1705,7 +1705,14 @@
       "searchAria": "Cari kanal",
       "noMatch": "Tidak ada kanal yang cocok dengan “{{query}}”.",
       "connect": "Hubungkan {{name}}",
-      "connectedCount": "{{count}} terhubung"
+      "connectedCount": "{{count}} terhubung",
+      "comingSoon": "Segera hadir",
+      "about": {
+        "whatsapp_linked_device": "Tautkan ponsel dengan kode QR, seperti WhatsApp Web.",
+        "telegram_account": "Akun Telegram Anda sendiri, ditautkan dengan kode QR. Termasuk grup Anda.",
+        "telegram_bot": "Bot yang Anda buat dengan BotFather. Pelanggan menulis ke bot.",
+        "line": "Akun LINE Anda sendiri, ditautkan dengan kode QR."
+      }
     },
     "telegram": {
       "connected": "Telegram terhubung",

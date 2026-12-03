@@ -1753,7 +1753,14 @@
       "searchAria": "Buscar canales",
       "noMatch": "Ningún canal coincide con «{{query}}».",
       "connect": "Conectar {{name}}",
-      "connectedCount": "{{count}} conectadas"
+      "connectedCount": "{{count}} conectadas",
+      "comingSoon": "Próximamente",
+      "about": {
+        "whatsapp_linked_device": "Vincula un teléfono con un código QR, como en WhatsApp Web.",
+        "telegram_account": "Tu propia cuenta de Telegram, vinculada con un código QR. Incluye tus grupos.",
+        "telegram_bot": "Un bot que creaste con BotFather. Los clientes escriben al bot.",
+        "line": "Tu propia cuenta de LINE, vinculada con un código QR."
+      }
     },
     "telegram": {
       "connected": "Telegram conectado",

@@ -1705,7 +1705,14 @@
       "searchAria": "搜索渠道",
       "noMatch": "没有匹配“{{query}}”的渠道。",
       "connect": "连接 {{name}}",
-      "connectedCount": "已连接 {{count}} 个"
+      "connectedCount": "已连接 {{count}} 个",
+      "comingSoon": "即将推出",
+      "about": {
+        "whatsapp_linked_device": "通过二维码关联手机，与 WhatsApp Web 的方式相同。",
+        "telegram_account": "您自己的 Telegram 账号，通过二维码关联，包含您的群组。",
+        "telegram_bot": "您通过 BotFather 创建的机器人，客户向机器人发送消息。",
+        "line": "您自己的 LINE 账号，通过二维码关联。"
+      }
     },
     "telegram": {
       "connected": "Telegram 已连接",

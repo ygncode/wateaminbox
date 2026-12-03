@@ -79,19 +79,6 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     note: "Coming soon",
   },
   {
-    // Telegram offers bots and user accounts; this connects a bot, and a bot
-    // cannot see ordinary group messages unless privacy mode is turned off.
-    // Saying so on the tile is cheaper than explaining an empty group inbox.
-    key: "telegram_bot",
-    name: "Telegram Bot",
-    channel: "telegram",
-    provider: "telegram_bot",
-    Mark: TelegramMark,
-    tileClassName: "bg-brand-telegram text-white",
-    implemented: true,
-    channelName: "Telegram",
-  },
-  {
     // A person's own Telegram account, linked like a phone. It sees what the
     // account sees, groups included, which a bot does not.
     key: "telegram_account",
@@ -103,6 +90,19 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     implemented: false,
     gatewayOnly: true,
     scanHintKey: "connections.gateway.scanHintTelegram",
+  },
+  {
+    // Telegram offers bots and user accounts; this connects a bot, and a bot
+    // cannot see ordinary group messages unless privacy mode is turned off.
+    // Saying so on the tile is cheaper than explaining an empty group inbox.
+    key: "telegram_bot",
+    name: "Telegram Bot",
+    channel: "telegram",
+    provider: "telegram_bot",
+    Mark: TelegramMark,
+    tileClassName: "bg-brand-telegram text-white",
+    implemented: true,
+    channelName: "Telegram",
   },
   {
     key: "messenger",
