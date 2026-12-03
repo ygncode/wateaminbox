@@ -1791,6 +1791,54 @@ describe("channel gateway, end to end through the routes", () => {
           listed.find((row) => row.kind === "direct")?.counterpart?.avatarUrl,
         ).toBeTruthy();
 
+        // Once that person is a customer, their inbox row and profile keep
+        // the picture rather than falling back to initials.
+        const direct = await workspace.tenantDb
+          .selectFrom("conversations")
+          .select(["id", "legacy_contact_id"])
+          .where("external_thread_id", "=", person("1").externalId)
+          .executeTakeFirstOrThrow();
+        if (!direct.legacy_contact_id) {
+          // Replying is what turns a channel thread into a customer row.
+          await app.request(`/api/conversations/${direct.id}/messages`, {
+            method: "POST",
+            headers: { ...workspace.headers, "Idempotency-Key": "avatar-1" },
+            body: JSON.stringify({ content: "Hello" }),
+          });
+        }
+        const contactId = (
+          await workspace.tenantDb
+            .selectFrom("conversations")
+            .select("legacy_contact_id")
+            .where("id", "=", direct.id)
+            .executeTakeFirstOrThrow()
+        ).legacy_contact_id;
+        expect(contactId).toBeTruthy();
+        {
+          const inbox = await json<{
+            data: {
+              type: string;
+              contact?: { id: string; profilePictureUrl?: string | null };
+            }[];
+          }>(
+            await app.request("/api/inbox?limit=50", {
+              headers: workspace.headers,
+            }),
+          );
+          expect(
+            inbox.data.find((row) => row.contact?.id === contactId)?.contact
+              ?.profilePictureUrl,
+          ).toBeTruthy();
+          const profile = await json<{
+            data: { profilePictureUrl: string | null };
+          }>(
+            await app.request(`/api/contacts/${contactId}`, {
+              headers: workspace.headers,
+            }),
+          );
+          expect(profile.data.profilePictureUrl).toBeTruthy();
+        }
+
         // All three were attempted once and will not be asked again soon.
         expect(rows.every((row) => row.avatar_fetched_at)).toBe(true);
         const asked = gateway.avatarRequests.length;

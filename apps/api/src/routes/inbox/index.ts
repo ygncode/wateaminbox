@@ -14,7 +14,10 @@ import { authMiddleware } from "../../middleware/auth.js";
 import { getRouteContext } from "../../middleware/context.js";
 import { tenantMiddleware } from "../../middleware/tenant.js";
 import { getChannelSpineWorkspaceAuthority } from "../../services/channel-spine-authority.service.js";
-import { resolveConversationCounterparts } from "../../services/conversation-display-name.service.js";
+import {
+  resolveContactChannelAvatars,
+  resolveConversationCounterparts,
+} from "../../services/conversation-display-name.service.js";
 import {
   getInboxPage,
   getInboxUnreadTotal,
@@ -98,15 +101,31 @@ inboxRoutes.get("/", zValidator("query", listInboxQuerySchema), async (c) => {
     threadIds,
   );
 
+  // A customer with no picture of their own borrows the one they have on a
+  // channel. Looked up in one batch for the rows that need it.
+  const channelAvatars = await resolveContactChannelAvatars(
+    tenantDb,
+    page.items.flatMap((item) =>
+      item.kind === "contact" &&
+      !item.contact.profile_picture_url &&
+      !item.contact.is_group
+        ? [item.contact.id]
+        : [],
+    ),
+  );
+
   const data = await Promise.all(
     page.items.map(async (item) => {
       if (item.kind === "contact") {
+        const channelAvatar = channelAvatars.get(item.contact.id);
         const contact = {
           ...item.contact,
-          profile_picture_url: await getAuthorizedAvatarUrlOrNull(
-            item.contact.profile_picture_url,
-            companyId,
-          ),
+          profile_picture_url: channelAvatar
+            ? await getAuthorizedMediaUrlOrNull(channelAvatar, companyId)
+            : await getAuthorizedAvatarUrlOrNull(
+                item.contact.profile_picture_url,
+                companyId,
+              ),
         };
         return {
           type: "contact" as const,

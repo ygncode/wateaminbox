@@ -153,3 +153,52 @@ export async function resolveConversationDisplayName(
   const names = await resolveConversationDisplayNames(db, [conversationId]);
   return names.get(conversationId) ?? null;
 }
+
+/**
+ * Pictures for customers who have none of their own, taken from the person
+ * they are on a channel.
+ *
+ * A customer row carries a profile picture only when a WhatsApp worker set
+ * one. Someone who arrived on another channel has theirs on the endpoint of
+ * their direct conversation, and without this their row shows initials
+ * while the same person, before they became a customer, showed a face.
+ *
+ * Returns storage references keyed by contact; the caller signs them.
+ */
+export async function resolveContactChannelAvatars(
+  db: ConversationDb,
+  contactIds: readonly string[],
+): Promise<Map<string, string>> {
+  const avatars = new Map<string, string>();
+  if (contactIds.length === 0) return avatars;
+  const rows = await db
+    .selectFrom("conversations as conversation")
+    .innerJoin(
+      "conversation_participants as participant",
+      "participant.conversation_id",
+      "conversation.id",
+    )
+    .innerJoin(
+      "contact_endpoints as endpoint",
+      "endpoint.id",
+      "participant.contact_endpoint_id",
+    )
+    .select(["conversation.legacy_contact_id", "endpoint.avatar_url"])
+    .where("conversation.legacy_contact_id", "in", [...contactIds])
+    .where("conversation.kind", "=", "direct")
+    .where("participant.is_self", "=", false)
+    .where("endpoint.avatar_url", "is not", null)
+    // The conversation most recently active wins when a customer has several.
+    .orderBy("conversation.last_message_at", "desc")
+    .execute();
+  for (const row of rows) {
+    if (
+      row.legacy_contact_id &&
+      row.avatar_url &&
+      !avatars.has(row.legacy_contact_id)
+    ) {
+      avatars.set(row.legacy_contact_id, row.avatar_url);
+    }
+  }
+  return avatars;
+}
