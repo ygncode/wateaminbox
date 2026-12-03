@@ -80,6 +80,8 @@ class FakeGateway {
   pairings = new Map<string, FakePairing>();
   accounts = new Map<string, FakeAccount>();
   sends: Record<string, unknown>[] = [];
+  /** When set, the next send is refused for good with this error code. */
+  refuseNextSend: string | null = null;
   avatarRequests: string[] = [];
   historyRequests: Record<string, unknown>[] = [];
   historyFails = false;
@@ -218,6 +220,11 @@ class FakeGateway {
       if (!account || account.companyId !== company) return notFound();
       if (segments[3] === "send") {
         this.sends.push(body);
+        if (this.refuseNextSend) {
+          const errorCode = this.refuseNextSend;
+          this.refuseNextSend = null;
+          return Response.json({ outcome: "permanent_failure", errorCode });
+        }
         return Response.json({
           outcome: "confirmed",
           externalMessageId: `line-out-${this.sends.length}`,
@@ -1671,6 +1678,69 @@ describe("channel gateway, end to end through the routes", () => {
       });
     },
   );
+
+  integration("a failed send can be retried, as the same message", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const accountId = await link(workspace);
+      await gateway.deliver(accountId, inbound("990"));
+      const { id: conversationId } = await workspace.tenantDb
+        .selectFrom("conversations")
+        .select("id")
+        .executeTakeFirstOrThrow();
+      const drain = async () => {
+        while ((await dispatchNextChannelOutbound()) > 0) {
+          // Drain this workspace's intents.
+        }
+      };
+      const outgoing = () =>
+        workspace.tenantDb
+          .selectFrom("messages")
+          .select(["id", "status"])
+          .where("from_me", "=", true)
+          .execute();
+
+      gateway.sends = [];
+      gateway.refuseNextSend = "telegram_photo_ext_invalid";
+      const sent = await app.request(
+        `/api/conversations/${conversationId}/messages`,
+        {
+          method: "POST",
+          headers: { ...workspace.headers, "Idempotency-Key": "will-fail" },
+          body: JSON.stringify({ content: "Here it is" }),
+        },
+      );
+      expect(sent.status).toBe(202);
+      await drain();
+      const [failed] = await outgoing();
+      expect(failed?.status).toBe("failed");
+
+      const retry = () =>
+        app.request(`/api/messages/${failed!.id}/retry`, {
+          method: "POST",
+          headers: workspace.headers,
+          body: "{}",
+        });
+      const retried = await retry();
+      expect(retried.status).toBe(200);
+      expect(await json(retried)).toMatchObject({
+        success: true,
+        message: { id: failed!.id, conversationId },
+      });
+      await drain();
+      // The same message went out; no second copy was written.
+      const after = await outgoing();
+      expect(after).toHaveLength(1);
+      expect(after[0]).toMatchObject({ id: failed!.id });
+      expect(after[0]?.status).not.toBe("failed");
+      expect(
+        gateway.sends.filter(
+          (request) => request.companyId === workspace.companyId,
+        ),
+      ).toHaveLength(2);
+      // A message that went out cannot be retried into a duplicate.
+      expect((await retry()).status).toBe(400);
+    });
+  });
 
   integration(
     "a conversation the account has left refuses sends until it is back",
