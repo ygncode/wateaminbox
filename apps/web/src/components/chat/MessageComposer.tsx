@@ -40,6 +40,7 @@ import { AttachmentPreviewDialog } from "./AttachmentPreviewDialog";
 import { ChatSwitcher } from "./ChatSwitcher";
 import { ChannelRoute, ConnectionRoute } from "./ConnectionIdentity";
 import { useComposerFeatures } from "./composer-capabilities";
+import { readDraft, writeDraft } from "./composer-drafts";
 import { shouldSendMessageOnEnter } from "./composer-keyboard";
 import { pickPastedAttachment } from "./composer-paste";
 import { canScheduleMessage } from "./composer-schedule";
@@ -206,7 +207,12 @@ function AcknowledgedMessageComposer({
   // textarea out of service. Send actions stay gated by isInputDisabled.
   const isInputDisabled = disabled || isDisconnected || acknowledgment.pending;
   const isTextareaDisabled = isDisconnected || acknowledgment.pending;
-  const [message, setMessage] = useState("");
+  // The text survives the composer leaving the screen; see composer-drafts.
+  const draftKey = `${getCompanyId()}:${contactId}`;
+  const [message, setMessage] = useState(() => readDraft(draftKey));
+  useEffect(() => {
+    writeDraft(draftKey, message);
+  }, [draftKey, message]);
   const [caretPosition, setCaretPosition] = useState(0);
   const [selectedQuickReplyIndex, setSelectedQuickReplyIndex] = useState(0);
   const [isQuickReplyPickerDismissed, setIsQuickReplyPickerDismissed] =
