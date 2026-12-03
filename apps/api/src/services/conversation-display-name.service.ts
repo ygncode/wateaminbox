@@ -60,6 +60,7 @@ export async function resolveConversationCounterparts(
     .select([
       "participant.conversation_id",
       "conversation.kind",
+      "conversation.avatar_url as conversation_avatar_url",
       "endpoint.display_name",
       "endpoint.address_display",
       "endpoint.normalized_address",
@@ -86,8 +87,28 @@ export async function resolveConversationCounterparts(
       // the group's would be wrong.
       addressDisplay:
         row.kind === "direct" ? row.address_display?.trim() || null : null,
-      avatarUrl: row.kind === "direct" ? row.avatar_url : null,
+      // A group shows its own picture, never a member's.
+      avatarUrl:
+        row.kind === "direct" ? row.avatar_url : row.conversation_avatar_url,
     });
+  }
+  // A group nobody has been seen in yet still has a picture of its own.
+  const missing = conversationIds.filter((id) => !counterparts.has(id));
+  if (missing.length > 0) {
+    const pictured = await db
+      .selectFrom("conversations")
+      .select(["id", "avatar_url"])
+      .where("id", "in", missing)
+      .where("kind", "<>", "direct")
+      .where("avatar_url", "is not", null)
+      .execute();
+    for (const row of pictured) {
+      counterparts.set(row.id, {
+        displayName: null,
+        addressDisplay: null,
+        avatarUrl: row.avatar_url,
+      });
+    }
   }
   return counterparts;
 }
@@ -134,7 +155,19 @@ export async function resolveConversationCounterpart(
     .where("participant.is_self", "=", false)
     .orderBy("participant.contact_endpoint_id", "asc")
     .executeTakeFirst();
-  if (!row) return null;
+  if (!row) {
+    // What a group has is a picture of its own.
+    const group = await db
+      .selectFrom("conversations")
+      .select("avatar_url")
+      .where("id", "=", conversationId)
+      .where("kind", "<>", "direct")
+      .where("avatar_url", "is not", null)
+      .executeTakeFirst();
+    return group
+      ? { displayName: null, addressDisplay: null, avatarUrl: group.avatar_url }
+      : null;
+  }
   return {
     displayName: row.display_name?.trim() || null,
     addressDisplay: row.address_display?.trim() || null,

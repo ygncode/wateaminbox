@@ -215,6 +215,12 @@ export async function ensureChannelSpineTenantSchema<Database>(
       CHECK (jsonb_typeof(provider_metadata) = 'object')
     )`.execute(db);
 
+    // Additive for schemas created before a conversation carried a picture.
+    await addColumnsIfMissing(db, schemaName, "conversations", [
+      ["avatar_url", "TEXT"],
+      ["avatar_fetched_at", "TIMESTAMPTZ"],
+    ]);
+
     await sql`CREATE TABLE IF NOT EXISTS ${table("conversation_notes")} (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       conversation_id UUID NOT NULL REFERENCES ${table("conversations")}(id) ON DELETE CASCADE,

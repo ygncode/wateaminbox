@@ -289,6 +289,13 @@ class FakeGateway {
         });
       }
       if (segments[3] === "avatars") {
+        if (body.externalThreadId) {
+          // A group's own picture.
+          this.avatarRequests.push(`thread:${String(body.externalThreadId)}`);
+          return new Response(PIXEL, {
+            headers: { "content-type": "image/png" },
+          });
+        }
         this.avatarRequests.push(String(body.externalId));
         if (String(body.externalId).endsWith("2")) {
           return Response.json({ error: "avatar_not_found" }, { status: 404 });
@@ -1952,6 +1959,42 @@ describe("channel gateway, end to end through the routes", () => {
         expect(
           listed.find((row) => row.kind === "direct")?.counterpart?.avatarUrl,
         ).toBeTruthy();
+
+        // The group has a picture of its own, fetched the same way.
+        for (let pass = 0; pass < 200; pass++) {
+          if (
+            gateway.avatarRequests.includes(
+              `thread:${groupThread.externalThreadId}`,
+            )
+          ) {
+            break;
+          }
+          await dispatchNextEndpointAvatar();
+        }
+        const pictured = (
+          await json<{
+            data: {
+              kind: string;
+              counterpart?: { avatarUrl: string | null } | null;
+            }[];
+          }>(
+            await app.request("/api/conversations?limit=50", {
+              headers: workspace.headers,
+            }),
+          )
+        ).data;
+        expect(
+          pictured.find((row) => row.kind === "group")?.counterpart?.avatarUrl,
+        ).toBeTruthy();
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("conversations")
+              .select("avatar_url")
+              .where("kind", "=", "group")
+              .executeTakeFirstOrThrow()
+          ).avatar_url,
+        ).toContain(workspace.companyId);
 
         // Once that person is a customer, their inbox row and profile keep
         // the picture rather than falling back to initials.

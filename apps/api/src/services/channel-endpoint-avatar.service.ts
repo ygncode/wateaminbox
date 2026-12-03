@@ -22,6 +22,17 @@ const logger = createLogger("ChannelEndpointAvatar");
  */
 const AVATAR_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+/**
+ * How soon to look again after an attempt that failed for a reason that
+ * will pass: the gateway was restarting, the account was reconnecting. A
+ * person with no picture waits the full day; a failed request must not.
+ */
+const AVATAR_RETRY_MS = 10 * 60 * 1000;
+
+/** The `avatar_fetched_at` that makes a row due again after the retry gap. */
+function retrySoon(): Date {
+  return new Date(Date.now() - AVATAR_TTL_MS + AVATAR_RETRY_MS);
+}
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
@@ -76,11 +87,123 @@ export async function dispatchNextEndpointAvatar(): Promise<number> {
     .execute();
   for (const company of companies) {
     const claim = await claimStaleEndpoint(company.id);
-    if (!claim) continue;
-    await refresh(claim);
-    return 1;
+    if (claim) {
+      await refresh(claim);
+      return 1;
+    }
+    const group = await claimStaleGroup(company.id);
+    if (group) {
+      await refreshGroup(group);
+      return 1;
+    }
   }
   return 0;
+}
+
+interface GroupAvatarClaim {
+  companyId: string;
+  conversationId: string;
+  channelAccountId: string;
+  externalThreadId: string;
+  channel: string;
+}
+
+/**
+ * Claim one group conversation on a gateway whose picture is due a look.
+ * Only a gateway can be asked for a group's picture today.
+ */
+async function claimStaleGroup(
+  companyId: string,
+): Promise<GroupAvatarClaim | null> {
+  const schema = getTenantSchemaName(companyId);
+  try {
+    const claimed = await sql<{
+      id: string;
+      channel_account_id: string;
+      external_thread_id: string;
+      channel: string;
+    }>`
+      UPDATE ${sql.table(`${schema}.conversations`)} AS conversation
+      SET avatar_fetched_at = now()
+      FROM ${sql.table(`${schema}.channel_accounts`)} AS account
+      WHERE account.id = conversation.channel_account_id
+        AND conversation.id = (
+          SELECT candidate.id
+          FROM ${sql.table(`${schema}.conversations`)} AS candidate
+          JOIN ${sql.table(`${schema}.channel_accounts`)} AS owner
+            ON owner.id = candidate.channel_account_id
+          WHERE owner.provider = 'external_gateway'
+            AND owner.status = 'connected'
+            AND owner.archived_at IS NULL
+            AND candidate.kind = 'group'
+            AND candidate.archived_at IS NULL
+            AND candidate.external_thread_id IS NOT NULL
+            AND (candidate.avatar_fetched_at IS NULL
+                 OR candidate.avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
+          ORDER BY candidate.avatar_fetched_at NULLS FIRST
+          FOR UPDATE OF candidate SKIP LOCKED
+          LIMIT 1
+        )
+      RETURNING conversation.id, conversation.channel_account_id,
+                conversation.external_thread_id, account.channel`.execute(
+      getTenantConnection(companyId),
+    );
+    const row = claimed.rows[0];
+    if (!row) return null;
+    return {
+      companyId,
+      conversationId: row.id,
+      channelAccountId: row.channel_account_id,
+      externalThreadId: row.external_thread_id,
+      channel: row.channel,
+    };
+  } catch {
+    // A tenant whose schema predates the conversation avatar columns has
+    // nothing to claim; it must not stall every other workspace.
+    return null;
+  }
+}
+
+async function refreshGroup(claim: GroupAvatarClaim): Promise<void> {
+  try {
+    const gateway = channelGatewayFor(claim.channel);
+    if (!gateway) return;
+    const data = await gateway.client.fetchAvatar(
+      claim.channelAccountId,
+      claim.companyId,
+      { externalThreadId: claim.externalThreadId },
+      MAX_AVATAR_BYTES,
+    );
+    if (!data) return;
+    const type = sniffAvatarType(data);
+    if (!type) return;
+    const uploaded = await uploadMedia(
+      Buffer.from(data),
+      type.mimeType,
+      claim.companyId,
+      `avatar-conversation-${claim.conversationId}.${type.extension}`,
+    );
+    await getTenantConnection(claim.companyId)
+      .updateTable("conversations")
+      .set({ avatar_url: uploaded.reference })
+      .where("id", "=", claim.conversationId)
+      .execute();
+  } catch (error) {
+    logger.warn(
+      {
+        err: formatError(error),
+        companyId: claim.companyId,
+        conversationId: claim.conversationId,
+      },
+      "Conversation avatar refresh failed",
+    );
+    await getTenantConnection(claim.companyId)
+      .updateTable("conversations")
+      .set({ avatar_fetched_at: retrySoon() })
+      .where("id", "=", claim.conversationId)
+      .execute()
+      .catch(() => undefined);
+  }
 }
 
 async function claimStaleEndpoint(
@@ -178,6 +301,14 @@ async function refresh(claim: AvatarClaim): Promise<void> {
       },
       "Endpoint avatar refresh failed",
     );
+    if (claim.provider === "external_gateway") {
+      await tenantDb
+        .updateTable("contact_endpoints")
+        .set({ avatar_fetched_at: retrySoon() })
+        .where("id", "=", claim.endpointId)
+        .execute()
+        .catch(() => undefined);
+    }
   }
 }
 
@@ -194,7 +325,7 @@ async function refreshFromGateway(claim: AvatarClaim): Promise<void> {
   const data = await gateway.client.fetchAvatar(
     claim.channelAccountId,
     claim.companyId,
-    claim.externalId,
+    { externalId: claim.externalId },
     MAX_AVATAR_BYTES,
   );
   if (!data) return;

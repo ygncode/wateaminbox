@@ -325,7 +325,8 @@ export class ChannelGatewayClient {
   async fetchAvatar(
     accountId: string,
     companyId: string,
-    externalId: string,
+    /** A person by their external ID, or a group by its thread ID. */
+    target: { externalId: string } | { externalThreadId: string },
     maxBytes: number,
   ): Promise<Uint8Array | null> {
     let response: Response;
@@ -333,7 +334,7 @@ export class ChannelGatewayClient {
       response = await this.request(
         "POST",
         `/v1/accounts/${encodeURIComponent(accountId)}/avatars/fetch`,
-        { companyId, externalId },
+        { companyId, ...target },
         ATTACHMENT_TIMEOUT_MS,
       );
     } catch (error) {
