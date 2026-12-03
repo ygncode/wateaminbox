@@ -17,8 +17,15 @@ import { fetchMessagesPage, infiniteMessageKeys } from "./useInfiniteMessages";
 export function oldestLoadedMessageId(
   data: InfiniteData<PaginatedMessages, string | undefined> | undefined,
 ): string | undefined {
-  const oldestPage = data?.pages[data.pages.length - 1];
-  return oldestPage?.messages[oldestPage.messages.length - 1]?.id;
+  // The last page can be empty: a thread whose length is an exact multiple
+  // of the page size ends with a page that only says "no more". The oldest
+  // message is then on the page before it.
+  for (let index = (data?.pages.length ?? 0) - 1; index >= 0; index--) {
+    const messages = data?.pages[index]?.messages ?? [];
+    const oldest = messages[messages.length - 1];
+    if (oldest) return oldest.id;
+  }
+  return undefined;
 }
 
 export function withRemoteStatus(
