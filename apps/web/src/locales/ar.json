@@ -1825,7 +1825,14 @@
       "searchAria": "البحث في القنوات",
       "noMatch": "لا توجد قناة تطابق «{{query}}».",
       "connect": "ربط {{name}}",
-      "connectedCount": "{{count}} متصل"
+      "connectedCount": "{{count}} متصل",
+      "comingSoon": "قريبًا",
+      "about": {
+        "whatsapp_linked_device": "اربط هاتفًا برمز QR كما في WhatsApp Web.",
+        "telegram_account": "حسابك الشخصي على Telegram، مرتبط برمز QR، ويشمل مجموعاتك.",
+        "telegram_bot": "بوت أنشأته عبر BotFather. يكتب العملاء إلى البوت.",
+        "line": "حسابك الشخصي على LINE، مرتبط برمز QR."
+      }
     },
     "telegram": {
       "connected": "تم ربط Telegram",

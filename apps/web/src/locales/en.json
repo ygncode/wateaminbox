@@ -1729,7 +1729,14 @@
       "searchAria": "Search channels",
       "noMatch": "No channel matches “{{query}}”.",
       "connect": "Connect {{name}}",
-      "connectedCount": "{{count}} connected"
+      "connectedCount": "{{count}} connected",
+      "comingSoon": "Coming soon",
+      "about": {
+        "whatsapp_linked_device": "Link a phone by QR code, the way WhatsApp Web does.",
+        "telegram_account": "Your own Telegram account, linked by QR code. Includes your groups.",
+        "telegram_bot": "A bot you created with BotFather. Customers write to the bot.",
+        "line": "Your own LINE account, linked by QR code."
+      }
     },
     "telegram": {
       "connected": "Telegram connected",
