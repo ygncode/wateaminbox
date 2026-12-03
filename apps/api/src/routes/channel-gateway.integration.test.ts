@@ -81,6 +81,8 @@ class FakeGateway {
   accounts = new Map<string, FakeAccount>();
   sends: Record<string, unknown>[] = [];
   avatarRequests: string[] = [];
+  historyRequests: Record<string, unknown>[] = [];
+  historyFails = false;
   lookups: Record<string, unknown>[] = [];
   removed: string[] = [];
   unsigned = 0;
@@ -245,6 +247,45 @@ class FakeGateway {
           ...(String(body.value).startsWith("ask")
             ? { reachability: "pending" }
             : {}),
+        });
+      }
+      if (segments[3] === "history") {
+        this.historyRequests.push(body);
+        if (this.historyFails) {
+          return Response.json({ error: "gateway_error" }, { status: 502 });
+        }
+        // A gateway delivers the older page through ingress before it
+        // answers.
+        const before = String(body.beforeExternalMessageId);
+        const older = before === "950" ? ["948", "949"] : [];
+        if (older.length > 0) {
+          const delivered = await this.deliver(
+            segments[2] ?? "",
+            older.map((id) => ({
+              eventId: `line:message:${id}:history`,
+              kind: "message.upsert",
+              providerOccurredAt: new Date(
+                Date.parse(MESSAGE_TIME) - (1000 - Number(id)) * 60_000,
+              ).toISOString(),
+              payload: {
+                conversation: thread,
+                externalMessageId: id,
+                externalIdentityScope: "line",
+                direction: "inbound",
+                sender: customer,
+                normalizedType: "text",
+                textContent: `older ${id}`,
+                historySync: true,
+              },
+            })),
+          );
+          if (delivered.status !== 200) {
+            return Response.json({ error: "gateway_error" }, { status: 502 });
+          }
+        }
+        return Response.json({
+          count: older.length,
+          exhausted: older.length === 0,
         });
       }
       if (segments[3] === "avatars") {
@@ -1685,6 +1726,90 @@ describe("channel gateway, end to end through the routes", () => {
             .filter((request) => request.companyId === workspace.companyId)
             .map((request) => request.textContent),
         ).toEqual(["Hello"]);
+      });
+    },
+  );
+
+  integration(
+    "older messages are fetched from the gateway on request",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        await gateway.deliver(accountId, inbound("950"));
+        const conversation = await workspace.tenantDb
+          .selectFrom("conversations")
+          .select("id")
+          .executeTakeFirstOrThrow();
+        const texts = async () =>
+          (
+            await workspace.tenantDb
+              .selectFrom("messages")
+              .select(["text_content", "metadata"])
+              .where("conversation_id", "=", conversation.id)
+              .orderBy("timestamp", "asc")
+              .execute()
+          ).map((row) => row.text_content);
+        const request = () =>
+          app.request(`/api/conversations/${conversation.id}/history`, {
+            method: "POST",
+            headers: workspace.headers,
+            body: "{}",
+          });
+        const settle = async (expected: number) => {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            if (gateway.historyRequests.length >= expected) {
+              // The request has been made; give its announcement a moment.
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error("the gateway was never asked for history");
+        };
+        gateway.historyRequests = [];
+
+        const first = await request();
+        expect(first.status).toBe(202);
+        expect(await json(first)).toMatchObject({
+          data: { queued: true, remoteHistoryStatus: "requesting" },
+        });
+        await settle(1);
+        // Asked for what comes before the oldest message held, in this
+        // workspace's conversation.
+        expect(gateway.historyRequests[0]).toMatchObject({
+          companyId: workspace.companyId,
+          conversation: { externalThreadId: customer.externalId },
+          beforeExternalMessageId: "950",
+          limit: 50,
+        });
+        const afterFirst = await texts();
+        expect(afterFirst.slice(0, 2)).toEqual(["older 948", "older 949"]);
+        expect(afterFirst).toHaveLength(3);
+        // Older messages are history: no unread count, no case.
+        expect(
+          await workspace.tenantDb
+            .selectFrom("conversation_cases")
+            .select("id")
+            .where("conversation_id", "=", conversation.id)
+            .execute(),
+        ).toHaveLength(1);
+
+        // The next request starts from the new oldest message, and finds
+        // the beginning.
+        expect((await request()).status).toBe(202);
+        await settle(2);
+        expect(gateway.historyRequests[1]).toMatchObject({
+          beforeExternalMessageId: "948",
+        });
+        expect(await texts()).toHaveLength(3);
+
+        // A gateway failure is not an error for the request that queued it,
+        // and leaves the thread as it was.
+        gateway.historyFails = true;
+        expect((await request()).status).toBe(202);
+        await settle(3);
+        gateway.historyFails = false;
+        expect(await texts()).toHaveLength(3);
       });
     },
   );

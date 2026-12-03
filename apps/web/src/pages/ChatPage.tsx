@@ -454,6 +454,7 @@ export function ChatPage() {
                     ? (channelCapabilities?.actions.remoteHistory ?? false)
                     : true
                 }
+                remoteHistoryFromChannel={Boolean(channelConversation)}
               />
             </MessageActionsProvider>
           </div>

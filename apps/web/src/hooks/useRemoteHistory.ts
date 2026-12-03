@@ -65,7 +65,11 @@ export function appendRemoteHistoryPage(
   };
 }
 
-export function useRemoteHistory(conversationId: string | undefined) {
+export function useRemoteHistory(
+  conversationId: string | undefined,
+  /** Older messages come from a channel's servers, not a linked phone. */
+  fromChannel = false,
+) {
   const queryClient = useQueryClient();
   const { subscribe } = useRealtimeContext();
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +119,9 @@ export function useRemoteHistory(conversationId: string | undefined) {
     onSuccess: () => {
       timeoutRef.current = setTimeout(() => {
         setError(
-          "WhatsApp has not returned this history page yet. Your phone may still be online; try again in a moment.",
+          fromChannel
+            ? "The older messages have not arrived yet. Try again in a moment."
+            : "WhatsApp has not returned this history page yet. Your phone may still be online; try again in a moment.",
         );
         setCachedStatus("failed");
       }, REMOTE_HISTORY_RESPONSE_TIMEOUT_MS);

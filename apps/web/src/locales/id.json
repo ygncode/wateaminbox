@@ -525,7 +525,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Terputus",
     "whatsappAccountAria": "Akun WhatsApp: {{title}}",
-    "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima."
+    "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima.",
+    "waitingForOlder": "Memuat pesan sebelumnya…"
   },
   "settings": {
     "title": "Pengaturan",

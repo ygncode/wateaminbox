@@ -49,6 +49,11 @@ interface VirtualMessageListProps {
    * so the affordance is hidden rather than offered and then failing.
    */
   canLoadRemoteHistory?: boolean;
+  /**
+   * True when older messages come from a channel's servers rather than from
+   * a linked phone, so the wording does not send anyone to look for one.
+   */
+  remoteHistoryFromChannel?: boolean;
   isRequestingRemoteHistory?: boolean;
   remoteHistoryError?: string | null;
   onRequestRemoteHistory?: () => void;
@@ -85,6 +90,7 @@ export function VirtualMessageList({
   fetchNextPage,
   remoteHistoryStatus,
   canLoadRemoteHistory = true,
+  remoteHistoryFromChannel = false,
   isRequestingRemoteHistory,
   remoteHistoryError,
   onRequestRemoteHistory,
@@ -135,7 +141,9 @@ export function VirtualMessageList({
             aria-live="polite"
           >
             <Loader2 className="size-3.5 animate-spin text-accent" />
-            {t("chat.waitingForHistory", "Waiting for WhatsApp history…")}
+            {remoteHistoryFromChannel
+              ? t("chat.waitingForOlder", "Loading older messages…")
+              : t("chat.waitingForHistory", "Waiting for WhatsApp history…")}
           </div>
         )}
 
@@ -156,10 +164,12 @@ export function VirtualMessageList({
               )}
               {remoteHistoryStatus === "failed"
                 ? t("chat.retryLoadOlder", "Try loading older messages again")
-                : t(
-                    "chat.loadOlderFromPhone",
-                    "Load older messages from phone",
-                  )}
+                : remoteHistoryFromChannel
+                  ? t("chat.loadOlderMessages", "Load older messages")
+                  : t(
+                      "chat.loadOlderFromPhone",
+                      "Load older messages from phone",
+                    )}
             </button>
             {remoteHistoryError && (
               <p className="max-w-sm text-xs leading-5 text-warning">

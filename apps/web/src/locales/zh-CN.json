@@ -525,7 +525,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "已断开",
     "whatsappAccountAria": "WhatsApp 账号：{{title}}",
-    "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。"
+    "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。",
+    "waitingForOlder": "正在加载更早的消息…"
   },
   "settings": {
     "title": "设置",

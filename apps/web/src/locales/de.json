@@ -537,7 +537,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Getrennt",
     "whatsappAccountAria": "WhatsApp-Konto: {{title}}",
-    "awaitingAcceptance": "{{name}} hat noch nicht angenommen. Sie können schreiben, sobald das geschehen ist."
+    "awaitingAcceptance": "{{name}} hat noch nicht angenommen. Sie können schreiben, sobald das geschehen ist.",
+    "waitingForOlder": "Ältere Nachrichten werden geladen…"
   },
   "settings": {
     "title": "Einstellungen",

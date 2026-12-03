@@ -585,7 +585,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "غير متصل",
     "whatsappAccountAria": "حساب WhatsApp: {{title}}",
-    "awaitingAcceptance": "لم يقبل {{name}} بعد. يمكنك الكتابة إليه بعد أن يقبل."
+    "awaitingAcceptance": "لم يقبل {{name}} بعد. يمكنك الكتابة إليه بعد أن يقبل.",
+    "waitingForOlder": "جارٍ تحميل الرسائل الأقدم…"
   },
   "settings": {
     "title": "الإعدادات",

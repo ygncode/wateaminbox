@@ -292,6 +292,32 @@ export class ChannelGatewayClient {
   }
 
   /**
+   * Ask for the messages just before the oldest one the inbox holds in a
+   * conversation. The gateway delivers them through ingress, as history,
+   * before it answers.
+   */
+  async loadHistory(
+    accountId: string,
+    request: {
+      companyId: string;
+      conversation: { externalThreadId: string; kind: string };
+      beforeExternalMessageId: string;
+      limit: number;
+    },
+  ): Promise<{ count: number; exhausted: boolean }> {
+    const result = await this.json<{ count?: unknown; exhausted?: unknown }>(
+      "POST",
+      `/v1/accounts/${encodeURIComponent(accountId)}/history`,
+      request,
+      ATTACHMENT_TIMEOUT_MS,
+    );
+    return {
+      count: typeof result.count === "number" ? Math.max(0, result.count) : 0,
+      exhausted: result.exhausted === true,
+    };
+  }
+
+  /**
    * A person's profile picture as the account sees it, or `null` when they
    * have none it may see. The bytes are untrusted: the caller decides what
    * kind of image they are.

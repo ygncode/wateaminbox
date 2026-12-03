@@ -549,7 +549,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Desconectada",
     "whatsappAccountAria": "Cuenta de WhatsApp: {{title}}",
-    "awaitingAcceptance": "{{name}} aún no ha aceptado. Podrás escribirle cuando lo haga."
+    "awaitingAcceptance": "{{name}} aún no ha aceptado. Podrás escribirle cuando lo haga.",
+    "waitingForOlder": "Cargando mensajes anteriores…"
   },
   "settings": {
     "title": "Ajustes",

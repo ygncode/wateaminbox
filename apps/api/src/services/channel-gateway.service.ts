@@ -22,6 +22,7 @@ import {
 } from "../channel-spine/providers/external-gateway/gateways.js";
 import { gatewayIngressBaseUrl } from "../lib/channel-ingress-url.js";
 import { createLogger, formatError } from "../lib/logger.js";
+import { broadcastToCompany } from "../lib/realtime.js";
 import {
   canStoreChannelCredentials,
   storeChannelCredential,
@@ -1015,4 +1016,136 @@ export async function addGatewayContact(
       created.id,
     ),
   };
+}
+
+/** Requests for older history in flight, by conversation. */
+const historyInFlight = new Set<string>();
+
+/**
+ * Ask a gateway channel for the messages before the oldest one held.
+ *
+ * `requestedId` is whatever the screen calls the thread: a channel
+ * conversation, or the customer row a direct one is filed under. Returns
+ * `null` when it is neither on a gateway, so the caller can go on to treat it
+ * as a WhatsApp contact.
+ *
+ * The work runs after this returns, as WhatsApp's does: the screen is told
+ * with `history:loaded`, which it already waits for. Announcing before the
+ * request has answered would race the screen's own timeout.
+ */
+export async function requestGatewayHistory(
+  context: GatewayRequestContext,
+  requestedId: string,
+): Promise<{ queued: true; alreadyPending: boolean } | null> {
+  const conversation = await context.tenantDb
+    .selectFrom("conversations as conversation")
+    .innerJoin(
+      "channel_accounts as account",
+      "account.id",
+      "conversation.channel_account_id",
+    )
+    .select([
+      "conversation.id",
+      "conversation.kind",
+      "conversation.external_thread_id",
+      "conversation.legacy_contact_id",
+      "account.id as account_id",
+      "account.channel",
+      "account.status as account_status",
+    ])
+    .where("account.provider", "=", PROVIDER)
+    .where("conversation.archived_at", "is", null)
+    .where((eb) =>
+      eb.or([
+        eb("conversation.id", "=", requestedId),
+        eb.and([
+          eb("conversation.legacy_contact_id", "=", requestedId),
+          eb("conversation.kind", "=", "direct"),
+        ]),
+      ]),
+    )
+    .orderBy("conversation.last_message_at", "desc")
+    .executeTakeFirst();
+  if (!conversation) return null;
+  const gateway = channelGatewayFor(conversation.channel);
+  if (!gateway || !conversation.external_thread_id) {
+    throw new ChannelGatewayError(409, "Older messages are not available here");
+  }
+  if (conversation.account_status !== "connected") {
+    throw new ChannelGatewayError(409, "This account is not connected");
+  }
+  const oldest = await context.tenantDb
+    .selectFrom("messages")
+    .select("external_message_id")
+    .where("conversation_id", "=", conversation.id)
+    .where("external_message_id", "is not", null)
+    .orderBy("timestamp", "asc")
+    .orderBy("created_at", "asc")
+    .executeTakeFirst();
+  if (!oldest?.external_message_id) {
+    throw new ChannelGatewayError(
+      409,
+      "An existing message is required to load older history",
+    );
+  }
+  const key = `${context.companyId}:${conversation.id}`;
+  if (historyInFlight.has(key)) return { queued: true, alreadyPending: true };
+  historyInFlight.add(key);
+
+  const announce = async (
+    status: "available" | "exhausted" | "unavailable" | "failed",
+    messageCount: number,
+  ) => {
+    if (conversation.legacy_contact_id && status !== "failed") {
+      // Remembered on the customer row, where the thread reads it back, so
+      // "beginning of conversation" survives a reload.
+      await context.tenantDb
+        .updateTable("contacts")
+        .set({
+          remote_history_status: status,
+          remote_history_updated_at: new Date(),
+        })
+        .where("id", "=", conversation.legacy_contact_id)
+        .execute();
+    }
+    await broadcastToCompany(context.companyId, "history:loaded", {
+      conversationId: requestedId,
+      messageCount,
+      status,
+    });
+  };
+  void (async () => {
+    try {
+      const result = await gateway.client.loadHistory(conversation.account_id, {
+        companyId: context.companyId,
+        conversation: {
+          externalThreadId: conversation.external_thread_id as string,
+          kind: conversation.kind,
+        },
+        beforeExternalMessageId: oldest.external_message_id as string,
+        limit: 50,
+      });
+      await announce(
+        result.exhausted ? "exhausted" : "available",
+        result.count,
+      );
+    } catch (error) {
+      const unsupported =
+        error instanceof GatewayRequestError &&
+        error.kind === "http" &&
+        error.code === "history_unsupported";
+      if (!unsupported) {
+        logger.warn(
+          { err: formatError(error), conversationId: conversation.id },
+          "Loading older history from a gateway failed",
+        );
+      }
+      await announce(unsupported ? "unavailable" : "failed", 0).catch(
+        () => undefined,
+      );
+    } finally {
+      historyInFlight.delete(key);
+    }
+  })();
+  return { queued: true, alreadyPending: false };
 }
