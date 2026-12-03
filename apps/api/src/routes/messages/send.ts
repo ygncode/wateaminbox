@@ -39,6 +39,11 @@ import { createConditionalRateLimiter } from "../../middleware/rate-limit.js";
 import { requireMessageVisibility } from "../../middleware/resource-visibility.js";
 import { broadcastAutoAssignment } from "../../services/assignment-broadcast.service.js";
 import { toAuthUserResponse } from "../../services/auth.service.js";
+import {
+  hasLeftConversation,
+  isAwaitingAcceptance,
+} from "../../services/conversation-acceptance.service.js";
+import { enqueueOutboundRealtimeFanout } from "../../services/channel-message-fanout.service.js";
 import { insertNeutralOutboundSend } from "../../services/channel-outbound.service.js";
 import {
   getChannelSpineWorkspaceAuthority,
@@ -673,6 +678,86 @@ sendRoutes.post(
 
     if (originalMessage.status !== "failed") {
       return badRequest(c, "Can only retry failed messages");
+    }
+
+    // A message sent through a channel account other than a linked WhatsApp
+    // phone has no WhatsApp contact to resend to. Its send was queued as an
+    // intent, and retrying puts that same intent back in the queue: the
+    // message keeps its place in the thread and is not written a second time.
+    const failedIntent = await tenantDb
+      .selectFrom("outbound_message_intents as intent")
+      .innerJoin(
+        "channel_accounts as account",
+        "account.id",
+        "intent.channel_account_id",
+      )
+      .select([
+        "intent.id",
+        "intent.channel_account_id",
+        "intent.conversation_id",
+      ])
+      .where("intent.message_id", "=", messageId)
+      .where("intent.operation", "=", "send")
+      .where("intent.status", "=", "failed")
+      .where("account.legacy_whatsapp_connection_id", "is", null)
+      .executeTakeFirst();
+    if (failedIntent) {
+      if (await isAwaitingAcceptance(tenantDb, failedIntent.conversation_id)) {
+        return c.json(
+          {
+            error:
+              "This person has not accepted yet. You can write once they do.",
+            code: "RECIPIENT_PENDING",
+          },
+          409,
+        );
+      }
+      if (await hasLeftConversation(tenantDb, failedIntent.conversation_id)) {
+        return c.json(
+          {
+            error: "This account is no longer in this conversation.",
+            code: "CONVERSATION_LEFT",
+          },
+          409,
+        );
+      }
+      await tenantDb.transaction().execute(async (trx) => {
+        const requeued = await trx
+          .updateTable("outbound_message_intents")
+          .set({
+            status: "pending",
+            next_attempt_at: new Date(),
+            last_error_code: null,
+            lease_token: null,
+            lease_expires_at: null,
+            updated_at: new Date(),
+          })
+          .where("id", "=", failedIntent.id)
+          // Two people pressing Retry at once queue it once.
+          .where("status", "=", "failed")
+          .executeTakeFirst();
+        if (Number(requeued.numUpdatedRows ?? 0) === 0) return;
+        await trx
+          .updateTable("messages")
+          .set({ status: "pending" })
+          .where("id", "=", messageId)
+          .execute();
+        await enqueueOutboundRealtimeFanout(
+          trx,
+          companyId,
+          failedIntent.channel_account_id,
+          failedIntent.conversation_id,
+          messageId,
+        );
+      });
+      return c.json({
+        success: true,
+        message: {
+          id: messageId,
+          conversationId: failedIntent.conversation_id,
+        },
+        originalMessageId: messageId,
+      });
     }
 
     // Get contact JID
