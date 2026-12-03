@@ -291,6 +291,42 @@ export class ChannelGatewayClient {
     };
   }
 
+  /**
+   * A person's profile picture as the account sees it, or `null` when they
+   * have none it may see. The bytes are untrusted: the caller decides what
+   * kind of image they are.
+   */
+  async fetchAvatar(
+    accountId: string,
+    companyId: string,
+    externalId: string,
+    maxBytes: number,
+  ): Promise<Uint8Array | null> {
+    let response: Response;
+    try {
+      response = await this.request(
+        "POST",
+        `/v1/accounts/${encodeURIComponent(accountId)}/avatars/fetch`,
+        { companyId, externalId },
+        ATTACHMENT_TIMEOUT_MS,
+      );
+    } catch (error) {
+      if (
+        error instanceof GatewayRequestError &&
+        error.kind === "http" &&
+        error.code === "avatar_not_found"
+      ) {
+        return null;
+      }
+      throw error;
+    }
+    if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
+      return null;
+    }
+    const data = new Uint8Array(await response.arrayBuffer());
+    return data.byteLength > 0 && data.byteLength <= maxBytes ? data : null;
+  }
+
   private async json<T>(
     method: string,
     path: string,

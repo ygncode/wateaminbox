@@ -22,6 +22,9 @@ const { hashPassword } = await import("../lib/password.js");
 const { dispatchNextChannelOutbound } = await import(
   "../services/channel-outbound.service.js"
 );
+const { dispatchNextEndpointAvatar } = await import(
+  "../services/channel-endpoint-avatar.service.js"
+);
 const { dispatchNextChannelAttachmentFetch } = await import(
   "../services/channel-attachment-fetch.service.js"
 );
@@ -77,6 +80,7 @@ class FakeGateway {
   pairings = new Map<string, FakePairing>();
   accounts = new Map<string, FakeAccount>();
   sends: Record<string, unknown>[] = [];
+  avatarRequests: string[] = [];
   lookups: Record<string, unknown>[] = [];
   removed: string[] = [];
   unsigned = 0;
@@ -242,6 +246,19 @@ class FakeGateway {
             ? { reachability: "pending" }
             : {}),
         });
+      }
+      if (segments[3] === "avatars") {
+        this.avatarRequests.push(String(body.externalId));
+        if (String(body.externalId).endsWith("2")) {
+          return Response.json({ error: "avatar_not_found" }, { status: 404 });
+        }
+        // The third person's "picture" is not an image at all.
+        return new Response(
+          String(body.externalId).endsWith("3")
+            ? "<svg onload=alert(1)>"
+            : PIXEL,
+          { headers: { "content-type": "image/png" } },
+        );
       }
       if (segments[3] === "attachments") {
         return new Response(PIXEL, {
@@ -1668,6 +1685,121 @@ describe("channel gateway, end to end through the routes", () => {
             .filter((request) => request.companyId === workspace.companyId)
             .map((request) => request.textContent),
         ).toEqual(["Hello"]);
+      });
+    },
+  );
+
+  integration(
+    "profile pictures are fetched from the gateway, and only real images kept",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        const person = (suffix: string) => ({
+          externalId: `Uavatar000000000000000000000000000${suffix}`,
+          identityScope: "line-user",
+          endpointKind: "person",
+          displayName: `Person ${suffix}`,
+        });
+        for (const suffix of ["1", "2", "3"]) {
+          await gateway.deliver(accountId, [
+            {
+              eventId: `line:endpoint:avatar:${suffix}`,
+              kind: "endpoint.upsert",
+              payload: {
+                endpoint: person(suffix),
+                verificationState: "provider_verified",
+              },
+            },
+          ]);
+        }
+        gateway.avatarRequests = [];
+        // The worker takes one endpoint per workspace per pass, across every
+        // workspace; keep going until this one's three have been asked for.
+        for (let pass = 0; pass < 200; pass++) {
+          if (
+            gateway.avatarRequests.filter((id) => id.startsWith("Uavatar"))
+              .length >= 3
+          ) {
+            break;
+          }
+          await dispatchNextEndpointAvatar();
+        }
+        const rows = await workspace.tenantDb
+          .selectFrom("contact_endpoints")
+          .select(["external_id", "avatar_url", "avatar_fetched_at"])
+          .where("external_id", "like", "Uavatar%")
+          .orderBy("external_id")
+          .execute();
+        expect(rows).toHaveLength(3);
+        // A real picture is stored under this workspace.
+        expect(rows[0]?.avatar_url).toContain(workspace.companyId);
+        expect(rows[0]?.avatar_url).toMatch(/\.png$/);
+        // No picture, and something that only claims to be one: nothing kept.
+        expect(rows[1]?.avatar_url).toBeNull();
+        expect(rows[2]?.avatar_url).toBeNull();
+        // A group that person is in does not borrow their face: only a
+        // direct conversation has a counterpart.
+        const groupThread = {
+          externalThreadId: "cavatargroup000000000000000000000001",
+          clientThreadKey: "line:cavatargroup000000000000000000000001",
+          kind: "group",
+          subject: "Regulars",
+        };
+        const directThread = {
+          externalThreadId: person("1").externalId,
+          clientThreadKey: `line:${person("1").externalId}`,
+          kind: "direct",
+        };
+        for (const [id, conversation] of [
+          ["g", groupThread],
+          ["d", directThread],
+        ] as const) {
+          await gateway.deliver(accountId, [
+            {
+              eventId: `line:message:avatar:${id}`,
+              kind: "message.upsert",
+              providerOccurredAt: MESSAGE_TIME,
+              payload: {
+                conversation,
+                externalMessageId: `avatar-${id}`,
+                externalIdentityScope: "line",
+                direction: "inbound",
+                sender: person("1"),
+                normalizedType: "text",
+                textContent: "hello",
+              },
+            },
+          ]);
+        }
+        const listed = (
+          await json<{
+            data: {
+              kind: string;
+              counterpart?: { avatarUrl: string | null } | null;
+            }[];
+          }>(
+            await app.request("/api/conversations?limit=50", {
+              headers: workspace.headers,
+            }),
+          )
+        ).data;
+        expect(
+          listed.find((row) => row.kind === "group")?.counterpart?.avatarUrl ??
+            null,
+        ).toBeNull();
+        expect(
+          listed.find((row) => row.kind === "direct")?.counterpart?.avatarUrl,
+        ).toBeTruthy();
+
+        // All three were attempted once and will not be asked again soon.
+        expect(rows.every((row) => row.avatar_fetched_at)).toBe(true);
+        const asked = gateway.avatarRequests.length;
+        await dispatchNextEndpointAvatar();
+        expect(
+          gateway.avatarRequests
+            .slice(asked)
+            .filter((id) => id.startsWith("Uavatar")),
+        ).toEqual([]);
       });
     },
   );

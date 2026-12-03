@@ -52,8 +52,14 @@ export async function resolveConversationCounterparts(
       "endpoint.id",
       "participant.contact_endpoint_id",
     )
+    .innerJoin(
+      "conversations as conversation",
+      "conversation.id",
+      "participant.conversation_id",
+    )
     .select([
       "participant.conversation_id",
+      "conversation.kind",
       "endpoint.display_name",
       "endpoint.address_display",
       "endpoint.normalized_address",
@@ -75,8 +81,12 @@ export async function resolveConversationCounterparts(
         row.normalized_address?.trim() ||
         row.external_id.trim() ||
         null,
-      addressDisplay: row.address_display?.trim() || null,
-      avatarUrl: row.avatar_url,
+      // Only a direct conversation has "the other person". In a group this
+      // row is merely the first member, and showing their handle or face as
+      // the group's would be wrong.
+      addressDisplay:
+        row.kind === "direct" ? row.address_display?.trim() || null : null,
+      avatarUrl: row.kind === "direct" ? row.avatar_url : null,
     });
   }
   return counterparts;
@@ -108,11 +118,18 @@ export async function resolveConversationCounterpart(
       "endpoint.id",
       "participant.contact_endpoint_id",
     )
+    .innerJoin(
+      "conversations as conversation",
+      "conversation.id",
+      "participant.conversation_id",
+    )
     .select([
       "endpoint.display_name",
       "endpoint.address_display",
       "endpoint.avatar_url",
     ])
+    // A group has members, not a counterpart.
+    .where("conversation.kind", "=", "direct")
     .where("participant.conversation_id", "=", conversationId)
     .where("participant.is_self", "=", false)
     .orderBy("participant.contact_endpoint_id", "asc")

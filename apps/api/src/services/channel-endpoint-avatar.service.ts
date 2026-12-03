@@ -4,6 +4,7 @@ import {
 } from "@wateaminbox/adapter-telegram";
 import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { sql } from "kysely";
+import { channelGatewayFor } from "../channel-spine/providers/external-gateway/gateways.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import { uploadMedia } from "../lib/storage.js";
 import { readChannelCredential } from "./channel-credential.service.js";
@@ -31,14 +32,40 @@ interface AvatarClaim {
   endpointId: string;
   channelAccountId: string;
   externalId: string;
+  channel: string;
+  provider: string;
 }
 
 /**
- * Refresh one stale Telegram endpoint avatar.
+ * What an avatar really is, from its first bytes.
  *
- * Only Telegram is handled: it is the only provider whose adapter can resolve
- * a profile photo today. Other channels are left untouched rather than
- * claimed and failed.
+ * A gateway's picture is rendered in an `<img>`, so its declared type is
+ * never trusted, and anything that is not a plain raster image is dropped.
+ */
+export function sniffAvatarType(
+  data: Uint8Array,
+): { mimeType: string; extension: string } | null {
+  const at = (index: number) => data[index] ?? -1;
+  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) {
+    return { mimeType: "image/jpeg", extension: "jpg" };
+  }
+  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) {
+    return { mimeType: "image/png", extension: "png" };
+  }
+  const tag = (start: number) =>
+    String.fromCharCode(at(start), at(start + 1), at(start + 2), at(start + 3));
+  if (data.length >= 12 && tag(0) === "RIFF" && tag(8) === "WEBP") {
+    return { mimeType: "image/webp", extension: "webp" };
+  }
+  return null;
+}
+
+/**
+ * Refresh one stale endpoint avatar.
+ *
+ * Two kinds of account can resolve a profile photo: a Telegram bot, through
+ * the Bot API, and an account on a channel gateway, which is asked for it.
+ * Other providers are left untouched rather than claimed and failed.
  */
 export async function dispatchNextEndpointAvatar(): Promise<number> {
   const companies = await db
@@ -67,13 +94,16 @@ async function claimStaleEndpoint(
       id: string;
       channel_account_id: string;
       external_id: string;
+      channel: string;
+      provider: string;
     }>`
       UPDATE ${sql.table(`${getTenantSchemaName(companyId)}.contact_endpoints`)}
       SET avatar_fetched_at = now()
       WHERE id = (
         SELECT id FROM ${sql.table(`${getTenantSchemaName(companyId)}.contact_endpoints`)}
-        WHERE provider = 'telegram_bot'
-          AND endpoint_kind = 'person'
+        WHERE ((provider = 'telegram_bot' AND endpoint_kind = 'person')
+               OR (provider = 'external_gateway'
+                   AND endpoint_kind IN ('person', 'bot')))
           AND channel_account_id IS NOT NULL
           AND (avatar_fetched_at IS NULL
                OR avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
@@ -81,7 +111,9 @@ async function claimStaleEndpoint(
         FOR UPDATE SKIP LOCKED
         LIMIT 1
       )
-      RETURNING id, channel_account_id, external_id`.execute(tenantDb);
+      RETURNING id, channel_account_id, external_id, channel, provider`.execute(
+      tenantDb,
+    );
     const row = claimed.rows[0];
     if (!row) return null;
     return {
@@ -89,6 +121,8 @@ async function claimStaleEndpoint(
       endpointId: row.id,
       channelAccountId: row.channel_account_id,
       externalId: row.external_id,
+      channel: row.channel,
+      provider: row.provider,
     };
   } catch {
     // A tenant whose schema predates the avatar columns simply has nothing to
@@ -100,6 +134,10 @@ async function claimStaleEndpoint(
 async function refresh(claim: AvatarClaim): Promise<void> {
   const tenantDb = getTenantConnection(claim.companyId);
   try {
+    if (claim.provider === "external_gateway") {
+      await refreshFromGateway(claim);
+      return;
+    }
     const token = await readChannelCredential(
       tenantDb,
       claim.companyId,
@@ -141,6 +179,38 @@ async function refresh(claim: AvatarClaim): Promise<void> {
       "Endpoint avatar refresh failed",
     );
   }
+}
+
+/**
+ * Ask the channel's gateway for a person's picture and store it.
+ *
+ * A gateway that is not configured, an account that is not running and a
+ * person with no picture all end the same way: nothing is stored, and the
+ * claimed timestamp makes the next attempt wait.
+ */
+async function refreshFromGateway(claim: AvatarClaim): Promise<void> {
+  const gateway = channelGatewayFor(claim.channel);
+  if (!gateway) return;
+  const data = await gateway.client.fetchAvatar(
+    claim.channelAccountId,
+    claim.companyId,
+    claim.externalId,
+    MAX_AVATAR_BYTES,
+  );
+  if (!data) return;
+  const type = sniffAvatarType(data);
+  if (!type) return;
+  const uploaded = await uploadMedia(
+    Buffer.from(data),
+    type.mimeType,
+    claim.companyId,
+    `avatar-${claim.endpointId}.${type.extension}`,
+  );
+  await getTenantConnection(claim.companyId)
+    .updateTable("contact_endpoints")
+    .set({ avatar_url: uploaded.reference, updated_at: new Date() })
+    .where("id", "=", claim.endpointId)
+    .execute();
 }
 
 async function poll(): Promise<void> {
