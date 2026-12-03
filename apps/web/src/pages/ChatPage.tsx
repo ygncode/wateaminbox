@@ -309,7 +309,10 @@ export function ChatPage() {
   // `/contacts/:id/*` route (which responds with "Contact not found").
   const composerContactId =
     activeThread?.contactId ?? selectedContact?.id ?? selectedChatId ?? null;
-  const { access: composerAccess } = useComposerAccess(composerContactId);
+  const { access: composerAccess } = useComposerAccess(
+    composerContactId,
+    selectedChatId ?? null,
+  );
   const canSend = composerAccess.kind === "sendable";
   // The thread's own JID decides this. A merged customer's surviving contact
   // may be neutral and JID-less, which read as "not a group" and stripped
