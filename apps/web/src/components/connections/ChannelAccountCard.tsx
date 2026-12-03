@@ -11,6 +11,7 @@ import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { isImportingHistory } from "@/hooks/useChannelAccounts";
 import type { ChannelAccount } from "@/lib/api/channel-accounts";
 import { cn } from "@/lib/utils";
 import { catalogEntryForAccount, GATEWAY_PROVIDER } from "./channel-catalog";
@@ -188,8 +189,14 @@ export function ChannelAccountCard({
                 ? ` · ${account.externalAccountId}`
                 : ""}
           </p>
+          {isImportingHistory(account) && (
+            <p className="truncate text-xs text-fg-muted">
+              {t("connections.gateway.importingShort")}
+            </p>
+          )}
           {/* A provider status is the only clue when a webhook half-registered. */}
           {account.providerStatus &&
+            !isImportingHistory(account) &&
             !isLive &&
             !webhookLost &&
             !needsRelink && (

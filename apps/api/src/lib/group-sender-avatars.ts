@@ -22,6 +22,9 @@ const RECENT_MESSAGE_WINDOW = 500;
 interface AvatarCandidateRow {
   contact_id: string | null;
   whatsapp_connection_id: string | null;
+  /** Set on a channel message, which has no WhatsApp connection. */
+  channel_account_id?: string | null;
+  direction?: string | null;
   from_me: boolean;
   sender_jid: string | null;
   sender_avatar_url: string | null;
@@ -55,8 +58,9 @@ const pairKey = (scope: string, senderJid: string) =>
  */
 export async function hydrateGroupSenderAvatars<T extends AvatarCandidateRow>(
   tenantDb: Kysely<TenantDatabase>,
-  rows: T[],
+  input: T[],
 ): Promise<T[]> {
+  const rows = await hydrateChannelSenderAvatars(tenantDb, input);
   const missing = rows
     .map(avatarLookup)
     .filter((lookup): lookup is AvatarLookup => lookup !== null);
@@ -168,4 +172,53 @@ export async function findKnownGroupSenderAvatar(
     },
   ]);
   return row?.sender_avatar_url ?? null;
+}
+
+/**
+ * Fill sender pictures on channel messages from the sender's endpoint.
+ *
+ * A channel message names its sender by the provider's own ID, and that
+ * person's picture, when there is one, is kept on their endpoint for the
+ * account the message arrived on.
+ */
+async function hydrateChannelSenderAvatars<T extends AvatarCandidateRow>(
+  tenantDb: Kysely<TenantDatabase>,
+  rows: T[],
+): Promise<T[]> {
+  const wanted = rows.filter(
+    (row) =>
+      !row.whatsapp_connection_id &&
+      row.channel_account_id &&
+      row.sender_jid &&
+      !row.sender_avatar_url &&
+      !row.from_me &&
+      row.direction !== "outbound",
+  );
+  if (wanted.length === 0) return rows;
+  const pictures = await tenantDb
+    .selectFrom("contact_endpoints")
+    .select(["channel_account_id", "external_id", "avatar_url"])
+    .where("channel_account_id", "in", [
+      ...new Set(wanted.map((row) => row.channel_account_id as string)),
+    ])
+    .where("external_id", "in", [
+      ...new Set(wanted.map((row) => row.sender_jid as string)),
+    ])
+    .where("avatar_url", "is not", null)
+    .execute();
+  if (pictures.length === 0) return rows;
+  const byPerson = new Map(
+    pictures.map((picture) => [
+      pairKey(picture.channel_account_id ?? "", picture.external_id),
+      picture.avatar_url,
+    ]),
+  );
+  return rows.map((row) => {
+    if (row.whatsapp_connection_id || !row.channel_account_id) return row;
+    if (!row.sender_jid || row.sender_avatar_url || row.from_me) return row;
+    const picture = byPerson.get(
+      pairKey(row.channel_account_id, row.sender_jid),
+    );
+    return picture ? { ...row, sender_avatar_url: picture } : row;
+  });
 }

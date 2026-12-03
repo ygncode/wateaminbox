@@ -525,7 +525,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Terputus",
     "whatsappAccountAria": "Akun WhatsApp: {{title}}",
-    "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima."
+    "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima.",
+    "waitingForOlder": "Memuat pesan sebelumnya…"
   },
   "settings": {
     "title": "Pengaturan",
@@ -1746,7 +1747,18 @@
       "noticeSingleSession": "Menautkan di sini akan mengeluarkan akun ini dari ekstensi browser desktopnya. Masuk lagi di sana akan memutuskannya di sini.",
       "noticeRecentHistory": "Hanya pesan yang masih disimpan jaringan yang dapat diimpor, biasanya yang terbaru. Obrolan lama muncul tanpa riwayatnya; riwayat itu tetap di ponsel. Semua pesan mulai sekarang disimpan.",
       "sessionEnded": "Keluar: sesi akun ini diakhiri dari perangkat lain. Tautkan lagi untuk menyambungkan kembali. Pesan yang dikirim sementara itu tidak diterima di sini.",
-      "unlinkDescription": "Tindakan ini mengeluarkan akun di sini dan menghapus sesi tersimpannya, sehingga menyambungkan kembali memerlukan pemindaian baru. Percakapan, penugasan, dan catatan tetap disimpan."
+      "unlinkDescription": "Tindakan ini mengeluarkan akun di sini dan menghapus sesi tersimpannya, sehingga menyambungkan kembali memerlukan pemindaian baru. Percakapan, penugasan, dan catatan tetap disimpan.",
+      "scanHintTelegram": "Di Telegram pada ponsel Anda, buka Pengaturan, lalu Perangkat, lalu Tautkan Perangkat Desktop, dan pindai kode ini.",
+      "passwordTitle": "Verifikasi dua langkah",
+      "passwordBody": "Akun {{name}} ini dilindungi kata sandi. Masukkan untuk menyelesaikan penautan. Kata sandi dipakai sekali untuk proses masuk ini dan tidak disimpan.",
+      "passwordLabel": "Kata sandi akun",
+      "passwordHint": "Petunjuk: {{hint}}",
+      "passwordInvalid": "Kata sandi itu tidak diterima. Coba lagi.",
+      "passwordLimited": "Terlalu banyak percobaan. Tutup ini dan mulai penautan lagi.",
+      "passwordSubmit": "Lanjutkan",
+      "importing": "Mengimpor riwayat {{name}}",
+      "importingBody": "Percakapan sebelumnya masih berdatangan. Anda dapat terus bekerja; pemberitahuan ini hilang setelah impor selesai.",
+      "importingShort": "Mengimpor pesan sebelumnya…"
     },
     "archived": "Diarsipkan",
     "identityRetained": "Identitas dipertahankan untuk riwayat kotak masuk",

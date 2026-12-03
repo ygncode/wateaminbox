@@ -40,6 +40,11 @@ import {
   resolveActiveMobileNavKey,
 } from "./mobile-navigation";
 
+const ChannelImportNotice = lazy(() =>
+  import("../chat/ChannelImportNotice").then((module) => ({
+    default: module.ChannelImportNotice,
+  })),
+);
 const SyncingOverlay = lazy(() =>
   import("../chat/SyncingOverlay").then((module) => ({
     default: module.SyncingOverlay,
@@ -498,6 +503,7 @@ export function ProtectedAppLayout() {
         </main>
         <Suspense fallback={null}>
           <SyncingOverlay />
+          <ChannelImportNotice />
         </Suspense>
         <MobileBottomNav
           links={mobileNavLinks}

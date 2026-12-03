@@ -52,8 +52,15 @@ export async function resolveConversationCounterparts(
       "endpoint.id",
       "participant.contact_endpoint_id",
     )
+    .innerJoin(
+      "conversations as conversation",
+      "conversation.id",
+      "participant.conversation_id",
+    )
     .select([
       "participant.conversation_id",
+      "conversation.kind",
+      "conversation.avatar_url as conversation_avatar_url",
       "endpoint.display_name",
       "endpoint.address_display",
       "endpoint.normalized_address",
@@ -75,9 +82,33 @@ export async function resolveConversationCounterparts(
         row.normalized_address?.trim() ||
         row.external_id.trim() ||
         null,
-      addressDisplay: row.address_display?.trim() || null,
-      avatarUrl: row.avatar_url,
+      // Only a direct conversation has "the other person". In a group this
+      // row is merely the first member, and showing their handle or face as
+      // the group's would be wrong.
+      addressDisplay:
+        row.kind === "direct" ? row.address_display?.trim() || null : null,
+      // A group shows its own picture, never a member's.
+      avatarUrl:
+        row.kind === "direct" ? row.avatar_url : row.conversation_avatar_url,
     });
+  }
+  // A group nobody has been seen in yet still has a picture of its own.
+  const missing = conversationIds.filter((id) => !counterparts.has(id));
+  if (missing.length > 0) {
+    const pictured = await db
+      .selectFrom("conversations")
+      .select(["id", "avatar_url"])
+      .where("id", "in", missing)
+      .where("kind", "<>", "direct")
+      .where("avatar_url", "is not", null)
+      .execute();
+    for (const row of pictured) {
+      counterparts.set(row.id, {
+        displayName: null,
+        addressDisplay: null,
+        avatarUrl: row.avatar_url,
+      });
+    }
   }
   return counterparts;
 }
@@ -108,16 +139,35 @@ export async function resolveConversationCounterpart(
       "endpoint.id",
       "participant.contact_endpoint_id",
     )
+    .innerJoin(
+      "conversations as conversation",
+      "conversation.id",
+      "participant.conversation_id",
+    )
     .select([
       "endpoint.display_name",
       "endpoint.address_display",
       "endpoint.avatar_url",
     ])
+    // A group has members, not a counterpart.
+    .where("conversation.kind", "=", "direct")
     .where("participant.conversation_id", "=", conversationId)
     .where("participant.is_self", "=", false)
     .orderBy("participant.contact_endpoint_id", "asc")
     .executeTakeFirst();
-  if (!row) return null;
+  if (!row) {
+    // What a group has is a picture of its own.
+    const group = await db
+      .selectFrom("conversations")
+      .select("avatar_url")
+      .where("id", "=", conversationId)
+      .where("kind", "<>", "direct")
+      .where("avatar_url", "is not", null)
+      .executeTakeFirst();
+    return group
+      ? { displayName: null, addressDisplay: null, avatarUrl: group.avatar_url }
+      : null;
+  }
   return {
     displayName: row.display_name?.trim() || null,
     addressDisplay: row.address_display?.trim() || null,
@@ -135,4 +185,53 @@ export async function resolveConversationDisplayName(
   if (trimmed) return trimmed;
   const names = await resolveConversationDisplayNames(db, [conversationId]);
   return names.get(conversationId) ?? null;
+}
+
+/**
+ * Pictures for customers who have none of their own, taken from the person
+ * they are on a channel.
+ *
+ * A customer row carries a profile picture only when a WhatsApp worker set
+ * one. Someone who arrived on another channel has theirs on the endpoint of
+ * their direct conversation, and without this their row shows initials
+ * while the same person, before they became a customer, showed a face.
+ *
+ * Returns storage references keyed by contact; the caller signs them.
+ */
+export async function resolveContactChannelAvatars(
+  db: ConversationDb,
+  contactIds: readonly string[],
+): Promise<Map<string, string>> {
+  const avatars = new Map<string, string>();
+  if (contactIds.length === 0) return avatars;
+  const rows = await db
+    .selectFrom("conversations as conversation")
+    .innerJoin(
+      "conversation_participants as participant",
+      "participant.conversation_id",
+      "conversation.id",
+    )
+    .innerJoin(
+      "contact_endpoints as endpoint",
+      "endpoint.id",
+      "participant.contact_endpoint_id",
+    )
+    .select(["conversation.legacy_contact_id", "endpoint.avatar_url"])
+    .where("conversation.legacy_contact_id", "in", [...contactIds])
+    .where("conversation.kind", "=", "direct")
+    .where("participant.is_self", "=", false)
+    .where("endpoint.avatar_url", "is not", null)
+    // The conversation most recently active wins when a customer has several.
+    .orderBy("conversation.last_message_at", "desc")
+    .execute();
+  for (const row of rows) {
+    if (
+      row.legacy_contact_id &&
+      row.avatar_url &&
+      !avatars.has(row.legacy_contact_id)
+    ) {
+      avatars.set(row.legacy_contact_id, row.avatar_url);
+    }
+  }
+  return avatars;
 }

@@ -539,6 +539,9 @@ export interface ConversationsTable {
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
   archived_at: Date | null;
+  /** The conversation's own picture (a group's), as a storage reference. */
+  avatar_url: Generated<string | null>;
+  avatar_fetched_at: Generated<Date | null>;
 }
 
 export interface ConversationNotesTable {

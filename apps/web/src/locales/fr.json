@@ -549,7 +549,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Déconnecté",
     "whatsappAccountAria": "Compte WhatsApp : {{title}}",
-    "awaitingAcceptance": "{{name}} n’a pas encore accepté. Vous pourrez lui écrire une fois que ce sera fait."
+    "awaitingAcceptance": "{{name}} n’a pas encore accepté. Vous pourrez lui écrire une fois que ce sera fait.",
+    "waitingForOlder": "Chargement des messages précédents…"
   },
   "settings": {
     "title": "Paramètres",
@@ -1794,7 +1795,18 @@
       "noticeSingleSession": "L’association ici déconnecte ce compte de son extension de navigateur sur ordinateur. S’y reconnecter le déconnectera ici.",
       "noticeRecentHistory": "Seuls les messages que le réseau conserve encore peuvent être importés, en général les plus récents. Les discussions plus anciennes apparaissent sans leur historique, qui reste sur le téléphone. Tout ce qui arrive désormais est conservé.",
       "sessionEnded": "Déconnecté : la session de ce compte a été fermée depuis un autre appareil. Associez-le de nouveau pour le reconnecter. Les messages envoyés entre-temps ne sont pas remis ici.",
-      "unlinkDescription": "Cette action déconnecte le compte ici et efface sa session enregistrée ; la reconnexion nécessitera un nouveau scan. Les conversations, attributions et notes sont conservées."
+      "unlinkDescription": "Cette action déconnecte le compte ici et efface sa session enregistrée ; la reconnexion nécessitera un nouveau scan. Les conversations, attributions et notes sont conservées.",
+      "scanHintTelegram": "Dans Telegram sur votre téléphone, ouvrez Paramètres, puis Appareils, puis Connecter un appareil, et scannez ce code.",
+      "passwordTitle": "Validation en deux étapes",
+      "passwordBody": "Ce compte {{name}} est protégé par un mot de passe. Saisissez-le pour terminer l’association. Il est utilisé une seule fois pour cette connexion et n’est pas conservé.",
+      "passwordLabel": "Mot de passe du compte",
+      "passwordHint": "Indice : {{hint}}",
+      "passwordInvalid": "Ce mot de passe n’a pas été accepté. Réessayez.",
+      "passwordLimited": "Trop de tentatives. Fermez cette fenêtre et recommencez l’association.",
+      "passwordSubmit": "Continuer",
+      "importing": "Importation de l’historique {{name}}",
+      "importingBody": "Les conversations précédentes arrivent encore. Vous pouvez continuer à travailler ; cet avis disparaît une fois l’importation terminée.",
+      "importingShort": "Importation des messages précédents…"
     },
     "archived": "Archivé",
     "identityRetained": "Identité conservée pour l’historique de la boîte de réception",

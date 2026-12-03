@@ -13,6 +13,22 @@ import {
 } from "@/lib/api/channel-accounts";
 import { queryKeys } from "./query-keys";
 
+/** The provider status an account carries while its history is imported. */
+const IMPORTING_HISTORY = "history_sync";
+
+/** True while a connected account is still bringing in earlier messages. */
+export function isImportingHistory(account: {
+  status: string;
+  providerStatus: string | null;
+  archivedAt?: string | null;
+}): boolean {
+  return (
+    account.status === "connected" &&
+    !account.archivedAt &&
+    account.providerStatus === IMPORTING_HISTORY
+  );
+}
+
 export function useChannelAccounts() {
   return useQuery({
     queryKey: queryKeys.channelAccounts.lists(),
@@ -28,6 +44,10 @@ export function useChannelAccounts() {
       }
     },
     staleTime: 30_000,
+    // An import ends on the channel's side, with no event that reaches this
+    // screen, so an importing account is checked again until it is done.
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some(isImportingHistory) ? 3_000 : false,
   });
 }
 

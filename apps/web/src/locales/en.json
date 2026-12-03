@@ -537,7 +537,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Disconnected",
     "whatsappAccountAria": "WhatsApp account: {{title}}",
-    "awaitingAcceptance": "{{name}} has not accepted yet. You can write to them once they do."
+    "awaitingAcceptance": "{{name}} has not accepted yet. You can write to them once they do.",
+    "waitingForOlder": "Loading older messages…"
   },
   "settings": {
     "title": "Settings",
@@ -1770,7 +1771,18 @@
       "noticeSingleSession": "Linking here signs this account out of its desktop browser extension. Signing in there again disconnects it here.",
       "noticeRecentHistory": "Only messages the network still holds can be imported, which is usually the recent ones. Older chats appear without their history; that stays on the phone. Everything from now on is kept.",
       "sessionEnded": "Signed out: this account's session was ended from another device. Link it again to reconnect. Messages sent in the meantime are not delivered here.",
-      "unlinkDescription": "This signs the account out here and erases its stored session, so reconnecting needs a new scan. Conversations, assignments, and notes are retained."
+      "unlinkDescription": "This signs the account out here and erases its stored session, so reconnecting needs a new scan. Conversations, assignments, and notes are retained.",
+      "scanHintTelegram": "In Telegram on your phone, open Settings, then Devices, then Link Desktop Device, and scan this code.",
+      "passwordTitle": "Two-step verification",
+      "passwordBody": "This {{name}} account is protected by a password. Enter it to finish linking. It is used once for this sign-in and is not stored.",
+      "passwordLabel": "Account password",
+      "passwordHint": "Hint: {{hint}}",
+      "passwordInvalid": "That password was not accepted. Try again.",
+      "passwordLimited": "Too many attempts. Close this and start linking again.",
+      "passwordSubmit": "Continue",
+      "importing": "Importing {{name}} history",
+      "importingBody": "Earlier chats are still arriving. You can keep working; this goes away when the import is done.",
+      "importingShort": "Importing earlier messages…"
     },
     "archived": "Archived",
     "identityRetained": "Identity retained for historical inbox",

@@ -106,6 +106,7 @@ code, acts on their device, and the account connects.
 |---|---|
 | `POST /v1/pairings` `{companyId, accountId?}` → `201 {pairingId}` | Begin. `accountId` re-links an existing account. `pairingId` is 32 lowercase hex characters. |
 | `GET /v1/pairings/{id}?companyId=` → status | Poll. |
+| `POST /v1/pairings/{id}/input` `{companyId, value}` | Answer a pairing in state `password`. `409` `input_not_expected` when it is not waiting, `422` `input_rejected` when the network refused the value, `429` `input_limited` after too many tries. |
 | `POST /v1/pairings/{id}/claim` `{companyId}` → `{claimToken}` | Reserve an authenticated pairing for one caller. `409` when already claimed. A claim lapses after a minute if unused. |
 | `POST /v1/pairings/{id}/activate` `{claimToken, companyId, accountId, ingressUrl, ingressSecret}` | Bind the pairing to an inbox account and start receiving. |
 | `DELETE /v1/pairings/{id}?companyId=` | Abandon. |
@@ -121,13 +122,37 @@ Status:
   "identity": { "externalAccountId": "…", "displayName": "…", "username": "…" },
   "accountId": "…",
   "errorCode": "expired",
+  "hint": "the owner's own password reminder",
   "notices": ["single_session"]
 }
 ```
 
 `state` is one of `starting`, `qr` (show `qr`), `code` (show `code` for the
-operator to type on their device), `authenticated` (`identity` is set; ready
-to claim), `activated` (`accountId` is set), `failed`, `expired`.
+operator to type on their device), `password` (see below), `authenticated`
+(`identity` is set; ready to claim), `activated` (`accountId` is set),
+`failed`, `expired`.
+
+#### A pairing that asks for a password
+
+Some networks finish a sign-in only after the account's owner proves they
+know a second secret: a two-step verification password. A gateway reports
+that as state `password`, optionally with `hint` (the reminder the owner
+saved for themselves) and, after a wrong answer, `errorCode`
+`password_invalid`. The operator types the password and the application
+passes it on with `POST /v1/pairings/{id}/input`.
+
+That value is a credential of the account being linked, so both sides
+handle it as one:
+
+- The application forwards it once and keeps nothing: it is not logged,
+  stored or echoed, and no error repeats it. The web client clears the
+  field as it sends.
+- A gateway uses it for the one check it was asked for and must not log,
+  store or return it. It should bound the number of tries per pairing, and
+  answer `input_limited` once that is spent.
+- `hint` is the one piece of prose the application shows from a gateway. It
+  is cut to 120 characters, stripped of control characters and rendered as
+  text.
 
 `notices` are short codes for things an operator should know before linking.
 The web client translates the ones it knows (`single_session`: linking here
@@ -149,6 +174,8 @@ this.
 | `POST /v1/accounts/{id}/actions` `{companyId, operation, conversation, payload}` | Edit, delete, react. Answer `{"outcome":"unsupported","errorCode":…}` for what the network cannot do. |
 | `POST /v1/accounts/{id}/attachments/fetch` `{companyId, providerAttachmentId}` | Returns the file's bytes. `Content-Type` is the file's type; `X-Gateway-File-Name` is its percent-encoded name. `410` when it can never be fetched. |
 | `POST /v1/accounts/{id}/contacts/lookup` `{companyId, kind, value}` | Find a person the account has not talked to yet. `kind` is `handle` (the network's own username or ID) or `phone`. Returns `{endpoint, conversation}` for the direct conversation a first message belongs in. `404` `contact_not_found`, `400` for a value or kind the network does not take, `429` when lookups are being rationed. |
+| `POST /v1/accounts/{id}/history` `{companyId, conversation, beforeExternalMessageId, limit}` → `{count, exhausted}` | Fetch the messages just before the oldest one the application holds in a conversation. The gateway delivers them through ingress with `historySync: true` **before** it answers; `exhausted` says nothing older exists. `400` `history_unsupported` for a network that cannot. Offered to operators as "Load older messages" when the capability document has `actions.remoteHistory: true`. |
+| `POST /v1/accounts/{id}/avatars/fetch` `{companyId, externalId}` or `{companyId, externalThreadId}` → image bytes | A person's current profile picture as the account sees it, or with `externalThreadId` a group conversation's own picture. `404` `avatar_not_found` when they have none, or the gateway does not offer pictures. The application asks once per person and again after a day, one at a time, sniffs the bytes itself and keeps only JPEG, PNG or WebP up to 2 MB. A gateway should pace these: the application asks for everyone it has just learned about. |
 | `POST /v1/accounts/{id}/pause` `{companyId}` | Stop receiving, keep the link. |
 | `POST /v1/accounts/{id}/resume` `{companyId, ingressUrl, ingressSecret}` | Start again on a fresh route. `409` when the session is gone and a new pairing is needed. |
 | `DELETE /v1/accounts/{id}?companyId=` | Unlink on the network and forget the account. |

@@ -67,6 +67,10 @@ import {
   hasCaseHistory,
   reopenAsNewCaseForConversation,
 } from "../../services/conversation-case.service.js";
+import {
+  ChannelGatewayError,
+  requestGatewayHistory,
+} from "../../services/channel-gateway.service.js";
 import { isAwaitingAcceptance } from "../../services/conversation-acceptance.service.js";
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
@@ -252,15 +256,36 @@ messageRoutes.get(
             .filter((id): id is string => Boolean(id)),
         ),
       ];
-      const quoted =
-        connectionIds.length > 0
+      // A channel message belongs to a channel account, not a WhatsApp
+      // connection. Its quote is looked up within that account: provider
+      // message ids are only unique there.
+      const channelAccountIds = [
+        ...new Set(
+          messages
+            .filter((message) => !message.whatsapp_connection_id)
+            .map((message) => message.channel_account_id)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const quoted = [
+        ...(connectionIds.length > 0
           ? await tenantDb
               .selectFrom("messages")
               .selectAll()
               .where("message_id", "in", quotedIds)
               .where("whatsapp_connection_id", "in", connectionIds)
               .execute()
-          : [];
+          : []),
+        ...(channelAccountIds.length > 0
+          ? await tenantDb
+              .selectFrom("messages")
+              .selectAll()
+              .where("message_id", "in", quotedIds)
+              .where("whatsapp_connection_id", "is", null)
+              .where("channel_account_id", "in", channelAccountIds)
+              .execute()
+          : []),
+      ];
 
       const quotedUserNames = await getUserNames(
         quoted
@@ -389,8 +414,33 @@ messageRoutes.get(
  * the primary WhatsApp device after local database pages are exhausted.
  */
 messageRoutes.post("/:id/history", async (c) => {
-  const { tenantDb, companyId } = getRouteContext(c);
+  const { tenantDb, companyId, user } = getRouteContext(c);
   const contactId = c.req.param("id");
+  // A thread on a channel gateway asks the gateway. Anything else is a
+  // WhatsApp contact and asks the primary phone, below.
+  try {
+    // A workspace still on the legacy path has no channel conversations to
+    // look in.
+    const queued = (await getChannelSpineWorkspaceAuthority(companyId))
+      .neutralReadsEnabled
+      ? await requestGatewayHistory(
+          { tenantDb, companyId, userId: user.id },
+          contactId,
+        )
+      : null;
+    if (queued) {
+      return successData(
+        c,
+        { ...queued, remoteHistoryStatus: "requesting" as const },
+        202,
+      );
+    }
+  } catch (error) {
+    if (error instanceof ChannelGatewayError) {
+      return c.json({ error: error.message }, error.status);
+    }
+    throw error;
+  }
   const now = toDbDate();
   const staleRequestBefore = new Date(
     now.getTime() - REMOTE_HISTORY_RESPONSE_TIMEOUT_MS,

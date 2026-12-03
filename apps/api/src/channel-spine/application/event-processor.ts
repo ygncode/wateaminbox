@@ -454,7 +454,13 @@ async function applyMessageUpsert(
         message_type: legacyMessageType(payload.normalizedType),
         content: payload.textContent ?? payload.sanitizedHtmlContent ?? "",
         quoted_message_id: payload.replyToExternalMessageId ?? null,
-        sent_by_user_id: payload.sentByUserId ?? null,
+        // Who in the workspace sent a message is known only to the
+        // application. A provider reporting the same message again (an echo,
+        // a history import) names no one, and must not erase it: the reply
+        // would turn into one "sent from the phone".
+        ...(payload.sentByUserId
+          ? { sent_by_user_id: payload.sentByUserId }
+          : {}),
         timestamp: occurredAt,
         direction: payload.direction,
         provider_occurred_at: occurredAt,
@@ -1057,7 +1063,11 @@ async function ensureConversation(
       .set({
         external_thread_id: reference.externalThreadId ?? null,
         kind: reference.kind,
-        subject: reference.subject ?? null,
+        // A provider does not always know a thread's name when it reports
+        // on it (a message can arrive without the group's details). Saying
+        // nothing must not erase the name already known: the group would
+        // fall back to being called after one of its members.
+        ...(reference.subject?.trim() ? { subject: reference.subject } : {}),
         provider_status: providerStatus ?? null,
         provider_metadata: providerMetadata ?? {},
         updated_at: new Date(),
@@ -1146,7 +1156,11 @@ async function ensureEndpoint(
         endpoint_kind: endpoint.endpointKind,
         normalized_address: endpoint.normalizedAddress ?? null,
         address_display: endpoint.addressDisplay ?? null,
-        display_name: endpoint.displayName ?? null,
+        // As with a thread's name: a sighting that carries no name does not
+        // mean the person has none.
+        ...(endpoint.displayName?.trim()
+          ? { display_name: endpoint.displayName }
+          : {}),
         last_seen_at: new Date(),
         updated_at: new Date(),
       })

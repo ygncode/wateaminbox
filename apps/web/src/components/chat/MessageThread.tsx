@@ -71,6 +71,8 @@ interface MessageThreadProps {
   canRetry?: boolean;
   /** Passed through to the message list; see VirtualMessageList. */
   canLoadRemoteHistory?: boolean;
+  /** Older messages come from a channel's servers, not a linked phone. */
+  remoteHistoryFromChannel?: boolean;
 }
 
 export function MessageThread({
@@ -85,6 +87,7 @@ export function MessageThread({
   onOpenContactInfo,
   canRetry = true,
   canLoadRemoteHistory = true,
+  remoteHistoryFromChannel = false,
 }: MessageThreadProps) {
   const { t } = useTranslation();
 
@@ -156,7 +159,7 @@ export function MessageThread({
     requestHistory: requestRemoteHistory,
     isRequesting: isRequestingRemoteHistory,
     error: remoteHistoryError,
-  } = useRemoteHistory(conversationId);
+  } = useRemoteHistory(conversationId, remoteHistoryFromChannel);
 
   // Address per thread, so a channel heading can say which account it means -
   // two Telegram threads for one customer are otherwise indistinguishable.
@@ -426,6 +429,7 @@ export function MessageThread({
         fetchNextPage={fetchNextPage}
         remoteHistoryStatus={remoteHistoryStatus}
         canLoadRemoteHistory={canLoadRemoteHistory}
+        remoteHistoryFromChannel={remoteHistoryFromChannel}
         isRequestingRemoteHistory={isRequestingRemoteHistory}
         remoteHistoryError={remoteHistoryError}
         onRequestRemoteHistory={requestRemoteHistory}

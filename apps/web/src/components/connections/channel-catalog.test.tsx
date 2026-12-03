@@ -3,6 +3,7 @@ import type { ChannelProviderAvailability } from "@/lib/api/channel-accounts";
 import {
   CHANNEL_CATALOG,
   catalogEntryForAccount,
+  channelDisplayName,
   channelUnavailableReason,
   resolveChannelCatalog,
 } from "./channel-catalog";
@@ -143,8 +144,68 @@ describe("channel gateways", () => {
   };
 
   test("the catalog is untouched when the server lists no gateway", () => {
-    expect(resolveChannelCatalog(AVAILABLE)).toBe(CHANNEL_CATALOG);
-    expect(resolveChannelCatalog(undefined)).toBe(CHANNEL_CATALOG);
+    const plain = resolveChannelCatalog(AVAILABLE);
+    expect(resolveChannelCatalog(undefined)).toBe(plain);
+    // Everything except the tiles that only exist where a gateway does.
+    expect(plain).toEqual(
+      CHANNEL_CATALOG.filter((candidate) => !candidate.gatewayOnly),
+    );
+    expect(
+      plain.some((candidate) => candidate.key === "telegram_account"),
+    ).toBe(false);
+    expect(plain.some((candidate) => candidate.key === "line")).toBe(true);
+  });
+
+  test("a Telegram gateway adds a second Telegram tile beside the bot", () => {
+    const telegramGateway = { ...LINE_GATEWAY, channel: "telegram" as const };
+    const resolved = resolveChannelCatalog([...AVAILABLE, telegramGateway]);
+    const personal = resolved.find(
+      (candidate) => candidate.key === "telegram_account",
+    );
+    expect(personal).toMatchObject({
+      name: "Telegram",
+      provider: "external_gateway",
+      implemented: true,
+    });
+    expect(
+      channelUnavailableReason(
+        personal!,
+        [...AVAILABLE, telegramGateway],
+        false,
+      ),
+    ).toBeNull();
+    // The bot tile is still there, still a bot, and its availability is its
+    // own: both records are on the telegram channel.
+    const bot = resolved.find((candidate) => candidate.key === "telegram_bot")!;
+    expect(bot.provider).toBe("telegram_bot");
+    expect(
+      channelUnavailableReason(
+        bot,
+        [
+          { ...AVAILABLE[1], available: false, unavailableReason: "No bots" },
+          telegramGateway,
+        ],
+        false,
+      ),
+    ).toBe("No bots");
+    // A LINE gateway alone does not bring the Telegram tile with it.
+    expect(
+      resolveChannelCatalog([LINE_GATEWAY]).some(
+        (candidate) => candidate.key === "telegram_account",
+      ),
+    ).toBe(false);
+  });
+
+  test("accounts and prose on a channel with two tiles get the right name", () => {
+    expect(catalogEntryForAccount("telegram", "external_gateway")?.key).toBe(
+      "telegram_account",
+    );
+    expect(catalogEntryForAccount("telegram", "telegram_bot")?.key).toBe(
+      "telegram_bot",
+    );
+    // A conversation is "on Telegram" whichever way the account connected.
+    expect(channelDisplayName("telegram")).toBe("Telegram");
+    expect(channelDisplayName("line")).toBe("LINE");
   });
 
   test("a gateway turns its channel's placeholder into a real tile, and only that one", () => {

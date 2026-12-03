@@ -22,6 +22,9 @@ const { hashPassword } = await import("../lib/password.js");
 const { dispatchNextChannelOutbound } = await import(
   "../services/channel-outbound.service.js"
 );
+const { dispatchNextEndpointAvatar } = await import(
+  "../services/channel-endpoint-avatar.service.js"
+);
 const { dispatchNextChannelAttachmentFetch } = await import(
   "../services/channel-attachment-fetch.service.js"
 );
@@ -46,9 +49,15 @@ const PIXEL = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
+/** The two-step password the fake network expects. */
+const FAKE_PASSWORD = "correct horse battery staple";
+
 interface FakePairing {
   companyId: string;
-  state: "qr" | "code" | "authenticated" | "activated" | "failed";
+  state: "qr" | "code" | "password" | "authenticated" | "activated" | "failed";
+  /** Set when a wrong password was given, as a network reports it. */
+  errorCode?: string;
+  inputs: string[];
   claimToken?: string;
   accountId?: string;
   externalAccountId: string;
@@ -71,6 +80,9 @@ class FakeGateway {
   pairings = new Map<string, FakePairing>();
   accounts = new Map<string, FakeAccount>();
   sends: Record<string, unknown>[] = [];
+  avatarRequests: string[] = [];
+  historyRequests: Record<string, unknown>[] = [];
+  historyFails = false;
   lookups: Record<string, unknown>[] = [];
   removed: string[] = [];
   unsigned = 0;
@@ -112,6 +124,7 @@ class FakeGateway {
         companyId: company,
         state: "qr",
         externalAccountId: `Uline${pairingId}`,
+        inputs: [],
       });
       return Response.json({ pairingId }, { status: 201 });
     }
@@ -126,6 +139,14 @@ class FakeGateway {
             ? { qr: "https://line.test/qr", notices: ["single_session"] }
             : {}),
           ...(pairing.state === "code" ? { code: "123456" } : {}),
+          ...(pairing.state === "password"
+            ? {
+                // A hint is the owner's own text and may contain anything.
+                hint: "first pet\u0000\u0007 <b>name</b>",
+                notices: ["single_session"],
+                ...(pairing.errorCode ? { errorCode: pairing.errorCode } : {}),
+              }
+            : {}),
           ...(pairing.state === "authenticated" || pairing.state === "activated"
             ? {
                 identity: {
@@ -139,6 +160,25 @@ class FakeGateway {
       }
       if (segments.length === 3 && method === "DELETE") {
         this.pairings.delete(segments[2] ?? "");
+        return Response.json({ ok: true });
+      }
+      if (segments[3] === "input" && method === "POST") {
+        if (pairing.state !== "password") {
+          return Response.json(
+            { error: "input_not_expected" },
+            { status: 409 },
+          );
+        }
+        pairing.inputs.push(String(body.value));
+        if (pairing.inputs.length > 3) {
+          return Response.json({ error: "input_limited" }, { status: 429 });
+        }
+        if (body.value !== FAKE_PASSWORD) {
+          pairing.errorCode = "password_invalid";
+          return Response.json({ error: "input_rejected" }, { status: 422 });
+        }
+        pairing.errorCode = undefined;
+        pairing.state = "authenticated";
         return Response.json({ ok: true });
       }
       if (segments[3] === "claim") {
@@ -208,6 +248,65 @@ class FakeGateway {
             ? { reachability: "pending" }
             : {}),
         });
+      }
+      if (segments[3] === "history") {
+        this.historyRequests.push(body);
+        if (this.historyFails) {
+          return Response.json({ error: "gateway_error" }, { status: 502 });
+        }
+        // A gateway delivers the older page through ingress before it
+        // answers.
+        const before = String(body.beforeExternalMessageId);
+        const older = before === "950" ? ["948", "949"] : [];
+        if (older.length > 0) {
+          const delivered = await this.deliver(
+            segments[2] ?? "",
+            older.map((id) => ({
+              eventId: `line:message:${id}:history`,
+              kind: "message.upsert",
+              providerOccurredAt: new Date(
+                Date.parse(MESSAGE_TIME) - (1000 - Number(id)) * 60_000,
+              ).toISOString(),
+              payload: {
+                conversation: thread,
+                externalMessageId: id,
+                externalIdentityScope: "line",
+                direction: "inbound",
+                sender: customer,
+                normalizedType: "text",
+                textContent: `older ${id}`,
+                historySync: true,
+              },
+            })),
+          );
+          if (delivered.status !== 200) {
+            return Response.json({ error: "gateway_error" }, { status: 502 });
+          }
+        }
+        return Response.json({
+          count: older.length,
+          exhausted: older.length === 0,
+        });
+      }
+      if (segments[3] === "avatars") {
+        if (body.externalThreadId) {
+          // A group's own picture.
+          this.avatarRequests.push(`thread:${String(body.externalThreadId)}`);
+          return new Response(PIXEL, {
+            headers: { "content-type": "image/png" },
+          });
+        }
+        this.avatarRequests.push(String(body.externalId));
+        if (String(body.externalId).endsWith("2")) {
+          return Response.json({ error: "avatar_not_found" }, { status: 404 });
+        }
+        // The third person's "picture" is not an image at all.
+        return new Response(
+          String(body.externalId).endsWith("3")
+            ? "<svg onload=alert(1)>"
+            : PIXEL,
+          { headers: { "content-type": "image/png" } },
+        );
       }
       if (segments[3] === "attachments") {
         return new Response(PIXEL, {
@@ -388,6 +487,8 @@ interface PairingView {
   state: string;
   qr?: string;
   code?: string;
+  hint?: string;
+  errorCode?: string;
   notices?: string[];
   account?: { id: string; displayName: string; status: string };
 }
@@ -615,6 +716,117 @@ describe("channel gateway, end to end through the routes", () => {
   );
 
   integration(
+    "a pairing that asks for a password takes it once and keeps it nowhere",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        await withWorkspace({}, async (stranger) => {
+          const { pairingId } = (
+            await json<{ data: { pairingId: string } }>(
+              await startPairing(workspace),
+            )
+          ).data;
+          const pairing = gateway.pairings.get(pairingId)!;
+          const submit = (from: Workspace, value: unknown) =>
+            app.request(
+              `/api/channel-accounts/gateway/line/pairings/${pairingId}/input`,
+              {
+                method: "POST",
+                headers: from.headers,
+                body: JSON.stringify({ value }),
+              },
+            );
+
+          // Not asked for yet: nothing is passed on as a password.
+          const early = await submit(workspace, FAKE_PASSWORD);
+          expect(early.status).toBe(409);
+          expect(await json(early)).toMatchObject({
+            code: "PAIRING_INPUT_NOT_EXPECTED",
+          });
+
+          pairing.state = "password";
+          const asking = (
+            await json<{ data: PairingView }>(await poll(workspace, pairingId))
+          ).data;
+          expect(asking.state).toBe("password");
+          // The owner's hint arrives as plain text with control characters
+          // removed; markup in it is the client's to render as text.
+          expect(asking.hint).toBe("first pet <b>name</b>");
+          expect(asking.notices).toEqual(["single_session"]);
+
+          // Another workspace cannot answer, and learns nothing.
+          expect((await submit(stranger, FAKE_PASSWORD)).status).toBe(404);
+          // An empty or oversized value never reaches the gateway.
+          expect((await submit(workspace, "")).status).toBe(400);
+          expect((await submit(workspace, "x".repeat(2000))).status).toBe(400);
+          expect(pairing.inputs).toEqual([]);
+
+          const wrong = await submit(workspace, "a guess");
+          expect(wrong.status).toBe(422);
+          const wrongBody = await json<Record<string, unknown>>(wrong);
+          expect(wrongBody).toMatchObject({ code: "PAIRING_INPUT_REJECTED" });
+          // The refusal does not repeat what was typed.
+          expect(JSON.stringify(wrongBody)).not.toContain("a guess");
+          expect(wrong.headers.get("Cache-Control")).toBe("no-store");
+          expect(
+            (
+              await json<{ data: PairingView }>(
+                await poll(workspace, pairingId),
+              )
+            ).data,
+          ).toMatchObject({ state: "password", errorCode: "password_invalid" });
+
+          const right = await submit(workspace, FAKE_PASSWORD);
+          expect(right.status).toBe(200);
+          expect(JSON.stringify(await json(right))).not.toContain(
+            FAKE_PASSWORD,
+          );
+          const linked = (
+            await json<{ data: PairingView }>(await poll(workspace, pairingId))
+          ).data;
+          expect(linked.state).toBe("connected");
+
+          // Nothing the application stores holds the password: not the
+          // account, its credential or the event log.
+          for (const table of [
+            "channel_accounts",
+            "channel_account_credentials",
+            "channel_event_inbox",
+          ] as const) {
+            const rows = await workspace.tenantDb
+              .selectFrom(table)
+              .selectAll()
+              .execute();
+            expect(JSON.stringify(rows)).not.toContain(FAKE_PASSWORD);
+            expect(JSON.stringify(rows)).not.toContain("a guess");
+          }
+
+          // A second pairing: the gateway's limit on guesses is passed on.
+          const again = (
+            await json<{ data: { pairingId: string } }>(
+              await startPairing(workspace),
+            )
+          ).data.pairingId;
+          gateway.pairings.get(again)!.state = "password";
+          let last = 0;
+          for (let attempt = 0; attempt < 4; attempt++) {
+            last = (
+              await app.request(
+                `/api/channel-accounts/gateway/line/pairings/${again}/input`,
+                {
+                  method: "POST",
+                  headers: workspace.headers,
+                  body: JSON.stringify({ value: `guess ${attempt}` }),
+                },
+              )
+            ).status;
+          }
+          expect(last).toBe(429);
+        });
+      });
+    },
+  );
+
+  integration(
     "one workspace cannot see or finish another workspace's pairing",
     async () => {
       await withWorkspace({}, async (owner) => {
@@ -758,6 +970,41 @@ describe("channel gateway, end to end through the routes", () => {
           .executeTakeFirstOrThrow();
         expect(reply.status).toBe("sent");
         expect(reply.external_message_id).toMatch(/^line-out-/);
+
+        // The network reports the same message back, as it does for an echo
+        // or when history is imported again. It is still this operator's.
+        const sender = async () =>
+          (
+            await workspace.tenantDb
+              .selectFrom("messages")
+              .select(["sent_by_user_id", "text_content"])
+              .where("from_me", "=", true)
+              .execute()
+          ).map((row) => [row.sent_by_user_id, row.text_content]);
+        const before = await sender();
+        expect(before).toHaveLength(1);
+        expect(before[0]?.[0]).toBeTruthy();
+        expect(
+          (
+            await gateway.deliver(accountId, [
+              {
+                eventId: "line:message:echo:1",
+                kind: "message.upsert",
+                providerOccurredAt: MESSAGE_TIME,
+                payload: {
+                  conversation: thread,
+                  externalMessageId: reply.external_message_id,
+                  externalIdentityScope: "line",
+                  direction: "outbound",
+                  normalizedType: "text",
+                  textContent: "Yes, until 8pm.",
+                  historySync: true,
+                },
+              },
+            ])
+          ).status,
+        ).toBe(200);
+        expect(await sender()).toEqual(before);
       });
     },
   );
@@ -1486,6 +1733,412 @@ describe("channel gateway, end to end through the routes", () => {
             .filter((request) => request.companyId === workspace.companyId)
             .map((request) => request.textContent),
         ).toEqual(["Hello"]);
+      });
+    },
+  );
+
+  integration(
+    "a report that carries no name does not erase the name already known",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        const named = {
+          externalThreadId: "cnamedgroup0000000000000000000000001",
+          clientThreadKey: "line:cnamedgroup0000000000000000000000001",
+          kind: "group",
+          subject: "Weekend market",
+        };
+        const member = {
+          externalId: "Umember00000000000000000000000001",
+          identityScope: "line-user",
+          endpointKind: "person",
+          displayName: "Daw Mya",
+        };
+        const message = (
+          id: string,
+          conversation: Record<string, unknown>,
+          sender: Record<string, unknown>,
+        ) => [
+          {
+            eventId: `line:message:${id}:1`,
+            kind: "message.upsert",
+            providerOccurredAt: new Date().toISOString(),
+            payload: {
+              conversation,
+              externalMessageId: id,
+              externalIdentityScope: "line",
+              direction: "inbound",
+              sender,
+              normalizedType: "text",
+              textContent: `message ${id}`,
+            },
+          },
+        ];
+        await gateway.deliver(accountId, message("n1", named, member));
+        // A network does not always say what a group is called or who a
+        // sender is: this message names both only by ID.
+        const { subject: _subject, ...unnamedThread } = named;
+        const { displayName: _name, ...unnamedMember } = member;
+        expect(
+          (
+            await gateway.deliver(
+              accountId,
+              message("n2", unnamedThread, unnamedMember),
+            )
+          ).status,
+        ).toBe(200);
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("conversations")
+              .select("subject")
+              .where("external_thread_id", "=", named.externalThreadId)
+              .executeTakeFirstOrThrow()
+          ).subject,
+        ).toBe("Weekend market");
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("contact_endpoints")
+              .select("display_name")
+              .where("external_id", "=", member.externalId)
+              .executeTakeFirstOrThrow()
+          ).display_name,
+        ).toBe("Daw Mya");
+        // A real rename still takes effect.
+        await gateway.deliver(
+          accountId,
+          message("n3", { ...named, subject: "Sunday market" }, member),
+        );
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("conversations")
+              .select("subject")
+              .where("external_thread_id", "=", named.externalThreadId)
+              .executeTakeFirstOrThrow()
+          ).subject,
+        ).toBe("Sunday market");
+      });
+    },
+  );
+
+  integration(
+    "older messages are fetched from the gateway on request",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        await gateway.deliver(accountId, inbound("950"));
+        const conversation = await workspace.tenantDb
+          .selectFrom("conversations")
+          .select("id")
+          .executeTakeFirstOrThrow();
+        const texts = async () =>
+          (
+            await workspace.tenantDb
+              .selectFrom("messages")
+              .select(["text_content", "metadata"])
+              .where("conversation_id", "=", conversation.id)
+              .orderBy("timestamp", "asc")
+              .execute()
+          ).map((row) => row.text_content);
+        const request = () =>
+          app.request(`/api/conversations/${conversation.id}/history`, {
+            method: "POST",
+            headers: workspace.headers,
+            body: "{}",
+          });
+        const settle = async (expected: number) => {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            if (gateway.historyRequests.length >= expected) {
+              // The request has been made; give its announcement a moment.
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error("the gateway was never asked for history");
+        };
+        gateway.historyRequests = [];
+
+        const first = await request();
+        expect(first.status).toBe(202);
+        expect(await json(first)).toMatchObject({
+          data: { queued: true, remoteHistoryStatus: "requesting" },
+        });
+        await settle(1);
+        // Asked for what comes before the oldest message held, in this
+        // workspace's conversation.
+        expect(gateway.historyRequests[0]).toMatchObject({
+          companyId: workspace.companyId,
+          conversation: { externalThreadId: customer.externalId },
+          beforeExternalMessageId: "950",
+          limit: 50,
+        });
+        const afterFirst = await texts();
+        expect(afterFirst.slice(0, 2)).toEqual(["older 948", "older 949"]);
+        expect(afterFirst).toHaveLength(3);
+        // Older messages are history: no unread count, no case.
+        expect(
+          await workspace.tenantDb
+            .selectFrom("conversation_cases")
+            .select("id")
+            .where("conversation_id", "=", conversation.id)
+            .execute(),
+        ).toHaveLength(1);
+
+        // A reply shows what it replies to, found within this account.
+        await gateway.deliver(accountId, [
+          {
+            eventId: "line:message:951:1",
+            kind: "message.upsert",
+            providerOccurredAt: new Date().toISOString(),
+            payload: {
+              conversation: thread,
+              externalMessageId: "951",
+              externalIdentityScope: "line",
+              direction: "inbound",
+              sender: customer,
+              normalizedType: "text",
+              textContent: "about that older one",
+              replyToExternalMessageId: "948",
+            },
+          },
+        ]);
+        const page = await json<{
+          data: {
+            messages: {
+              content: string;
+              replyToMessage?: { content?: string } | null;
+            }[];
+          };
+        }>(
+          await app.request(
+            `/api/conversations/${conversation.id}/messages?limit=50`,
+            { headers: workspace.headers },
+          ),
+        );
+        expect(
+          page.data.messages.find(
+            (message) => message.content === "about that older one",
+          )?.replyToMessage?.content,
+        ).toBe("older 948");
+
+        // The next request starts from the new oldest message, and finds
+        // the beginning.
+        expect((await request()).status).toBe(202);
+        await settle(2);
+        expect(gateway.historyRequests[1]).toMatchObject({
+          beforeExternalMessageId: "948",
+        });
+        expect(await texts()).toHaveLength(4);
+
+        // A gateway failure is not an error for the request that queued it,
+        // and leaves the thread as it was.
+        gateway.historyFails = true;
+        expect((await request()).status).toBe(202);
+        await settle(3);
+        gateway.historyFails = false;
+        expect(await texts()).toHaveLength(4);
+      });
+    },
+  );
+
+  integration(
+    "profile pictures are fetched from the gateway, and only real images kept",
+    async () => {
+      await withWorkspace({}, async (workspace) => {
+        const accountId = await link(workspace);
+        const person = (suffix: string) => ({
+          externalId: `Uavatar000000000000000000000000000${suffix}`,
+          identityScope: "line-user",
+          endpointKind: "person",
+          displayName: `Person ${suffix}`,
+        });
+        for (const suffix of ["1", "2", "3"]) {
+          await gateway.deliver(accountId, [
+            {
+              eventId: `line:endpoint:avatar:${suffix}`,
+              kind: "endpoint.upsert",
+              payload: {
+                endpoint: person(suffix),
+                verificationState: "provider_verified",
+              },
+            },
+          ]);
+        }
+        gateway.avatarRequests = [];
+        // The worker takes one endpoint per workspace per pass, across every
+        // workspace; keep going until this one's three have been asked for.
+        for (let pass = 0; pass < 200; pass++) {
+          if (
+            gateway.avatarRequests.filter((id) => id.startsWith("Uavatar"))
+              .length >= 3
+          ) {
+            break;
+          }
+          await dispatchNextEndpointAvatar();
+        }
+        const rows = await workspace.tenantDb
+          .selectFrom("contact_endpoints")
+          .select(["external_id", "avatar_url", "avatar_fetched_at"])
+          .where("external_id", "like", "Uavatar%")
+          .orderBy("external_id")
+          .execute();
+        expect(rows).toHaveLength(3);
+        // A real picture is stored under this workspace.
+        expect(rows[0]?.avatar_url).toContain(workspace.companyId);
+        expect(rows[0]?.avatar_url).toMatch(/\.png$/);
+        // No picture, and something that only claims to be one: nothing kept.
+        expect(rows[1]?.avatar_url).toBeNull();
+        expect(rows[2]?.avatar_url).toBeNull();
+        // A group that person is in does not borrow their face: only a
+        // direct conversation has a counterpart.
+        const groupThread = {
+          externalThreadId: "cavatargroup000000000000000000000001",
+          clientThreadKey: "line:cavatargroup000000000000000000000001",
+          kind: "group",
+          subject: "Regulars",
+        };
+        const directThread = {
+          externalThreadId: person("1").externalId,
+          clientThreadKey: `line:${person("1").externalId}`,
+          kind: "direct",
+        };
+        for (const [id, conversation] of [
+          ["g", groupThread],
+          ["d", directThread],
+        ] as const) {
+          await gateway.deliver(accountId, [
+            {
+              eventId: `line:message:avatar:${id}`,
+              kind: "message.upsert",
+              providerOccurredAt: MESSAGE_TIME,
+              payload: {
+                conversation,
+                externalMessageId: `avatar-${id}`,
+                externalIdentityScope: "line",
+                direction: "inbound",
+                sender: person("1"),
+                normalizedType: "text",
+                textContent: "hello",
+              },
+            },
+          ]);
+        }
+        const listed = (
+          await json<{
+            data: {
+              kind: string;
+              counterpart?: { avatarUrl: string | null } | null;
+            }[];
+          }>(
+            await app.request("/api/conversations?limit=50", {
+              headers: workspace.headers,
+            }),
+          )
+        ).data;
+        expect(
+          listed.find((row) => row.kind === "group")?.counterpart?.avatarUrl ??
+            null,
+        ).toBeNull();
+        expect(
+          listed.find((row) => row.kind === "direct")?.counterpart?.avatarUrl,
+        ).toBeTruthy();
+
+        // The group has a picture of its own, fetched the same way.
+        for (let pass = 0; pass < 200; pass++) {
+          if (
+            gateway.avatarRequests.includes(
+              `thread:${groupThread.externalThreadId}`,
+            )
+          ) {
+            break;
+          }
+          await dispatchNextEndpointAvatar();
+        }
+        const pictured = (
+          await json<{
+            data: {
+              kind: string;
+              counterpart?: { avatarUrl: string | null } | null;
+            }[];
+          }>(
+            await app.request("/api/conversations?limit=50", {
+              headers: workspace.headers,
+            }),
+          )
+        ).data;
+        expect(
+          pictured.find((row) => row.kind === "group")?.counterpart?.avatarUrl,
+        ).toBeTruthy();
+        expect(
+          (
+            await workspace.tenantDb
+              .selectFrom("conversations")
+              .select("avatar_url")
+              .where("kind", "=", "group")
+              .executeTakeFirstOrThrow()
+          ).avatar_url,
+        ).toContain(workspace.companyId);
+
+        // Once that person is a customer, their inbox row and profile keep
+        // the picture rather than falling back to initials.
+        const direct = await workspace.tenantDb
+          .selectFrom("conversations")
+          .select(["id", "legacy_contact_id"])
+          .where("external_thread_id", "=", person("1").externalId)
+          .executeTakeFirstOrThrow();
+        if (!direct.legacy_contact_id) {
+          // Replying is what turns a channel thread into a customer row.
+          await app.request(`/api/conversations/${direct.id}/messages`, {
+            method: "POST",
+            headers: { ...workspace.headers, "Idempotency-Key": "avatar-1" },
+            body: JSON.stringify({ content: "Hello" }),
+          });
+        }
+        const contactId = (
+          await workspace.tenantDb
+            .selectFrom("conversations")
+            .select("legacy_contact_id")
+            .where("id", "=", direct.id)
+            .executeTakeFirstOrThrow()
+        ).legacy_contact_id;
+        expect(contactId).toBeTruthy();
+        {
+          const inbox = await json<{
+            data: {
+              type: string;
+              contact?: { id: string; profilePictureUrl?: string | null };
+            }[];
+          }>(
+            await app.request("/api/inbox?limit=50", {
+              headers: workspace.headers,
+            }),
+          );
+          expect(
+            inbox.data.find((row) => row.contact?.id === contactId)?.contact
+              ?.profilePictureUrl,
+          ).toBeTruthy();
+          const profile = await json<{
+            data: { profilePictureUrl: string | null };
+          }>(
+            await app.request(`/api/contacts/${contactId}`, {
+              headers: workspace.headers,
+            }),
+          );
+          expect(profile.data.profilePictureUrl).toBeTruthy();
+        }
+
+        // All three were attempted once and will not be asked again soon.
+        expect(rows.every((row) => row.avatar_fetched_at)).toBe(true);
+        const asked = gateway.avatarRequests.length;
+        await dispatchNextEndpointAvatar();
+        expect(
+          gateway.avatarRequests
+            .slice(asked)
+            .filter((id) => id.startsWith("Uavatar")),
+        ).toEqual([]);
       });
     },
   );

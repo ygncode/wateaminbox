@@ -20,6 +20,7 @@ export type GatewayPairingState =
   | "starting"
   | "qr"
   | "code"
+  | "password"
   | "authenticated"
   | "activated"
   | "failed"
@@ -34,6 +35,8 @@ export interface GatewayPairingStatus {
   expiresAt?: string;
   identity?: GatewayIdentity;
   errorCode?: string;
+  /** The owner's own reminder for their password, while `state` is `password`. */
+  hint?: string;
   /** The inbox account the pairing became, once `state` is `activated`. */
   accountId?: string;
   /** Codes for what the operator should know before linking. */
@@ -117,6 +120,22 @@ export class ChannelGatewayClient {
     return this.json(
       "GET",
       `/v1/pairings/${encodeURIComponent(pairingId)}?companyId=${encodeURIComponent(companyId)}`,
+    );
+  }
+
+  /**
+   * Hand over a secret the network asked the operator for, such as a
+   * two-step verification password. It is passed through and not kept.
+   */
+  async submitPairingInput(
+    pairingId: string,
+    companyId: string,
+    value: string,
+  ): Promise<void> {
+    await this.json(
+      "POST",
+      `/v1/pairings/${encodeURIComponent(pairingId)}/input`,
+      { companyId, value },
     );
   }
 
@@ -270,6 +289,69 @@ export class ChannelGatewayClient {
         response.headers.get("content-type") ?? "application/octet-stream",
       fileName,
     };
+  }
+
+  /**
+   * Ask for the messages just before the oldest one the inbox holds in a
+   * conversation. The gateway delivers them through ingress, as history,
+   * before it answers.
+   */
+  async loadHistory(
+    accountId: string,
+    request: {
+      companyId: string;
+      conversation: { externalThreadId: string; kind: string };
+      beforeExternalMessageId: string;
+      limit: number;
+    },
+  ): Promise<{ count: number; exhausted: boolean }> {
+    const result = await this.json<{ count?: unknown; exhausted?: unknown }>(
+      "POST",
+      `/v1/accounts/${encodeURIComponent(accountId)}/history`,
+      request,
+      ATTACHMENT_TIMEOUT_MS,
+    );
+    return {
+      count: typeof result.count === "number" ? Math.max(0, result.count) : 0,
+      exhausted: result.exhausted === true,
+    };
+  }
+
+  /**
+   * A person's profile picture as the account sees it, or `null` when they
+   * have none it may see. The bytes are untrusted: the caller decides what
+   * kind of image they are.
+   */
+  async fetchAvatar(
+    accountId: string,
+    companyId: string,
+    /** A person by their external ID, or a group by its thread ID. */
+    target: { externalId: string } | { externalThreadId: string },
+    maxBytes: number,
+  ): Promise<Uint8Array | null> {
+    let response: Response;
+    try {
+      response = await this.request(
+        "POST",
+        `/v1/accounts/${encodeURIComponent(accountId)}/avatars/fetch`,
+        { companyId, ...target },
+        ATTACHMENT_TIMEOUT_MS,
+      );
+    } catch (error) {
+      if (
+        error instanceof GatewayRequestError &&
+        error.kind === "http" &&
+        error.code === "avatar_not_found"
+      ) {
+        return null;
+      }
+      throw error;
+    }
+    if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
+      return null;
+    }
+    const data = new Uint8Array(await response.arrayBuffer());
+    return data.byteLength > 0 && data.byteLength <= maxBytes ? data : null;
   }
 
   private async json<T>(

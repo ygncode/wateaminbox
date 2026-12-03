@@ -34,7 +34,11 @@ import {
   listContactsQuerySchema,
   updateContactSchema,
 } from "../../lib/schemas/index.js";
-import { getAuthorizedAvatarUrlOrNull } from "../../lib/storage.js";
+import {
+  getAuthorizedAvatarUrlOrNull,
+  getAuthorizedMediaUrlOrNull,
+} from "../../lib/storage.js";
+import { resolveContactChannelAvatars } from "../../services/conversation-display-name.service.js";
 import { zValidator } from "../../lib/validator.js";
 import { authMiddleware } from "../../middleware/auth.js";
 import { getRouteContext } from "../../middleware/context.js";
@@ -304,10 +308,7 @@ contactRoutes.get("/:id", async (c) => {
     isBlocked: contact.is_blocked,
     isOnline: contact.is_online,
     lastSeen: contact.last_seen,
-    profilePictureUrl: await getAuthorizedAvatarUrlOrNull(
-      contact.profile_picture_url,
-      companyId,
-    ),
+    profilePictureUrl: await contactPictureUrl(tenantDb, companyId, contact),
     notesShared: contact.notes_shared,
     createdAt: contact.created_at,
     updatedAt: contact.updated_at,
@@ -559,3 +560,25 @@ contactRoutes.patch(
     });
   },
 );
+
+/**
+ * A customer's picture: their own, or failing that the one they have on a
+ * channel they talk to this workspace on.
+ */
+async function contactPictureUrl(
+  tenantDb: Parameters<typeof resolveContactChannelAvatars>[0],
+  companyId: string,
+  contact: {
+    id: string;
+    is_group: boolean | null;
+    profile_picture_url: string | null;
+  },
+): Promise<string | null> {
+  if (!contact.profile_picture_url && !contact.is_group) {
+    const fallback = (
+      await resolveContactChannelAvatars(tenantDb, [contact.id])
+    ).get(contact.id);
+    if (fallback) return getAuthorizedMediaUrlOrNull(fallback, companyId);
+  }
+  return getAuthorizedAvatarUrlOrNull(contact.profile_picture_url, companyId);
+}

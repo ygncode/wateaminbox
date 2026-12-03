@@ -525,7 +525,8 @@
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "已断开",
     "whatsappAccountAria": "WhatsApp 账号：{{title}}",
-    "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。"
+    "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。",
+    "waitingForOlder": "正在加载更早的消息…"
   },
   "settings": {
     "title": "设置",
@@ -1746,7 +1747,18 @@
       "noticeSingleSession": "在此关联会使该账号从其桌面浏览器扩展中退出登录。在那里重新登录会断开此处的连接。",
       "noticeRecentHistory": "只能导入网络仍保留的消息，通常是较新的消息。较早的聊天会显示但不含历史记录，那些记录只保存在手机上。从现在起的所有消息都会保留。",
       "sessionEnded": "已退出登录：该账号的会话已被其他设备结束。请重新关联以恢复连接。在此期间发送的消息不会送达此处。",
-      "unlinkDescription": "这会在此处退出该账号并清除其已保存的会话，因此重新连接需要再次扫码。会话、分配和备注都会保留。"
+      "unlinkDescription": "这会在此处退出该账号并清除其已保存的会话，因此重新连接需要再次扫码。会话、分配和备注都会保留。",
+      "scanHintTelegram": "在手机上的 Telegram 中，依次打开“设置”“设备”“连接桌面设备”，然后扫描此二维码。",
+      "passwordTitle": "两步验证",
+      "passwordBody": "此 {{name}} 账号受密码保护。请输入密码以完成关联。密码仅用于本次登录，不会被保存。",
+      "passwordLabel": "账号密码",
+      "passwordHint": "提示：{{hint}}",
+      "passwordInvalid": "密码未被接受，请重试。",
+      "passwordLimited": "尝试次数过多。请关闭此窗口并重新开始关联。",
+      "passwordSubmit": "继续",
+      "importing": "正在导入 {{name}} 历史记录",
+      "importingBody": "之前的聊天仍在陆续到达。您可以继续工作；导入完成后此提示会消失。",
+      "importingShort": "正在导入之前的消息…"
     },
     "archived": "已归档",
     "identityRetained": "已保留身份，用于历史收件箱",
