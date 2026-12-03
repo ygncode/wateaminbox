@@ -340,11 +340,19 @@ async function applyMessageUpsert(
   const occurredAt = new Date(event.providerOccurredAt ?? event.receivedAt);
   const existing = await trx
     .selectFrom("messages")
-    .select(["id", "provider_occurred_at"])
+    .select(["id", "provider_occurred_at", "conversation_id"])
     .where("channel_account_id", "=", event.channelAccountId)
     .where("external_identity_scope", "=", payload.externalIdentityScope)
     .where("external_message_id", "=", payload.externalMessageId)
     .executeTakeFirst();
+
+  // The channel says where a message is. When it reports a stored message
+  // in another thread, the message follows: a channel that starts dividing
+  // one group into several threads would otherwise leave everything said
+  // before in the thread it began in. Both threads' summaries follow too.
+  if (existing && existing.conversation_id !== conversationId) {
+    await moveMessage(trx, existing, conversationId, contactId);
+  }
 
   if (
     existing?.provider_occurred_at &&
@@ -1374,6 +1382,61 @@ const MEDIA_PREVIEW: Readonly<Record<string, string>> = {
  * conversations, and a live message can land while it runs, so the preview
  * only ever moves forward in time.
  */
+/**
+ * Moves a stored message to another conversation, and leaves both
+ * conversations saying what was last said in them.
+ */
+async function moveMessage(
+  trx: Transaction<TenantDatabase>,
+  message: { id: string; conversation_id: string | null },
+  conversationId: string,
+  contactId: string | null,
+): Promise<void> {
+  await trx
+    .updateTable("messages")
+    .set({ conversation_id: conversationId })
+    .where("id", "=", message.id)
+    .execute();
+  const latestIn = (id: string) =>
+    trx
+      .selectFrom("messages")
+      .select(["timestamp", "text_content", "normalized_type"])
+      .where("conversation_id", "=", id)
+      .orderBy("timestamp", "desc")
+      .limit(1)
+      .executeTakeFirst();
+  const arrived = await latestIn(conversationId);
+  if (arrived) {
+    await touchConversationPreview(
+      trx,
+      conversationId,
+      contactId,
+      arrived.timestamp,
+      messagePreview(
+        arrived.text_content ?? undefined,
+        arrived.normalized_type ?? undefined,
+      ),
+    );
+  }
+  if (!message.conversation_id) return;
+  // The conversation it left may have been showing it as the last message.
+  const left = await latestIn(message.conversation_id);
+  await trx
+    .updateTable("conversation_states")
+    .set({
+      last_message_at: left?.timestamp ?? null,
+      last_message_preview: left
+        ? messagePreview(
+            left.text_content ?? undefined,
+            left.normalized_type ?? undefined,
+          )
+        : null,
+      updated_at: new Date(),
+    })
+    .where("conversation_id", "=", message.conversation_id)
+    .execute();
+}
+
 async function touchConversationPreview(
   trx: Transaction<TenantDatabase>,
   conversationId: string,
