@@ -300,12 +300,22 @@ async function applyParticipantMutation(
       })
       .execute();
   }
+  if (event.payload.isSelf && event.payload.participantKind === "account") {
+    // The account is in the conversation: one it had left is back.
+    await trx
+      .updateTable("conversations")
+      .set({ archived_at: null, updated_at: new Date() })
+      .where("id", "=", conversationId)
+      .where("archived_at", "is not", null)
+      .execute();
+  }
   return { conversationId };
 }
 
 /**
  * The account itself left a conversation. Recorded on the account's own
- * participant row, which is created here if the channel never reported one.
+ * participant row, which is created here if the channel never reported one,
+ * and the conversation is archived.
  *
  * A conversation the inbox does not hold is left alone: leaving a group
  * nobody ever saw here is not a reason to start showing it.
@@ -348,6 +358,14 @@ async function applyAccountLeft(
       })
       .execute();
   }
+  // Nobody can answer there any more, so it leaves the inbox. Its messages
+  // are kept, and it comes back if the account does.
+  await trx
+    .updateTable("conversations")
+    .set({ archived_at: leftAt, updated_at: new Date() })
+    .where("id", "=", conversation.id)
+    .where("archived_at", "is", null)
+    .execute();
   return { conversationId: conversation.id };
 }
 
