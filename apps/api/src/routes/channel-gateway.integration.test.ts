@@ -1743,7 +1743,7 @@ describe("channel gateway, end to end through the routes", () => {
   });
 
   integration(
-    "a conversation the account has left refuses sends until it is back",
+    "a conversation the account has left is out of the inbox until it is back",
     async () => {
       await withWorkspace({}, async (workspace) => {
         const accountId = await link(workspace);
@@ -1773,6 +1773,14 @@ describe("channel gateway, end to end through the routes", () => {
               }),
             )
           ).data.leftConversation;
+        const listed = async () =>
+          (
+            await json<{ data: Array<{ id: string }> }>(
+              await app.request("/api/conversations", {
+                headers: workspace.headers,
+              }),
+            )
+          ).data.map((conversation) => conversation.id);
         const send = (key: string) =>
           app.request(`/api/conversations/${conversationId}/messages`, {
             method: "POST",
@@ -1781,15 +1789,20 @@ describe("channel gateway, end to end through the routes", () => {
           });
 
         expect(await state()).toBe(false);
+        expect(await listed()).toEqual([conversationId]);
         expect((await gateway.deliver(accountId, left(thread, 1))).status).toBe(
           200,
         );
-        expect(await state()).toBe(true);
-        const refused = await send("after-leaving");
-        expect(refused.status).toBe(409);
-        expect(await json(refused)).toMatchObject({
-          code: "CONVERSATION_LEFT",
-        });
+        // It is out of the inbox, with its messages kept.
+        expect(await listed()).toEqual([]);
+        expect(
+          await workspace.tenantDb
+            .selectFrom("messages")
+            .select("id")
+            .where("conversation_id", "=", conversationId)
+            .execute(),
+        ).toHaveLength(1);
+        expect((await send("after-leaving")).status).toBe(404);
         expect(
           await workspace.tenantDb
             .selectFrom("outbound_message_intents")
@@ -1828,6 +1841,7 @@ describe("channel gateway, end to end through the routes", () => {
           },
         ]);
         expect(await state()).toBe(false);
+        expect(await listed()).toEqual([conversationId]);
       });
     },
   );
