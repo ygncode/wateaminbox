@@ -12,6 +12,7 @@ import en from "../locales/en.json";
 import es from "../locales/es.json";
 import fr from "../locales/fr.json";
 import id from "../locales/id.json";
+import ja from "../locales/ja.json";
 import ms from "../locales/ms.json";
 import ptBR from "../locales/pt-BR.json";
 import zhCN from "../locales/zh-CN.json";
@@ -45,6 +46,7 @@ const BUNDLES: Record<string, Tree> = {
   id: id as Tree,
   ms: ms as Tree,
   ar: ar as Tree,
+  ja: ja as Tree,
 };
 
 const PLURAL = /_(zero|one|two|few|many|other)$/;
