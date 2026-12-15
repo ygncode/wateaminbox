@@ -172,7 +172,7 @@ export async function insertNeutralOutboundSend(
 export async function dispatchNextChannelOutbound(): Promise<number> {
   const companies = await listChannelPollingCompanies();
   for (const company of companies) {
-    // Isolated per workspace: the loop walks every active company in id
+    // Isolated per workspace: the loop walks every eligible company in id
     // order, so one workspace that throws would silently starve every
     // workspace ordered after it - their outbound messages would sit pending
     // for ever with nothing logged against them.
