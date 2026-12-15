@@ -30,6 +30,7 @@ import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
+import { listChannelPollingCompanies } from "./channel-polling-companies.js";
 import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
 import { getMemberWithPermissions } from "./permission.service.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
@@ -169,14 +170,9 @@ export async function insertNeutralOutboundSend(
 }
 
 export async function dispatchNextChannelOutbound(): Promise<number> {
-  const companies = await db
-    .selectFrom("companies")
-    .select("id")
-    .where("status", "=", "active")
-    .orderBy("id")
-    .execute();
+  const companies = await listChannelPollingCompanies();
   for (const company of companies) {
-    // Isolated per workspace: the loop walks every active company in id
+    // Isolated per workspace: the loop walks every eligible company in id
     // order, so one workspace that throws would silently starve every
     // workspace ordered after it - their outbound messages would sit pending
     // for ever with nothing logged against them.

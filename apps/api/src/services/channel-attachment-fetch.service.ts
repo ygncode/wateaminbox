@@ -1,5 +1,4 @@
 import { downloadTelegramFile } from "@wateaminbox/adapter-telegram";
-import { db } from "@wateaminbox/database";
 import type { ChannelProvider } from "@wateaminbox/shared";
 import { sql } from "kysely";
 import { GatewayRequestError } from "../channel-spine/providers/external-gateway/client.js";
@@ -11,6 +10,7 @@ import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
+import { listChannelPollingCompanies } from "./channel-polling-companies.js";
 import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("ChannelAttachmentFetch");
@@ -43,12 +43,7 @@ interface AttachmentClaim {
 }
 
 export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
-  const companies = await db
-    .selectFrom("companies")
-    .select("id")
-    .where("status", "=", "active")
-    .orderBy("id")
-    .execute();
+  const companies = await listChannelPollingCompanies();
   for (const company of companies) {
     const authority = await getChannelSpineWorkspaceAuthority(company.id);
     if (authority.writeAuthority !== "neutral") continue;
