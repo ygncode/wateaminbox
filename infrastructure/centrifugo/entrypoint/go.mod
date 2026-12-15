@@ -1,6 +1,6 @@
 module github.com/ygncode-lab/wateaminbox/infrastructure/centrifugo/entrypoint
 
-go 1.26.11
+go 1.26.12
 
 require hegel.dev/go/hegel v0.9.30
 
