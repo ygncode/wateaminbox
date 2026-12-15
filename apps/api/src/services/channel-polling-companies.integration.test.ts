@@ -9,7 +9,7 @@ integrationTest(
   "channel polling skips legacy/inactive workspaces and observes authority changes on the next scan",
   async () => {
     const userId = crypto.randomUUID();
-    const ids = Array.from({ length: 5 }, () => crypto.randomUUID());
+    const ids: string[] = Array.from({ length: 5 }, () => crypto.randomUUID());
     const [absent, legacy, neutral, suspended, secondNeutral] = ids;
     const candidates = async () =>
       (await listChannelPollingCompanies())
