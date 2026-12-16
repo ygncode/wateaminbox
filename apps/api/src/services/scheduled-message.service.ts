@@ -8,7 +8,7 @@
  */
 
 import type { ScheduledMessagesTable } from "@wateaminbox/database";
-import { db } from "@wateaminbox/database";
+import { db, getTenantSchemaName } from "@wateaminbox/database";
 import type {
   BulkRecipientSkipReason,
   ScheduledMessage,
@@ -59,6 +59,7 @@ import {
 } from "./send-access.service.js";
 import { isWithinBusinessHours } from "./sla-policy/calendar.js";
 import { getCurrentSlaPolicy } from "./sla-policy/policy.service.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 import { getUserAvatarSources, getUserNames } from "./user.service.js";
 import { getActiveSessionId } from "./whatsapp/session.js";
@@ -1299,8 +1300,17 @@ export async function dispatchDueScheduledMessages(): Promise<number> {
     .where("status", "=", "active")
     .execute();
 
+  const dueAt = toDbDate();
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.scheduled_messages`)}
+      WHERE status IN ('scheduled', 'processing') AND next_attempt_at <= ${dueAt}
+    )`,
+  );
   let processed = 0;
-  for (const company of companies) {
+  for (const company of candidates) {
     try {
       processed += await dispatchCompanyScheduledMessages(company.id);
     } catch (error) {

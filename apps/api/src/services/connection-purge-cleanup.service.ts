@@ -1,4 +1,8 @@
-import { db, type PurgeCleanupKind } from "@wateaminbox/database";
+import {
+  db,
+  getTenantSchemaName,
+  type PurgeCleanupKind,
+} from "@wateaminbox/database";
 import { toDbDate } from "@wateaminbox/shared";
 import { type Kysely, sql, type Transaction } from "kysely";
 import { createLogger, formatError } from "../lib/logger.js";
@@ -8,6 +12,7 @@ import {
   lockMediaKeys,
   MEDIA_DELETING_MARKER,
 } from "./media-reference-lock.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 
 const DEFAULT_BATCH_SIZE = 500;
@@ -597,7 +602,16 @@ async function executeCleanupCycle(): Promise<void> {
     .select("id")
     .where("status", "in", ["active", "suspended"])
     .execute();
-  for (const company of companies) {
+  const dueAt = toDbDate();
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.purge_cleanup_items`)}
+      WHERE next_attempt_at <= ${dueAt}
+    )`,
+  );
+  for (const company of candidates) {
     try {
       const result = await processConnectionPurgeCleanup(
         getTenantConnection(company.id),
