@@ -15,6 +15,12 @@ let activeUntil = 0;
 /** Cadence while any published marker is durable (today's behaviour). */
 export const HISTORY_BARRIER_DRAIN_ACTIVE_INTERVAL_MS = 1_000;
 const DEFAULT_IDLE_INTERVAL_MS = 10_000;
+/**
+ * Upper bound for the idle cadence (10 min). It is the backstop for markers
+ * deferred by other replicas, and keeps the value far below setTimeout's
+ * 32-bit limit, past which a timer fires after 1 ms and the drain would spin.
+ */
+const MAX_IDLE_INTERVAL_MS = 600_000;
 
 /**
  * Cadence while the last pass found no ready marker.
@@ -28,15 +34,18 @@ const DEFAULT_IDLE_INTERVAL_MS = 10_000;
  * yet), and any pass that finds a ready marker keeps it there. The idle poll
  * remains the correctness backstop - for other replicas and for a process that
  * exited mid-sync - and bounds the extra latency of those rare cases. Setting
- * it to 1000 restores the previous fixed 1 s cadence.
+ * it to 1000 restores the previous fixed 1 s cadence. Values that are not
+ * plain digits, or fall outside 1000..600000, use the 10 s default.
  */
-export function getHistoryBarrierDrainIdleIntervalMs(): number {
-  const parsed = Number.parseInt(
-    process.env.HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS ?? "",
-    10,
-  );
-  return Number.isFinite(parsed) &&
-    parsed >= HISTORY_BARRIER_DRAIN_ACTIVE_INTERVAL_MS
+export function getHistoryBarrierDrainIdleIntervalMs(
+  value: string | undefined = process.env
+    .HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS,
+): number {
+  // Digits only: "10000ms" or "1e4" is a mistake, not a value to guess at.
+  if (!value || !/^\d+$/.test(value)) return DEFAULT_IDLE_INTERVAL_MS;
+  const parsed = Number(value);
+  return parsed >= HISTORY_BARRIER_DRAIN_ACTIVE_INTERVAL_MS &&
+    parsed <= MAX_IDLE_INTERVAL_MS
     ? parsed
     : DEFAULT_IDLE_INTERVAL_MS;
 }
@@ -144,7 +153,7 @@ export async function drainHistoryBarriers(
  */
 export function wakeHistoryBarrierDrain(): void {
   if (stopped) return;
-  activeUntil = Date.now() + getHistoryBarrierDrainIdleIntervalMs();
+  activeUntil = performance.now() + getHistoryBarrierDrainIdleIntervalMs();
   if (
     timer !== undefined &&
     timerDelayMs > HISTORY_BARRIER_DRAIN_ACTIVE_INTERVAL_MS
@@ -178,7 +187,7 @@ export function startHistoryBarrierDrain(
         })
         .finally(() =>
           schedule(
-            active || Date.now() < activeUntil
+            active || performance.now() < activeUntil
               ? HISTORY_BARRIER_DRAIN_ACTIVE_INTERVAL_MS
               : idleIntervalMs,
           ),

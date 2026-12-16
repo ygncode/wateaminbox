@@ -50,8 +50,17 @@ function hasCommittedFutureWork(result: TickResult): boolean {
 
 export type TickResult = {
   worked: boolean;
-  /** Milliseconds until the next known due work, if the tick learned it. */
+  /**
+   * Milliseconds until the next known due work, if the tick learned it. A
+   * positive value means the tick saw a committed row that is not due yet.
+   */
   nextDueMs?: number | null;
+  /**
+   * Milliseconds until a periodic duty of the tick (such as lease recovery)
+   * is next due. Caps the sleep like `nextDueMs`, but says nothing about
+   * committed queue rows, so it never ends a post-wake retry burst.
+   */
+  nextCheckMs?: number | null;
 };
 
 export function nextIdleDelay(previousIdle: number, maxIdle: number): number {
@@ -67,11 +76,11 @@ export function computeDelay(
 ): { delay: number; idle: number } {
   if (result.worked) return { delay: BUSY_DELAY_MS, idle: 0 };
   const nextIdle = nextIdleDelay(idle, maxIdle);
-  const due = result.nextDueMs;
-  const delay =
-    due === null || due === undefined || !Number.isFinite(due)
-      ? nextIdle
-      : Math.min(nextIdle, Math.max(DUE_HINT_FLOOR_MS, due));
+  let delay = nextIdle;
+  for (const hint of [result.nextDueMs, result.nextCheckMs]) {
+    if (hint === null || hint === undefined || !Number.isFinite(hint)) continue;
+    delay = Math.min(delay, Math.max(DUE_HINT_FLOOR_MS, hint));
+  }
   return { delay, idle: nextIdle };
 }
 

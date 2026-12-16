@@ -818,7 +818,13 @@ const poller = registerChannelPoller(
         lastLeaseRecoveryAt = Date.now();
         await recoverExpiredLeases();
       }
-      return runChannelOutboundPass();
+      const result = await runChannelOutboundPass();
+      // Never sleep past the next lease recovery, whatever the idle ceiling:
+      // expired leases are recovered every 30 s, as before.
+      return {
+        ...result,
+        nextCheckMs: Math.max(0, lastLeaseRecoveryAt + LEASE_MS - Date.now()),
+      };
     },
     (error) =>
       logger.warn(
@@ -828,15 +834,14 @@ const poller = registerChannelPoller(
   ),
 );
 
-let starting = false;
+let startup: Promise<void> | null = null;
 let shutdownRequested = false;
 
 export function initializeChannelOutbound(): void {
   shutdownRequested = false;
-  if (starting) return;
-  starting = true;
+  if (startup) return;
   lastLeaseRecoveryAt = Date.now();
-  void recoverExpiredLeases()
+  startup = recoverExpiredLeases()
     .catch((error) =>
       logger.warn(
         { err: formatError(error) },
@@ -844,12 +849,15 @@ export function initializeChannelOutbound(): void {
       ),
     )
     .finally(() => {
-      starting = false;
+      startup = null;
       if (!shutdownRequested) poller.start();
     });
 }
 
 export async function shutdownChannelOutbound(): Promise<void> {
   shutdownRequested = true;
+  // Startup lease recovery may still be querying; let it finish before the
+  // caller tears down the pools it uses.
+  await startup;
   await poller.stop();
 }

@@ -96,6 +96,25 @@ describe("computeDelay", () => {
   });
 });
 
+describe("computeDelay with a periodic check", () => {
+  test("the next periodic check caps the sleep, floored at 1 s", () => {
+    // A 60 s ceiling never sleeps past a check due in 12 s (lease recovery).
+    expect(
+      computeDelay({ worked: false, nextCheckMs: 12_000 }, 60_000, 60_000),
+    ).toEqual({ delay: 12_000, idle: 60_000 });
+    expect(
+      computeDelay({ worked: false, nextCheckMs: 0 }, 60_000, 60_000),
+    ).toEqual({ delay: 1_000, idle: 60_000 });
+    expect(
+      computeDelay(
+        { worked: false, nextDueMs: 20_000, nextCheckMs: 9_000 },
+        60_000,
+        60_000,
+      ).delay,
+    ).toBe(9_000);
+  });
+});
+
 describe("DispatchPoller", () => {
   function setup(results: TickResult[] = []) {
     const clock = fakeTimers();
@@ -204,6 +223,18 @@ describe("DispatchPoller", () => {
     ]);
     expect(ticks()).toBe(5);
     expect(clock.nextDelay()).toBe(2_000);
+  });
+
+  test("a periodic-check hint alone does not end the burst", async () => {
+    const { clock, poller } = setup([
+      { worked: false },
+      { worked: false, nextCheckMs: 20_000 },
+    ]);
+    poller.start();
+    await clock.fire();
+    poller.wake();
+    await clock.fire();
+    expect(clock.nextDelay()).toBe(WAKE_RETRY_DELAYS_MS[0]);
   });
 
   test("restarting a poller stopped mid-burst does not resume the burst", async () => {
