@@ -11,6 +11,10 @@ process.env.NODE_ENV ??= "development";
 process.env.JWT_SECRET ??= "test-only-jwt-signing-secret-with-enough-entropy-1";
 process.env.CENTRIFUGO_TOKEN_HMAC_SECRET ??=
   "test-only-centrifugo-signing-secret-with-entropy-2";
+// The stub executor returns no rows, so the drain sees an idle outbox and
+// would back off to its idle cadence. Pin that cadence to the active 1 s one
+// so this suite still observes several ticks quickly.
+process.env.HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS = "1000";
 
 /**
  * The history barrier drain is a 1-second self-rescheduling `setTimeout`

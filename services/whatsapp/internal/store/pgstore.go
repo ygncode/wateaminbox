@@ -343,11 +343,16 @@ func (c *PGContainer) ListPendingEvents(
 	ctx context.Context,
 	limit int,
 ) ([]natsClient.PendingEvent, error) {
+	// Qualify the sort key: a bare `event_id` binds to the `event_id::text`
+	// output column, which no index provides, so a backlog was sorted in full
+	// on every poll. The uuid column orders identically (hex text of a uuid
+	// sorts like its bytes) and lets worker_event_outbox_unpublished_idx
+	// return the oldest rows directly.
 	rows, err := c.db.QueryContext(ctx, `
 		SELECT event_id::text, subject, payload
 		FROM worker_event_outbox
 		WHERE connection_id = $1 AND published_at IS NULL
-		ORDER BY created_at ASC, event_id ASC
+		ORDER BY worker_event_outbox.created_at ASC, worker_event_outbox.event_id ASC
 		LIMIT $2
 	`, c.connectionID, limit)
 	if err != nil {
