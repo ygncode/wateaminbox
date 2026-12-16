@@ -32,11 +32,11 @@ import {
 } from "./channel-spine-authority.service.js";
 import {
   CHANNEL_POLLERS,
-  ChannelPoller,
-  type ChannelPollResult,
+  registerChannelPoller,
   wakeChannelMessageDelivery,
   wakeChannelOutbound,
 } from "./channel-poller.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
 import {
   type ChannelPollingCompany,
   dueChannelPollingCompanies,
@@ -184,7 +184,7 @@ export async function insertNeutralOutboundSend(
 }
 
 export async function dispatchNextChannelOutbound(): Promise<number> {
-  return (await runChannelOutboundPass()).processed;
+  return (await runChannelOutboundPass()).worked ? 1 : 0;
 }
 
 /**
@@ -199,7 +199,7 @@ const outboundDue = (schema: string, company: ChannelPollingCompany) =>
       WHERE account.id = channel_account_id
         AND account.provider = ANY(${providerArray(company.authority.enabledProviders)}))`;
 
-async function runChannelOutboundPass(): Promise<ChannelPollResult> {
+async function runChannelOutboundPass(): Promise<TickResult> {
   // Workspaces with nothing pending are skipped after one probe for all of
   // them. A workspace whose probe fails is reported due, so it runs the same
   // path as before and fails - and is logged - in the same place.
@@ -326,7 +326,7 @@ async function runChannelOutboundPass(): Promise<ChannelPollResult> {
           errorCode: "authorization_or_resource_state_revoked",
         };
         await completeClaim(company.id, claim, result);
-        return { processed: 1 };
+        return { worked: true };
       }
       try {
         // Capability resolution is part of the fail-closed dispatch path, not a
@@ -395,7 +395,7 @@ async function runChannelOutboundPass(): Promise<ChannelPollResult> {
         };
       }
       await completeClaim(company.id, claim, result);
-      return { processed: 1 };
+      return { worked: true };
     } catch (error) {
       logger.warn(
         { err: formatError(error), companyId: company.id },
@@ -403,7 +403,7 @@ async function runChannelOutboundPass(): Promise<ChannelPollResult> {
       );
     }
   }
-  return { processed: 0, nextDueInMs };
+  return { worked: false, nextDueMs: nextDueInMs };
 }
 
 /**
@@ -810,18 +810,23 @@ const leaseDue = (schema: string) =>
   sql`SELECT min(lease_expires_at) FROM ${tenantTable(schema, "outbound_message_intents")}
     WHERE status = 'dispatching'`;
 
-const poller = new ChannelPoller({
-  name: CHANNEL_POLLERS.outbound,
-  run: async () => {
-    if (Date.now() - lastLeaseRecoveryAt >= LEASE_MS) {
-      lastLeaseRecoveryAt = Date.now();
-      await recoverExpiredLeases();
-    }
-    return runChannelOutboundPass();
-  },
-  onError: (error) =>
-    logger.warn({ err: formatError(error) }, "Channel outbound polling failed"),
-});
+const poller = registerChannelPoller(
+  CHANNEL_POLLERS.outbound,
+  new DispatchPoller(
+    async () => {
+      if (Date.now() - lastLeaseRecoveryAt >= LEASE_MS) {
+        lastLeaseRecoveryAt = Date.now();
+        await recoverExpiredLeases();
+      }
+      return runChannelOutboundPass();
+    },
+    (error) =>
+      logger.warn(
+        { err: formatError(error) },
+        "Channel outbound polling failed",
+      ),
+  ),
+);
 
 let starting = false;
 let shutdownRequested = false;
@@ -840,7 +845,7 @@ export function initializeChannelOutbound(): void {
     )
     .finally(() => {
       starting = false;
-      if (!shutdownRequested) poller.start(0);
+      if (!shutdownRequested) poller.start();
     });
 }
 

@@ -12,10 +12,10 @@ import {
 } from "./channel-spine-authority.service.js";
 import {
   CHANNEL_POLLERS,
-  ChannelPoller,
-  type ChannelPollResult,
+  registerChannelPoller,
   wakeChannelMessageDelivery,
 } from "./channel-poller.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
 import {
   type ChannelPollingCompany,
   dueChannelPollingCompanies,
@@ -51,7 +51,7 @@ interface AttachmentClaim {
 }
 
 export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
-  return (await runChannelAttachmentFetchPass()).processed;
+  return (await runChannelAttachmentFetchPass()).worked ? 1 : 0;
 }
 
 function fetchingProviders(authority: ChannelPollingCompany["authority"]) {
@@ -78,7 +78,7 @@ const attachmentDue = (schema: string, company: ChannelPollingCompany) =>
       AND account.archived_at IS NULL
       AND account.provider = ANY(${providerArray(fetchingProviders(company.authority))})`;
 
-async function runChannelAttachmentFetchPass(): Promise<ChannelPollResult> {
+async function runChannelAttachmentFetchPass(): Promise<TickResult> {
   // Workspaces without a fetching provider were skipped before any query;
   // the rest are probed together and only those with a fetch due are visited.
   const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
@@ -161,9 +161,9 @@ async function runChannelAttachmentFetchPass(): Promise<ChannelPollResult> {
     });
     if (!claim) continue;
     await fetchClaim(claim);
-    return { processed: 1 };
+    return { worked: true };
   }
-  return { processed: 0, nextDueInMs };
+  return { worked: false, nextDueMs: nextDueInMs };
 }
 
 async function fetchClaim(claim: AttachmentClaim): Promise<void> {
@@ -220,6 +220,7 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
           VALUES (${claim.companyId}::uuid, ${message.channel_account_id}::uuid,
             ${message.conversation_id}::uuid, ${claim.messageId}::uuid, 'realtime', NULL)
           ON CONFLICT DO NOTHING`.execute(trx);
+        wakeChannelMessageDelivery("realtime");
       }
       return true;
     });
@@ -290,15 +291,15 @@ async function downloadAttachment(claim: AttachmentClaim): Promise<{
   return downloadTelegramFile(token, claim.providerAttachmentId);
 }
 
-const poller = new ChannelPoller({
-  name: CHANNEL_POLLERS.attachmentFetch,
-  run: runChannelAttachmentFetchPass,
-  onError: (error) =>
+const poller = registerChannelPoller(
+  CHANNEL_POLLERS.attachmentFetch,
+  new DispatchPoller(runChannelAttachmentFetchPass, (error) =>
     logger.warn(
       { err: formatError(error) },
       "Channel attachment polling failed",
     ),
-});
+  ),
+);
 
 /** Persist only inert media types. Provider-declared HTML/SVG/script types are ignored. */
 export function storedContentType(
@@ -332,7 +333,7 @@ export function storedContentType(
 }
 
 export function initializeChannelAttachmentFetch(): void {
-  poller.start(0);
+  poller.start();
 }
 
 export async function shutdownChannelAttachmentFetch(): Promise<void> {

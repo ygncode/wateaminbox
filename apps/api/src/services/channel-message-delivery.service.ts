@@ -2,11 +2,8 @@ import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { sql, type Transaction } from "kysely";
 import { createLogger, formatError } from "../lib/logger.js";
 import { broadcastToUsers } from "../lib/realtime.js";
-import {
-  CHANNEL_POLLERS,
-  ChannelPoller,
-  type ChannelPollResult,
-} from "./channel-poller.js";
+import { CHANNEL_POLLERS, registerChannelPoller } from "./channel-poller.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
 import {
   resolveContactViewerIds,
   resolveConversationViewerIds,
@@ -196,7 +193,8 @@ async function deliver(
  */
 export async function runChannelMessageDeliveryLane(
   kind: ChannelDeliveryJob["kind"],
-): Promise<ChannelPollResult> {
+): Promise<TickResult> {
+  // Autocommit read, as message-delivery-outbox's tickLane does.
   const next = (
     await sql<{ due_in_ms: number | string | null }>`SELECT
         EXTRACT(EPOCH FROM (min(next_attempt_at) - statement_timestamp())) * 1000
@@ -204,10 +202,12 @@ export async function runChannelMessageDeliveryLane(
       FROM public.channel_message_delivery_outbox
       WHERE kind = ${kind}`.execute(db)
   ).rows[0]?.due_in_ms;
-  if (next === null || next === undefined) return { processed: 0 };
+  if (next === null || next === undefined)
+    return { worked: false, nextDueMs: null };
   const dueInMs = Number(next);
-  if (dueInMs > 0) return { processed: 0, nextDueInMs: dueInMs };
-  return { processed: await dispatchChannelMessageDelivery(kind) };
+  if (dueInMs > 0) return { worked: false, nextDueMs: dueInMs };
+  // A due job held by another replica is retried at the idle cadence.
+  return { worked: (await dispatchChannelMessageDelivery(kind)) > 0 };
 }
 
 const lanes = {
@@ -215,21 +215,23 @@ const lanes = {
   push: CHANNEL_POLLERS.deliveryPush,
 } as const;
 
-const pollers = (["realtime", "push"] as const).map(
-  (kind) =>
-    new ChannelPoller({
-      name: lanes[kind],
-      run: () => runChannelMessageDeliveryLane(kind),
-      onError: (error) =>
+// Independent lanes: a push provider timeout cannot stall realtime.
+const pollers = (["realtime", "push"] as const).map((kind) =>
+  registerChannelPoller(
+    lanes[kind],
+    new DispatchPoller(
+      () => runChannelMessageDeliveryLane(kind),
+      (error) =>
         logger.warn(
           { err: formatError(error), kind },
           "Channel delivery polling failed",
         ),
-    }),
+    ),
+  ),
 );
 
 export function initializeChannelMessageDelivery(): void {
-  for (const poller of pollers) poller.start(0);
+  for (const poller of pollers) poller.start();
 }
 
 export async function shutdownChannelMessageDelivery(): Promise<void> {

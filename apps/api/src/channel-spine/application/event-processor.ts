@@ -1405,6 +1405,8 @@ async function enqueueFanout(
         (${companyId}::uuid, ${channelAccountId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, ${kind}, NULL)
       ON CONFLICT DO NOTHING`.execute(trx);
   }
+  // Pre-commit wake; the lanes retry briefly until the row is visible.
+  for (const kind of kinds) wakeChannelMessageDelivery(kind);
 }
 
 async function recordApplicationFailure(
