@@ -27,7 +27,7 @@ export interface ChannelSpineWorkspaceAuthority {
 type AuthorityDatabase = Pick<Kysely<Database>, "selectFrom">;
 type FlagRow = Omit<ChannelSpineWorkspaceAuthority, "source">;
 
-interface StoredFlagRow {
+export interface StoredFlagRow {
   dual_write_enabled: boolean;
   dual_write_revision: string | null;
   neutral_reads_enabled: boolean;
@@ -41,6 +41,21 @@ interface StoredFlagRow {
   revision: string;
 }
 
+/** Columns a caller must select to build an authority with {@link parseChannelSpineWorkspaceAuthority}. */
+export const channelSpineAuthorityColumns = [
+  "dual_write_enabled",
+  "dual_write_revision",
+  "neutral_reads_enabled",
+  "neutral_read_revision",
+  "shadow_normalization_enabled",
+  "shadow_normalization_revision",
+  "write_authority",
+  "write_authority_revision",
+  "enabled_providers",
+  "provider_enable_revision",
+  "revision",
+] as const;
+
 /** Direct DB read on every decision: errors, missing rows, and invalid rows fail legacy/off. */
 export async function getChannelSpineWorkspaceAuthority(
   companyId: string,
@@ -50,24 +65,22 @@ export async function getChannelSpineWorkspaceAuthority(
   try {
     row = await database
       .selectFrom("channel_spine_workspace_flags")
-      .select([
-        "dual_write_enabled",
-        "dual_write_revision",
-        "neutral_reads_enabled",
-        "neutral_read_revision",
-        "shadow_normalization_enabled",
-        "shadow_normalization_revision",
-        "write_authority",
-        "write_authority_revision",
-        "enabled_providers",
-        "provider_enable_revision",
-        "revision",
-      ])
+      .select(channelSpineAuthorityColumns)
       .where("company_id", "=", companyId)
       .executeTakeFirst();
   } catch {
     return legacyAuthority("unavailable");
   }
+  return parseChannelSpineWorkspaceAuthority(row);
+}
+
+/**
+ * Validate a stored flag row exactly as {@link getChannelSpineWorkspaceAuthority}
+ * does. A missing or invalid row fails legacy/off.
+ */
+export function parseChannelSpineWorkspaceAuthority(
+  row: StoredFlagRow | undefined,
+): ChannelSpineWorkspaceAuthority {
   if (!row) return legacyAuthority("absent");
   const candidate: FlagRow = {
     dualWriteEnabled: row.dual_write_enabled,

@@ -8,18 +8,42 @@ import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
-import { listChannelPollingCompanies } from "./channel-polling-companies.js";
+import { sql } from "kysely";
+import {
+  CHANNEL_POLLERS,
+  ChannelPoller,
+  type ChannelPollResult,
+} from "./channel-poller.js";
+import {
+  type ChannelPollingCompany,
+  dueChannelPollingCompanies,
+  providerArray,
+  tenantTable,
+} from "./channel-polling-companies.js";
 import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
 import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("ChannelEventRetry");
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-let stopping = false;
 
 export async function dispatchNextChannelEventRetry(): Promise<number> {
-  const companies = await listChannelPollingCompanies();
+  return (await runChannelEventRetryPass()).processed;
+}
+
+/** Earliest pending event per workspace, from the inbox due index. */
+const eventRetryDue = (schema: string, company: ChannelPollingCompany) =>
+  sql`SELECT min(next_attempt_at) FROM ${tenantTable(schema, "channel_event_inbox")}
+    WHERE status = 'pending'
+      AND external_event_scope = ANY(${providerArray(company.authority.enabledProviders)})`;
+
+async function runChannelEventRetryPass(): Promise<ChannelPollResult> {
+  // One probe for every workspace; only those with an event due are visited.
+  const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
+    () => true,
+    eventRetryDue,
+    new Date(),
+  );
   for (const company of companies) {
+    // Read fresh: the candidate list is not an authorization gate.
     const authority = await getChannelSpineWorkspaceAuthority(company.id);
     if (authority.writeAuthority !== "neutral") continue;
     const tenantDb = await getTenantConnection(company.id);
@@ -63,7 +87,7 @@ export async function dispatchNextChannelEventRetry(): Promise<number> {
         .where("external_event_scope", "=", row.external_event_scope)
         .where("external_event_id", "=", row.external_event_id)
         .execute();
-      return 1;
+      return { processed: 1 };
     }
     try {
       await applyNormalizedChannelEvent(tenantDb, event);
@@ -77,36 +101,25 @@ export async function dispatchNextChannelEventRetry(): Promise<number> {
         "Channel event remains queued for retry",
       );
     }
-    return 1;
+    return { processed: 1 };
   }
-  return 0;
+  return { processed: 0, nextDueInMs };
 }
 
-async function poll(): Promise<void> {
-  if (running || stopping) return;
-  running = true;
-  let processed = 0;
-  try {
-    processed = await dispatchNextChannelEventRetry();
-  } catch (error) {
+const poller = new ChannelPoller({
+  name: CHANNEL_POLLERS.eventRetry,
+  run: runChannelEventRetryPass,
+  onError: (error) =>
     logger.warn(
       { err: formatError(error) },
       "Channel event retry polling failed",
-    );
-  } finally {
-    running = false;
-    if (!stopping) timer = setTimeout(poll, processed ? 25 : 1_000);
-  }
-}
+    ),
+});
 
 export function initializeChannelEventRetry(): void {
-  stopping = false;
-  if (!timer && !running) timer = setTimeout(poll, 0);
+  poller.start(0);
 }
 
 export async function shutdownChannelEventRetry(): Promise<void> {
-  stopping = true;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  while (running) await new Promise((resolve) => setTimeout(resolve, 25));
+  await poller.stop();
 }

@@ -10,6 +10,11 @@ import {
 } from "@wateaminbox/shared";
 import type { Kysely, Transaction } from "kysely";
 import { sql } from "kysely";
+import {
+  wakeChannelAttachmentFetch,
+  wakeChannelEventRetry,
+  wakeChannelMessageDelivery,
+} from "../../services/channel-poller.js";
 import { openOrReopenCaseForInboundConversation } from "../../services/conversation-case.service.js";
 import {
   isSuppressionEnforced,
@@ -38,6 +43,28 @@ export class ChannelEventAccountMismatchError extends Error {}
  * work behind instead of losing the event with the domain transaction.
  */
 export async function applyNormalizedChannelEvent(
+  tenantDb: Kysely<TenantDatabase>,
+  event: NormalizedChannelEvent,
+): Promise<AppliedChannelEvent> {
+  let result: AppliedChannelEvent;
+  try {
+    result = await applyChannelEventOnce(tenantDb, event);
+  } catch (error) {
+    // An event left pending for retry: let the retry poller learn its time.
+    wakeChannelEventRetry();
+    throw error;
+  }
+  // Committed: what it queued (fanout, an attachment to fetch) is picked up
+  // now rather than on the pollers' next idle tick. Wakes are only an
+  // optimisation; the pollers find these rows without them.
+  if (result.outcome === "applied") {
+    wakeChannelMessageDelivery();
+    wakeChannelAttachmentFetch();
+  }
+  return result;
+}
+
+async function applyChannelEventOnce(
   tenantDb: Kysely<TenantDatabase>,
   event: NormalizedChannelEvent,
 ): Promise<AppliedChannelEvent> {

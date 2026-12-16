@@ -1,3 +1,7 @@
+import {
+  wakeChannelMessageDelivery,
+  wakeChannelOutbound,
+} from "../../../services/channel-poller.js";
 import { createHash } from "node:crypto";
 import {
   getContactDisplayName,
@@ -391,6 +395,9 @@ async function queueNeutralTextMessage(
       })
       .execute();
   });
+  // Committed: dispatch now instead of on the pollers' next idle tick.
+  wakeChannelOutbound();
+  wakeChannelMessageDelivery("realtime");
   return {
     messageId,
     contactId: contactId ?? conversationId,

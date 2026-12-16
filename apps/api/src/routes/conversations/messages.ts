@@ -1,3 +1,7 @@
+import {
+  wakeChannelMessageDelivery,
+  wakeChannelOutbound,
+} from "../../services/channel-poller.js";
 import { createHash } from "node:crypto";
 import {
   isChannel,
@@ -912,6 +916,9 @@ messageRoutes.post(
           })
           .execute();
       });
+      // Committed: dispatch now instead of on the pollers' next idle tick.
+      wakeChannelOutbound();
+      wakeChannelMessageDelivery("realtime");
       // Sending claims an unassigned conversation. Without telling the rest of
       // the team, their chat lists kept showing it unassigned until a reload,
       // which is how two people end up answering the same customer.

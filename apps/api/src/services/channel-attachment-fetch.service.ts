@@ -10,7 +10,18 @@ import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
-import { listChannelPollingCompanies } from "./channel-polling-companies.js";
+import {
+  CHANNEL_POLLERS,
+  ChannelPoller,
+  type ChannelPollResult,
+  wakeChannelMessageDelivery,
+} from "./channel-poller.js";
+import {
+  type ChannelPollingCompany,
+  dueChannelPollingCompanies,
+  providerArray,
+  tenantTable,
+} from "./channel-polling-companies.js";
 import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("ChannelAttachmentFetch");
@@ -24,9 +35,6 @@ const FETCHING_PROVIDERS: readonly ChannelProvider[] = [
   "telegram_bot",
   "external_gateway",
 ];
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-let stopping = false;
 
 interface AttachmentClaim {
   companyId: string;
@@ -43,8 +51,45 @@ interface AttachmentClaim {
 }
 
 export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
-  const companies = await listChannelPollingCompanies();
+  return (await runChannelAttachmentFetchPass()).processed;
+}
+
+function fetchingProviders(authority: ChannelPollingCompany["authority"]) {
+  return FETCHING_PROVIDERS.filter((provider) =>
+    isChannelProviderEnabled(authority, provider),
+  );
+}
+
+/**
+ * When each workspace next has an attachment to fetch: the claim's own
+ * conditions, with a held lease counted as becoming claimable when it expires.
+ * Answered from the partial `ma_fetch_due_idx`.
+ */
+const attachmentDue = (schema: string, company: ChannelPollingCompany) =>
+  sql`SELECT min(GREATEST(attachment.next_fetch_at,
+      CASE WHEN attachment.fetch_lease_token IS NULL THEN '-infinity'::timestamptz
+        ELSE attachment.fetch_lease_expires_at END))
+    FROM ${tenantTable(schema, "message_attachments")} AS attachment
+    JOIN ${tenantTable(schema, "messages")} AS message ON message.id = attachment.message_id
+    JOIN ${tenantTable(schema, "channel_accounts")} AS account
+      ON account.id = message.channel_account_id
+    WHERE attachment.status = 'pending'
+      AND attachment.provider_attachment_id IS NOT NULL
+      AND account.archived_at IS NULL
+      AND account.provider = ANY(${providerArray(fetchingProviders(company.authority))})`;
+
+async function runChannelAttachmentFetchPass(): Promise<ChannelPollResult> {
+  // Workspaces without a fetching provider were skipped before any query;
+  // the rest are probed together and only those with a fetch due are visited.
+  const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
+    (company) =>
+      company.authority.writeAuthority === "neutral" &&
+      fetchingProviders(company.authority).length > 0,
+    attachmentDue,
+    new Date(),
+  );
   for (const company of companies) {
+    // Read fresh: the candidate list is not an authorization gate.
     const authority = await getChannelSpineWorkspaceAuthority(company.id);
     if (authority.writeAuthority !== "neutral") continue;
     const providers = FETCHING_PROVIDERS.filter((provider) =>
@@ -116,9 +161,9 @@ export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
     });
     if (!claim) continue;
     await fetchClaim(claim);
-    return 1;
+    return { processed: 1 };
   }
-  return 0;
+  return { processed: 0, nextDueInMs };
 }
 
 async function fetchClaim(claim: AttachmentClaim): Promise<void> {
@@ -179,6 +224,7 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
       return true;
     });
     if (!stored) await deleteMedia(uploaded.key);
+    else wakeChannelMessageDelivery("realtime");
   } catch (error) {
     const permanent =
       // A gateway answers 410 for a file that can never be fetched and 413
@@ -244,22 +290,15 @@ async function downloadAttachment(claim: AttachmentClaim): Promise<{
   return downloadTelegramFile(token, claim.providerAttachmentId);
 }
 
-async function poll(): Promise<void> {
-  if (running || stopping) return;
-  running = true;
-  let processed = 0;
-  try {
-    processed = await dispatchNextChannelAttachmentFetch();
-  } catch (error) {
+const poller = new ChannelPoller({
+  name: CHANNEL_POLLERS.attachmentFetch,
+  run: runChannelAttachmentFetchPass,
+  onError: (error) =>
     logger.warn(
       { err: formatError(error) },
       "Channel attachment polling failed",
-    );
-  } finally {
-    running = false;
-    if (!stopping) timer = setTimeout(poll, processed ? 25 : 1_000);
-  }
-}
+    ),
+});
 
 /** Persist only inert media types. Provider-declared HTML/SVG/script types are ignored. */
 export function storedContentType(
@@ -293,13 +332,9 @@ export function storedContentType(
 }
 
 export function initializeChannelAttachmentFetch(): void {
-  stopping = false;
-  if (!timer && !running) timer = setTimeout(poll, 0);
+  poller.start(0);
 }
 
 export async function shutdownChannelAttachmentFetch(): Promise<void> {
-  stopping = true;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  while (running) await new Promise((resolve) => setTimeout(resolve, 25));
+  await poller.stop();
 }
