@@ -27,7 +27,7 @@ export async function dispatchNextChannelEventRetry(): Promise<number> {
 }
 
 /** Earliest pending event per workspace, from the inbox due index. */
-const eventRetryDue = (schema: string, company: ChannelPollingCompany) =>
+export const eventRetryDue = (schema: string, company: ChannelPollingCompany) =>
   sql`SELECT min(next_attempt_at) FROM ${tenantTable(schema, "channel_event_inbox")}
     WHERE status = 'pending'
       AND external_event_scope = ANY(${providerArray(company.authority.enabledProviders)})`;

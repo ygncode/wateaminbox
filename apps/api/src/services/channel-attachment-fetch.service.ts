@@ -65,7 +65,7 @@ function fetchingProviders(authority: ChannelPollingCompany["authority"]) {
  * conditions, with a held lease counted as becoming claimable when it expires.
  * Answered from the partial `ma_fetch_due_idx`.
  */
-const attachmentDue = (schema: string, company: ChannelPollingCompany) =>
+export const attachmentDue = (schema: string, company: ChannelPollingCompany) =>
   sql`SELECT min(GREATEST(attachment.next_fetch_at,
       CASE WHEN attachment.fetch_lease_token IS NULL THEN '-infinity'::timestamptz
         ELSE attachment.fetch_lease_expires_at END))
