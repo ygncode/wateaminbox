@@ -36,7 +36,7 @@ const integrationTest =
  */
 const WORKSPACES = 3;
 const userId = crypto.randomUUID();
-const ids = Array.from({ length: WORKSPACES }, () =>
+const ids: string[] = Array.from({ length: WORKSPACES }, () =>
   crypto.randomUUID(),
 ).sort();
 let ready = false;
@@ -171,7 +171,7 @@ describe("channel pollers while idle", () => {
       expect(cached).toHaveLength(0);
 
       // A missing schema is "not ready" (not an error) and is never cached.
-      const missing = crypto.randomUUID();
+      const missing: string = crypto.randomUUID();
       const notReady = await countQueries(async () => {
         expect(
           await isChannelSpineTenantReady(
@@ -260,7 +260,7 @@ describe("channel pollers while idle", () => {
       };
       await insert(due, new Date(reference.getTime() - 1_000));
       await insert(future, new Date(reference.getTime() + 60_000));
-      const missing = crypto.randomUUID();
+      const missing: string = crypto.randomUUID();
       try {
         const probe = await probeTenantQueueDue(
           [empty, due, future, missing],
