@@ -604,6 +604,19 @@ replica. Validate them against PostgreSQL `max_connections` and measured pool
 waits before increasing replicas. HAProxy reserves ten Docker-DNS server slots,
 matching the application validation ceiling.
 
+Both API pools keep idle connections for `DB_POOL_IDLE_TIMEOUT_MS` (default
+`300000`, 5 minutes; `0` never closes an idle connection; maximum `3600000`)
+and retire every connection once it is older than
+`DB_POOL_MAX_LIFETIME_SECONDS` (default `3600`; `0` removes the cap; maximum
+`86400`). With one schema per tenant, a new PostgreSQL backend has to rebuild
+its relation and catalog caches for every tenant table the background pollers
+touch. node-postgres's own 10-second idle timeout recycled API connections
+every few minutes and paid that cost again each time. Warm pools hold up to
+the pool maxima open while the API is idle, so budget the formula above at
+its full value: with the supplied values that is 15 connections per replica.
+The lifetime cap bounds per-backend cache memory and spreads reconnects over
+time.
+
 Introduce this topology in two deployments: first deploy the PostgreSQL limiter
 and router with `API_REPLICA_COUNT=1`; after readiness, rate-limit, outbox, and
 pool metrics are stable, set the count to two and deploy again. Docker Compose
