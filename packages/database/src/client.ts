@@ -1506,7 +1506,9 @@ export function configuredPoolSetting(
 /** Pool recycling for the API's long-lived pools, from the environment. */
 export function configuredPoolRecycling(
   source: Record<string, string | undefined> = process.env,
-): Required<DatabasePoolOptions> {
+): Required<
+  Pick<DatabasePoolOptions, "idleTimeoutMillis" | "maxLifetimeSeconds">
+> {
   return {
     idleTimeoutMillis: configuredPoolSetting(
       "DB_POOL_IDLE_TIMEOUT_MS",
@@ -1525,8 +1527,8 @@ export function configuredPoolRecycling(
 
 // Default database instance using environment variables. This pool is per API
 // replica, so production supplies a deliberately bounded value. Connections
-// stay warm between idle polls (see DatabasePoolOptions); scripts that import
-// it end with db.destroy() or process.exit().
+// stay warm between idle polls (see DatabasePoolOptions); allowExitOnIdle lets
+// a script that imports it exit once its work is done, without db.destroy().
 export const db = createDatabase(
   process.env.DATABASE_URL || "",
   configuredPublicPoolMax(process.env.PUBLIC_DB_POOL_MAX),

@@ -614,6 +614,17 @@ touch. node-postgres's own 10-second idle timeout recycled API connections
 every few minutes and paid that cost again each time. Warm pools hold up to
 the pool maxima open while the API is idle, so budget the formula above at
 its full value: with the supplied values that is 15 connections per replica.
+
+Idle background loops poll less often than they used to. The dispatch loops
+(command, message-delivery and channel outboxes, channel event retry,
+attachment fetch and delivery lanes) back off from 1 s to
+`OUTBOX_IDLE_POLL_MAX_MS` (default `5000`; plain digits, clamped to
+`1000`..`60000`) and are woken in-process when this replica queues work. The
+history barrier drain idles at `HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS`
+(default `10000`; plain digits in `1000`..`600000`, otherwise the default).
+Work queued by another replica or process is picked up within these ceilings;
+expired channel outbound leases are still recovered every 30 s. Set both to
+`1000` to restore the previous fixed 1 s cadence.
 The lifetime cap bounds per-backend cache memory and spreads reconnects over
 time. Both pools set node-postgres `allowExitOnIdle`, so a one-off script
 that imports them exits as soon as its work is done instead of waiting for

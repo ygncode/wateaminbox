@@ -5,12 +5,15 @@ import {
   type ChannelGateway,
   channelGateways,
 } from "../channel-spine/providers/external-gateway/gateways.js";
+import { runAbandonedPairingSessionsCycle } from "./abandoned-pairing-session.service.js";
+import { storeChannelCredential } from "./channel-credential.service.js";
 import { dispatchNextEndpointAvatar } from "./channel-endpoint-avatar.service.js";
 import { runConnectionEmailAlertsCycle } from "./connection-email-alerts.service.js";
 import { runConnectionPurgeCleanupCycle } from "./connection-purge-cleanup.service.js";
 import { runCleanupCycle } from "./message-cleanup.service.js";
 import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { dispatchDueScheduledMessages } from "./scheduled-message.service.js";
+import { runTelegramWebhookWatchCycle } from "./telegram-webhook-watch.service.js";
 import {
   createTenantSchema,
   dropTenantSchema,
@@ -353,6 +356,190 @@ integration(
         { message_id: "live", media_download_status: "downloading" },
       ]);
     });
+  },
+  30_000,
+);
+
+integration(
+  "abandoned pairing cycle: the pre-filter admits a stale attempt and the sweep closes it",
+  async () => {
+    await fixture(async (companyId) => {
+      const tenantDb = getTenantConnection(companyId);
+      const userId = crypto.randomUUID();
+      await db
+        .insertInto("users")
+        .values({
+          id: userId,
+          email: `pairing-cycle-${userId}@example.com`,
+          password_hash: "test-only",
+        })
+        .execute();
+      try {
+        const longAgo = new Date(Date.now() - 2 * 60 * 60_000);
+        const seed = async (updatedAt: Date) => {
+          const connectionId = crypto.randomUUID();
+          const sessionId = crypto.randomUUID();
+          await tenantDb
+            .insertInto("whatsapp_connections")
+            .values({
+              id: connectionId,
+              status: "pending",
+              connected_by: userId,
+            })
+            .execute();
+          await tenantDb
+            .insertInto("whatsapp_connection_sessions")
+            .values({
+              id: sessionId,
+              whatsapp_connection_id: connectionId,
+              status: "pending",
+              created_by: userId,
+              started_at: longAgo,
+              connected_at: null,
+              updated_at: updatedAt,
+            })
+            .execute();
+          return sessionId;
+        };
+        const ended = async (id: string) =>
+          (
+            await tenantDb
+              .selectFrom("whatsapp_connection_sessions")
+              .select("ended_at")
+              .where("id", "=", id)
+              .executeTakeFirstOrThrow()
+          ).ended_at !== null;
+
+        // Only a recent attempt: the pre-filter skips the workspace.
+        const recent = await seed(new Date());
+        expect(
+          (
+            await periodicSweepCandidates(
+              [{ id: companyId }],
+              (id) => sql<boolean>`EXISTS (
+            SELECT 1 FROM ${sql.table(`${getSchemaName(id)}.whatsapp_connection_sessions`)}
+            WHERE ended_at IS NULL AND status <> 'connected'
+              AND updated_at < now() - ${15 * 60_000} * interval '1 millisecond')`,
+            )
+          ).map(({ id }) => id),
+        ).toEqual([]);
+        await runAbandonedPairingSessionsCycle();
+        expect(await ended(recent)).toBe(false);
+
+        // A stale attempt is admitted and closed by the real cycle.
+        const stale = await seed(longAgo);
+        await runAbandonedPairingSessionsCycle();
+        expect(await ended(stale)).toBe(true);
+        expect(await ended(recent)).toBe(false);
+      } finally {
+        await db.deleteFrom("users").where("id", "=", userId).execute();
+      }
+    });
+  },
+  30_000,
+);
+
+integration(
+  "telegram webhook cycle: only workspaces with a connected bot are checked, and a takeover is flagged",
+  async () => {
+    // The flag audit row references the user and goes with the workspace, so
+    // the user is removed only after the fixture has deleted the workspace.
+    const userId = crypto.randomUUID();
+    await db
+      .insertInto("users")
+      .values({
+        id: userId,
+        email: `webhook-cycle-${userId}@example.com`,
+        password_hash: "test-only",
+      })
+      .execute();
+    try {
+      await fixture(async (companyId) => {
+        const tenantDb = getTenantConnection(companyId);
+        await db
+          .insertInto("channel_spine_workspace_flags")
+          .values({
+            company_id: companyId,
+            write_authority: "neutral",
+            write_authority_revision: "test",
+            enabled_providers: sql<string[]>`ARRAY['telegram_bot']::text[]`,
+            provider_enable_revision: "test",
+            revision: "1",
+            created_by: userId,
+            updated_by: userId,
+          })
+          .execute();
+        const realFetch = globalThis.fetch;
+        let telegramCalls = 0;
+        globalThis.fetch = (async (
+          input: RequestInfo | URL,
+          init?: RequestInit,
+        ) => {
+          const target = String(input instanceof Request ? input.url : input);
+          if (!target.startsWith("https://api.telegram.org/"))
+            return realFetch(input, init);
+          telegramCalls++;
+          return Response.json({
+            ok: true,
+            result: {
+              url: "https://elsewhere.example/hook",
+              pending_update_count: 0,
+            },
+          });
+        }) as typeof fetch;
+        try {
+          // No bot yet: the pre-filter skips the workspace; Telegram is not asked.
+          await runTelegramWebhookWatchCycle();
+          expect(telegramCalls).toBe(0);
+
+          const accountId = crypto.randomUUID();
+          await tenantDb
+            .insertInto("channel_accounts")
+            .values({
+              id: accountId,
+              channel: "telegram",
+              provider: "telegram_bot",
+              display_name: "Cycle bot",
+              external_account_id: "7654321",
+              external_scope_id: "telegram-bot",
+              status: "connected",
+              connected_at: new Date(),
+            })
+            .execute();
+          await storeChannelCredential(
+            tenantDb,
+            companyId,
+            accountId,
+            "telegram_bot_token",
+            `7654321:${"C".repeat(35)}`,
+          );
+          await runTelegramWebhookWatchCycle();
+          expect(telegramCalls).toBeGreaterThanOrEqual(1);
+          const account = await tenantDb
+            .selectFrom("channel_accounts")
+            .select(["status", "provider_status"])
+            .where("id", "=", accountId)
+            .executeTakeFirstOrThrow();
+          expect(account).toEqual({
+            status: "error",
+            provider_status: "webhook_taken_over",
+          });
+
+          // Flagged (no longer connected): the next cycle skips it again.
+          const before = telegramCalls;
+          await runTelegramWebhookWatchCycle();
+          expect(telegramCalls).toBe(before);
+        } finally {
+          globalThis.fetch = realFetch;
+          await db
+            .deleteFrom("channel_spine_workspace_flags")
+            .where("company_id", "=", companyId)
+            .execute();
+        }
+      });
+    } finally {
+      await db.deleteFrom("users").where("id", "=", userId).execute();
+    }
   },
   30_000,
 );

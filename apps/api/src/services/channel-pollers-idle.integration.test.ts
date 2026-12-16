@@ -17,10 +17,7 @@ import {
   probeTenantQueueDue,
   tenantTable,
 } from "./channel-polling-companies.js";
-import {
-  forgetChannelSpineTenantReadiness,
-  isChannelSpineTenantReady,
-} from "./channel-spine-readiness.service.js";
+import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
 import {
   clearTenantConnection,
   createTenantSchema,
@@ -156,49 +153,26 @@ describe("channel pollers while idle", () => {
   );
 
   integrationTest(
-    "readiness caches a positive answer only, and forgets it on demand",
+    "readiness is one catalog statement per call and is never cached",
     async () => {
       const id = ids[1]!;
       const tenantDb = getTenantConnection(id);
-      forgetChannelSpineTenantReadiness(id);
-      const first = await countQueries(() =>
-        isChannelSpineTenantReady(tenantDb, id),
-      );
-      expect(first).toHaveLength(1);
-      const cached = await countQueries(async () => {
+      const twice = await countQueries(async () => {
+        expect(await isChannelSpineTenantReady(tenantDb, id)).toBe(true);
         expect(await isChannelSpineTenantReady(tenantDb, id)).toBe(true);
       });
-      expect(cached).toHaveLength(0);
+      expect(twice).toHaveLength(2);
 
-      // A missing schema is "not ready" (not an error) and is never cached.
+      // A missing schema is "not ready" (not an error).
       const missing: string = crypto.randomUUID();
-      const notReady = await countQueries(async () => {
-        expect(
-          await isChannelSpineTenantReady(
-            getTenantConnection(missing),
-            missing,
-          ),
-        ).toBe(false);
-        expect(
-          await isChannelSpineTenantReady(
-            getTenantConnection(missing),
-            missing,
-          ),
-        ).toBe(false);
-      });
-      expect(notReady).toHaveLength(2);
-
-      // Dropping the schema's connection handle forgets the cached answer.
-      await clearTenantConnection(id);
-      const after = await countQueries(() =>
-        isChannelSpineTenantReady(getTenantConnection(id), id),
-      );
-      expect(after).toHaveLength(1);
+      expect(
+        await isChannelSpineTenantReady(getTenantConnection(missing), missing),
+      ).toBe(false);
     },
   );
 
   integrationTest(
-    "readiness turns false once an index is gone and the cache is forgotten",
+    "readiness turns false as soon as an index is gone",
     async () => {
       const id = ids[2]!;
       const schema = getTenantSchemaName(id);
@@ -207,7 +181,6 @@ describe("channel pollers while idle", () => {
       );
       await sql.raw(`DROP INDEX "${schema}"."ma_fetch_due_idx"`).execute(db);
       try {
-        forgetChannelSpineTenantReadiness(id);
         expect(
           await isChannelSpineTenantReady(getTenantConnection(id), id),
         ).toBe(false);

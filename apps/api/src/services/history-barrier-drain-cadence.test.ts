@@ -114,6 +114,20 @@ describe("history barrier drain cadence", () => {
     expect(getHistoryBarrierDrainIdleIntervalMs()).toBe(1_000);
   });
 
+  test("idle interval accepts plain digits within 1 s..10 min only", () => {
+    expect(getHistoryBarrierDrainIdleIntervalMs("")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("10000ms")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("1e4")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs(" 5000")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("-5000")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("999")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("600000")).toBe(600_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("600001")).toBe(10_000);
+    // Past setTimeout's 32-bit limit a timer would fire after 1 ms.
+    expect(getHistoryBarrierDrainIdleIntervalMs("2147483648")).toBe(10_000);
+    expect(getHistoryBarrierDrainIdleIntervalMs("30000")).toBe(30_000);
+  });
+
   test("drain reports whether it found a ready marker", async () => {
     const applied: unknown[] = [];
     state.nextRows = [];

@@ -444,12 +444,13 @@ async function dispatchReadyWorkspaces(): Promise<
       logger.error({ err: formatError(error) }, "Workspace dispatch failed");
     }
   }
-  const recoveryDueMs = Math.max(0, recoveryNotBefore - performance.now());
   return {
     processed,
     worked: processed > 0,
-    nextDueMs:
-      nextDueMs === null ? recoveryDueMs : Math.min(nextDueMs, recoveryDueMs),
+    nextDueMs,
+    // The recovery scan's own timer: caps the sleep without claiming that a
+    // committed row is waiting.
+    nextCheckMs: Math.max(0, recoveryNotBefore - performance.now()),
   };
 }
 

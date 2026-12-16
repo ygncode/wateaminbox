@@ -7,7 +7,6 @@ import {
 import { Kysely, PostgresDialect, sql } from "kysely";
 import { Pool as PgPool } from "pg";
 import { env } from "../lib/env.js";
-import { forgetChannelSpineTenantReadiness } from "./channel-spine-readiness.service.js";
 
 export type TenantDatabase = TenantDatabaseType;
 
@@ -48,13 +47,10 @@ export function getTenantConnection(companyId: string): Kysely<TenantDatabase> {
 export async function clearTenantConnection(companyId: string): Promise<void> {
   // Do not destroy schema-scoped handles: they share the process-wide pool.
   tenantConnections.delete(companyId);
-  // A schema dropped, purged or recreated must earn "ready" again.
-  forgetChannelSpineTenantReadiness(companyId);
 }
 
 export async function clearAllTenantConnections(): Promise<void> {
   tenantConnections.clear();
-  forgetChannelSpineTenantReadiness();
 }
 
 export async function shutdownTenantConnections(): Promise<void> {

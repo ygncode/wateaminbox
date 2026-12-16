@@ -192,7 +192,7 @@ export async function dispatchNextChannelOutbound(): Promise<number> {
  * `(status, next_attempt_at, created_at)` due index; the claim below still
  * decides whether a due intent can be sent.
  */
-const outboundDue = (schema: string, company: ChannelPollingCompany) =>
+export const outboundDue = (schema: string, company: ChannelPollingCompany) =>
   sql`SELECT min(next_attempt_at) FROM ${tenantTable(schema, "outbound_message_intents")}
     WHERE status = 'pending' AND EXISTS (
       SELECT 1 FROM ${tenantTable(schema, "channel_accounts")} AS account
@@ -727,7 +727,7 @@ async function markSendOutcomeUnknown(
  * stops inside the lease leaves the intent dispatching with a lease that has
  * not expired yet, which a startup-only sweep would never see again.
  */
-async function recoverExpiredLeases(): Promise<void> {
+export async function recoverExpiredLeases(): Promise<void> {
   const active = await db
     .selectFrom("companies")
     .select("id")
@@ -806,7 +806,7 @@ async function recoverExpiredLeases(): Promise<void> {
 const LEASE_PROBE_SLACK_MS = 1_000;
 
 /** Earliest lease expiry among dispatching intents, per workspace. */
-const leaseDue = (schema: string) =>
+export const leaseDue = (schema: string) =>
   sql`SELECT min(lease_expires_at) FROM ${tenantTable(schema, "outbound_message_intents")}
     WHERE status = 'dispatching'`;
 
@@ -818,7 +818,13 @@ const poller = registerChannelPoller(
         lastLeaseRecoveryAt = Date.now();
         await recoverExpiredLeases();
       }
-      return runChannelOutboundPass();
+      const result = await runChannelOutboundPass();
+      // Never sleep past the next lease recovery, whatever the idle ceiling:
+      // expired leases are recovered every 30 s, as before.
+      return {
+        ...result,
+        nextCheckMs: Math.max(0, lastLeaseRecoveryAt + LEASE_MS - Date.now()),
+      };
     },
     (error) =>
       logger.warn(
@@ -828,15 +834,14 @@ const poller = registerChannelPoller(
   ),
 );
 
-let starting = false;
+let startup: Promise<void> | null = null;
 let shutdownRequested = false;
 
 export function initializeChannelOutbound(): void {
   shutdownRequested = false;
-  if (starting) return;
-  starting = true;
+  if (startup) return;
   lastLeaseRecoveryAt = Date.now();
-  void recoverExpiredLeases()
+  startup = recoverExpiredLeases()
     .catch((error) =>
       logger.warn(
         { err: formatError(error) },
@@ -844,12 +849,15 @@ export function initializeChannelOutbound(): void {
       ),
     )
     .finally(() => {
-      starting = false;
+      startup = null;
       if (!shutdownRequested) poller.start();
     });
 }
 
 export async function shutdownChannelOutbound(): Promise<void> {
   shutdownRequested = true;
+  // Startup lease recovery may still be querying; let it finish before the
+  // caller tears down the pools it uses.
+  await startup;
   await poller.stop();
 }

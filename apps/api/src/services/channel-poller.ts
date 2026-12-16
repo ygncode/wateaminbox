@@ -27,6 +27,19 @@ export function registerChannelPoller(
   return poller;
 }
 
+/**
+ * Save the registry; the returned function puts it back exactly. Tests that
+ * register stand-in pollers restore the real ones with it, so later tests in
+ * the same process do not route wakes to stopped stand-ins.
+ */
+export function snapshotChannelPollers(): () => void {
+  const saved = new Map(pollers);
+  return () => {
+    pollers.clear();
+    for (const [name, poller] of saved) pollers.set(name, poller);
+  };
+}
+
 /** Wake a registered poller. Unknown, unstarted or stopped pollers ignore it. */
 export function wakeChannelPoller(name: string): void {
   pollers.get(name)?.wake();
