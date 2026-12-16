@@ -259,6 +259,22 @@ export const env = {
 
   // Database pooling
   TENANT_DB_POOL_MAX: getEnvSafePositiveInteger("TENANT_DB_POOL_MAX", 20, 50),
+  // Connection recycling for the public and tenant pools. A fresh PostgreSQL
+  // backend rebuilds its catalog caches for every tenant table it touches, so
+  // idle connections are kept for 5 minutes (node-postgres defaults to 10 s)
+  // and every connection is retired after at most an hour. Idle timeout 0
+  // keeps idle connections open; lifetime 0 removes the cap. The public pool
+  // in @wateaminbox/database reads the same variables with the same bounds.
+  DB_POOL_IDLE_TIMEOUT_MS: getEnvSafeNonNegativeInteger(
+    "DB_POOL_IDLE_TIMEOUT_MS",
+    300_000,
+    3_600_000,
+  ),
+  DB_POOL_MAX_LIFETIME_SECONDS: getEnvSafeNonNegativeInteger(
+    "DB_POOL_MAX_LIFETIME_SECONDS",
+    3_600,
+    86_400,
+  ),
 
   // Realtime fan-out. Workspace membership is cached between conversation
   // events and invalidated on every company_members write, so a revocation
@@ -756,6 +772,16 @@ export function validateProductionEnv(config: Env = env): void {
     throw new Error(
       "API database pool limits must be integers between 1 and 50",
     );
+  }
+  if (
+    !Number.isSafeInteger(config.DB_POOL_IDLE_TIMEOUT_MS) ||
+    config.DB_POOL_IDLE_TIMEOUT_MS < 0 ||
+    config.DB_POOL_IDLE_TIMEOUT_MS > 3_600_000 ||
+    !Number.isSafeInteger(config.DB_POOL_MAX_LIFETIME_SECONDS) ||
+    config.DB_POOL_MAX_LIFETIME_SECONDS < 0 ||
+    config.DB_POOL_MAX_LIFETIME_SECONDS > 86_400
+  ) {
+    throw new Error("API database pool recycling settings are out of bounds");
   }
   if (
     !Number.isSafeInteger(config.RATE_LIMIT_MEMORY_MAX_ITEMS) ||

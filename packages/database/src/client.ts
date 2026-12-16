@@ -1340,11 +1340,82 @@ export interface NatsOutboxTable {
 // ============================================================================
 
 /**
+ * Connection recycling for a long-running process's pool.
+ *
+ * A new PostgreSQL backend has to rebuild its relation and catalog caches for
+ * every tenant table it touches, so with thousands of tenant tables a pool that
+ * drops idle connections quickly keeps paying that cost. Long-running
+ * processes keep connections warm; `maxLifetimeSeconds` still bounds how long
+ * any one backend (and its cache memory) lives.
+ *
+ * Omitted fields keep node-postgres defaults (10 s idle timeout, no lifetime
+ * limit), which suit short-lived scripts that exit when their work is done.
+ */
+export interface DatabasePoolOptions {
+  /** Close a connection idle this long. 0 keeps idle connections open. */
+  idleTimeoutMillis?: number;
+  /** Retire a connection this old once it is idle. 0 means no limit. */
+  maxLifetimeSeconds?: number;
+  /**
+   * Let the process exit while only idle pool connections remain. A long
+   * idle timeout would otherwise keep a short-lived script that imports the
+   * shared pool alive until its connections time out. Long-running servers
+   * are kept alive by their own listeners and timers.
+   */
+  allowExitOnIdle?: boolean;
+}
+
+/** API pools keep connections for five minutes of idleness. */
+export const DEFAULT_DB_POOL_IDLE_TIMEOUT_MS = 300_000;
+/** API pools recycle every backend after at most one hour. */
+export const DEFAULT_DB_POOL_MAX_LIFETIME_SECONDS = 3_600;
+/** Upper bounds keep a typo from pinning a connection for days. */
+export const MAX_DB_POOL_IDLE_TIMEOUT_MS = 3_600_000;
+export const MAX_DB_POOL_MAX_LIFETIME_SECONDS = 86_400;
+
+function poolRecyclingOptions(
+  options: DatabasePoolOptions,
+): DatabasePoolOptions {
+  const result: DatabasePoolOptions = {};
+  if (options.idleTimeoutMillis !== undefined) {
+    const value = options.idleTimeoutMillis;
+    if (
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > MAX_DB_POOL_IDLE_TIMEOUT_MS
+    ) {
+      throw new RangeError(
+        `Database pool idle timeout must be an integer between 0 and ${MAX_DB_POOL_IDLE_TIMEOUT_MS} ms`,
+      );
+    }
+    result.idleTimeoutMillis = value;
+  }
+  if (options.maxLifetimeSeconds !== undefined) {
+    const value = options.maxLifetimeSeconds;
+    if (
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > MAX_DB_POOL_MAX_LIFETIME_SECONDS
+    ) {
+      throw new RangeError(
+        `Database pool max lifetime must be an integer between 0 and ${MAX_DB_POOL_MAX_LIFETIME_SECONDS} seconds`,
+      );
+    }
+    result.maxLifetimeSeconds = value;
+  }
+  if (options.allowExitOnIdle !== undefined) {
+    result.allowExitOnIdle = options.allowExitOnIdle;
+  }
+  return result;
+}
+
+/**
  * Creates a Kysely database instance for the public schema
  */
 export function createDatabase(
   connectionString: string,
   maxConnections: number = 10,
+  options: DatabasePoolOptions = {},
 ): Kysely<Database> {
   if (
     !Number.isSafeInteger(maxConnections) ||
@@ -1357,6 +1428,7 @@ export function createDatabase(
     pool: new Pool({
       connectionString,
       max: maxConnections,
+      ...poolRecyclingOptions(options),
     }),
   });
 
@@ -1371,11 +1443,13 @@ export function createDatabase(
 export function createTenantDatabase(
   connectionString: string,
   schemaName: string,
+  options: DatabasePoolOptions = {},
 ): Kysely<TenantDatabase> {
   const dialect = new PostgresDialect({
     pool: new Pool({
       connectionString,
       max: 5,
+      ...poolRecyclingOptions(options),
     }),
   });
 
@@ -1407,9 +1481,54 @@ function configuredPublicPoolMax(value: string | undefined): number {
   return parsed;
 }
 
+/**
+ * Reads a pool recycling setting. Empty or unset falls back to the default;
+ * anything else must be a plain non-negative integer within `maxValue`.
+ */
+export function configuredPoolSetting(
+  name: string,
+  value: string | undefined,
+  defaultValue: number,
+  maxValue: number,
+): number {
+  if (value === undefined || value === "") return defaultValue;
+  const parsed = Number(value);
+  if (
+    !/^\d+$/.test(value) ||
+    !Number.isSafeInteger(parsed) ||
+    parsed > maxValue
+  ) {
+    throw new Error(`${name} must be an integer between 0 and ${maxValue}`);
+  }
+  return parsed;
+}
+
+/** Pool recycling for the API's long-lived pools, from the environment. */
+export function configuredPoolRecycling(
+  source: Record<string, string | undefined> = process.env,
+): Required<DatabasePoolOptions> {
+  return {
+    idleTimeoutMillis: configuredPoolSetting(
+      "DB_POOL_IDLE_TIMEOUT_MS",
+      source.DB_POOL_IDLE_TIMEOUT_MS,
+      DEFAULT_DB_POOL_IDLE_TIMEOUT_MS,
+      MAX_DB_POOL_IDLE_TIMEOUT_MS,
+    ),
+    maxLifetimeSeconds: configuredPoolSetting(
+      "DB_POOL_MAX_LIFETIME_SECONDS",
+      source.DB_POOL_MAX_LIFETIME_SECONDS,
+      DEFAULT_DB_POOL_MAX_LIFETIME_SECONDS,
+      MAX_DB_POOL_MAX_LIFETIME_SECONDS,
+    ),
+  };
+}
+
 // Default database instance using environment variables. This pool is per API
-// replica, so production supplies a deliberately bounded value.
+// replica, so production supplies a deliberately bounded value. Connections
+// stay warm between idle polls (see DatabasePoolOptions); scripts that import
+// it end with db.destroy() or process.exit().
 export const db = createDatabase(
   process.env.DATABASE_URL || "",
   configuredPublicPoolMax(process.env.PUBLIC_DB_POOL_MAX),
+  { ...configuredPoolRecycling(), allowExitOnIdle: true },
 );

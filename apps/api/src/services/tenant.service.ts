@@ -12,9 +12,15 @@ export type TenantDatabase = TenantDatabaseType;
 
 // Tenant handles share one bounded pool. withSchema() qualifies every table
 // reference, so connections never rely on mutable per-connection search_path.
+// Idle connections stay warm so polls across many tenant schemas do not keep
+// rebuilding a fresh backend's catalog caches; the lifetime cap recycles them.
 const tenantPool = new PgPool({
   connectionString: env.DATABASE_URL,
   max: env.TENANT_DB_POOL_MAX,
+  idleTimeoutMillis: env.DB_POOL_IDLE_TIMEOUT_MS,
+  maxLifetimeSeconds: env.DB_POOL_MAX_LIFETIME_SECONDS,
+  // Scripts import this module too; idle connections must not keep them alive.
+  allowExitOnIdle: true,
 });
 const baseTenantDb = new Kysely<TenantDatabase>({
   dialect: new PostgresDialect({ pool: tenantPool }),
