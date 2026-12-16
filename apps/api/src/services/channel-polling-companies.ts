@@ -1,5 +1,6 @@
 import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { type RawBuilder, sql } from "kysely";
+import { createLogger, formatError } from "../lib/logger.js";
 import {
   type ChannelSpineWorkspaceAuthority,
   channelSpineAuthorityColumns,
@@ -75,7 +76,7 @@ export async function listChannelPollingCompanies(): Promise<
  * The probe is a pre-filter. A row it reports may still be unclaimable (its
  * account offline, its lease held elsewhere) - the normal claim decides that.
  * If a batch fails, typically because one schema is missing a table, every
- * workspace in it is re-probed alone, and any workspace whose own probe fails
+ * workspace in it is re-probed alone (logged, at most once a minute), and any workspace whose own probe fails
  * is reported due (`-Infinity`) so its dispatcher runs exactly the path it
  * ran before this probe existed, including that path's error handling.
  */
@@ -91,7 +92,8 @@ export async function probeTenantQueueDue(
     try {
       for (const [id, due] of await probeBatch(batch, dueExpression, reference))
         result.set(id, due);
-    } catch {
+    } catch (error) {
+      warnBatchFallback(error, batch.length);
       for (const id of batch) {
         try {
           const single = await probeBatch([id], dueExpression, reference);
@@ -105,7 +107,35 @@ export async function probeTenantQueueDue(
   return result;
 }
 
-const PROBE_BATCH_SIZE = 100;
+/**
+ * Workspaces per probe statement. Each branch locks its queue tables and their
+ * indexes for the statement, so a large batch of multi-table probes can exceed
+ * PostgreSQL's default lock table (`max_locks_per_transaction = 64` per
+ * connection slot) on a self-hosted server. 50 keeps a three-table probe well
+ * inside it while still collapsing dozens of idle workspaces into one query.
+ */
+export const PROBE_BATCH_SIZE = 50;
+
+const logger = createLogger("ChannelPollingProbe");
+/** At most one fallback warning per interval, so an unhealthy workspace
+ * probed on every tick cannot flood the log. */
+const FALLBACK_WARN_INTERVAL_MS = 60_000;
+let lastFallbackWarnAt = Number.NEGATIVE_INFINITY;
+let suppressedFallbacks = 0;
+
+function warnBatchFallback(error: unknown, batchSize: number): void {
+  const now = performance.now();
+  if (now - lastFallbackWarnAt < FALLBACK_WARN_INTERVAL_MS) {
+    suppressedFallbacks++;
+    return;
+  }
+  lastFallbackWarnAt = now;
+  logger.warn(
+    { err: formatError(error), batchSize, suppressedFallbacks },
+    "Channel due probe batch failed; probing its workspaces one by one",
+  );
+  suppressedFallbacks = 0;
+}
 /** A workspace whose probe failed: always treated as due. */
 export const PROBE_FAILED = Number.NEGATIVE_INFINITY;
 

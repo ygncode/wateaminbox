@@ -89,76 +89,93 @@ async function runChannelAttachmentFetchPass(): Promise<TickResult> {
     new Date(),
   );
   for (const company of companies) {
-    // Read fresh: the candidate list is not an authorization gate.
-    const authority = await getChannelSpineWorkspaceAuthority(company.id);
-    if (authority.writeAuthority !== "neutral") continue;
-    const providers = FETCHING_PROVIDERS.filter((provider) =>
-      isChannelProviderEnabled(authority, provider),
-    );
-    if (providers.length === 0) continue;
-    const tenantDb = await getTenantConnection(company.id);
-    const claim = await tenantDb.transaction().execute(async (trx) => {
-      const row = await trx
-        .selectFrom("message_attachments as attachment")
-        .innerJoin("messages as message", "message.id", "attachment.message_id")
-        .innerJoin(
-          "channel_accounts as account",
-          "account.id",
-          "message.channel_account_id",
-        )
-        .select([
-          "attachment.id",
-          "attachment.message_id",
-          "attachment.provider_attachment_id",
-          "attachment.file_name",
-          "attachment.content_type",
-          "attachment.fetch_attempts",
-          "account.id as channel_account_id",
-          "account.channel as channel",
-          "account.provider as provider",
-        ])
-        .where("attachment.status", "=", "pending")
-        .where("attachment.provider_attachment_id", "is not", null)
-        .where("attachment.next_fetch_at", "<=", new Date())
-        .where((eb) =>
-          eb.or([
-            eb("attachment.fetch_lease_token", "is", null),
-            eb("attachment.fetch_lease_expires_at", "<", new Date()),
-          ]),
-        )
-        .where("account.provider", "in", providers)
-        .where("account.archived_at", "is", null)
-        .orderBy("attachment.next_fetch_at")
-        .orderBy("attachment.created_at")
-        .forUpdate("attachment")
-        .skipLocked()
-        .executeTakeFirst();
-      if (!row?.provider_attachment_id) return null;
-      const leaseToken = crypto.randomUUID();
-      await trx
-        .updateTable("message_attachments")
-        .set({
-          fetch_attempts: sql`fetch_attempts + 1`,
-          fetch_lease_token: leaseToken,
-          fetch_lease_expires_at: new Date(Date.now() + LEASE_MS),
-          updated_at: new Date(),
-        })
-        .where("id", "=", row.id)
-        .execute();
-      return {
-        companyId: company.id,
-        attachmentId: row.id,
-        messageId: row.message_id,
-        channelAccountId: row.channel_account_id,
-        channel: row.channel,
-        provider: row.provider,
-        providerAttachmentId: row.provider_attachment_id,
-        fileName: row.file_name,
-        contentType: row.content_type,
-        attempts: row.fetch_attempts + 1,
-        leaseToken,
-      } satisfies AttachmentClaim;
-    });
+    // Isolated per workspace, as in the outbound poller: the
+    // loop walks workspaces in id order, so one that throws (a missing or
+    // half-built schema reported due by a failed probe) would otherwise starve
+    // every workspace after it on every tick, with nothing logged against them.
+    let claim: AttachmentClaim | null;
+    try {
+      // Read fresh: the candidate list is not an authorization gate.
+      const authority = await getChannelSpineWorkspaceAuthority(company.id);
+      if (authority.writeAuthority !== "neutral") continue;
+      const providers = FETCHING_PROVIDERS.filter((provider) =>
+        isChannelProviderEnabled(authority, provider),
+      );
+      if (providers.length === 0) continue;
+      const tenantDb = await getTenantConnection(company.id);
+      claim = await tenantDb.transaction().execute(async (trx) => {
+        const row = await trx
+          .selectFrom("message_attachments as attachment")
+          .innerJoin(
+            "messages as message",
+            "message.id",
+            "attachment.message_id",
+          )
+          .innerJoin(
+            "channel_accounts as account",
+            "account.id",
+            "message.channel_account_id",
+          )
+          .select([
+            "attachment.id",
+            "attachment.message_id",
+            "attachment.provider_attachment_id",
+            "attachment.file_name",
+            "attachment.content_type",
+            "attachment.fetch_attempts",
+            "account.id as channel_account_id",
+            "account.channel as channel",
+            "account.provider as provider",
+          ])
+          .where("attachment.status", "=", "pending")
+          .where("attachment.provider_attachment_id", "is not", null)
+          .where("attachment.next_fetch_at", "<=", new Date())
+          .where((eb) =>
+            eb.or([
+              eb("attachment.fetch_lease_token", "is", null),
+              eb("attachment.fetch_lease_expires_at", "<", new Date()),
+            ]),
+          )
+          .where("account.provider", "in", providers)
+          .where("account.archived_at", "is", null)
+          .orderBy("attachment.next_fetch_at")
+          .orderBy("attachment.created_at")
+          .forUpdate("attachment")
+          .skipLocked()
+          .executeTakeFirst();
+        if (!row?.provider_attachment_id) return null;
+        const leaseToken = crypto.randomUUID();
+        await trx
+          .updateTable("message_attachments")
+          .set({
+            fetch_attempts: sql`fetch_attempts + 1`,
+            fetch_lease_token: leaseToken,
+            fetch_lease_expires_at: new Date(Date.now() + LEASE_MS),
+            updated_at: new Date(),
+          })
+          .where("id", "=", row.id)
+          .execute();
+        return {
+          companyId: company.id,
+          attachmentId: row.id,
+          messageId: row.message_id,
+          channelAccountId: row.channel_account_id,
+          channel: row.channel,
+          provider: row.provider,
+          providerAttachmentId: row.provider_attachment_id,
+          fileName: row.file_name,
+          contentType: row.content_type,
+          attempts: row.fetch_attempts + 1,
+          leaseToken,
+        } satisfies AttachmentClaim;
+      });
+    } catch (error) {
+      logger.warn(
+        { err: formatError(error), companyId: company.id },
+        "Channel attachment fetch skipped a workspace",
+      );
+      continue;
+    }
     if (!claim) continue;
     await fetchClaim(claim);
     return { worked: true };
@@ -180,7 +197,9 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
       claim.companyId,
       claim.fileName ?? downloaded.fileName ?? undefined,
     );
+    let queued = false;
     const stored = await tenantDb.transaction().execute(async (trx) => {
+      queued = false;
       const attachment = await trx
         .updateTable("message_attachments")
         .set({
@@ -220,12 +239,13 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
           VALUES (${claim.companyId}::uuid, ${message.channel_account_id}::uuid,
             ${message.conversation_id}::uuid, ${claim.messageId}::uuid, 'realtime', NULL)
           ON CONFLICT DO NOTHING`.execute(trx);
-        wakeChannelMessageDelivery("realtime");
+        queued = true;
       }
       return true;
     });
     if (!stored) await deleteMedia(uploaded.key);
-    else wakeChannelMessageDelivery("realtime");
+    // After commit, and only when a delivery row was queued.
+    else if (queued) wakeChannelMessageDelivery("realtime");
   } catch (error) {
     const permanent =
       // A gateway answers 410 for a file that can never be fetched and 413
