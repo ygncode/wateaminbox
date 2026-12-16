@@ -23,9 +23,9 @@ tuples PostgreSQL returned.
 - **Readiness** (`channel-spine-readiness.service.ts`). The namespace is
   resolved with `to_regnamespace()` and matched by OID, so lookups use
   `pg_class_relname_nsp_index` on both keys. A missing schema is "not ready".
-  A positive answer is cached in process for 5 min. Negative answers and errors
-  are never cached. `clearTenantConnection` (used by `dropTenantSchema` and the
-  test fixtures) and `clearAllTenantConnections` forget the entry.
+  The answer is not cached: idle passes no longer reach this check (the due
+  probe below skips idle workspaces), so a cache would save no idle work and
+  could go stale after an out-of-band index drop or on another replica.
 - **Candidates with authority** (`channel-polling-companies.ts`).
   `listChannelPollingCompanies` returns each neutral workspace's flag row,
   validated by the same `parseChannelSpineWorkspaceAuthority` that
