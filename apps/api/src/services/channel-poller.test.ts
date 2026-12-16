@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   CHANNEL_POLLERS,
   registerChannelPoller,
+  snapshotChannelPollers,
   wakeChannelAttachmentFetch,
   wakeChannelEventRetry,
   wakeChannelMessageDelivery,
@@ -32,6 +33,12 @@ function recorded() {
 }
 
 describe("channel poller wakes", () => {
+  let restore: () => void = () => {};
+  beforeEach(() => {
+    restore = snapshotChannelPollers();
+  });
+  afterEach(() => restore());
+
   test("each wake reaches only its own poller", async () => {
     const all = Object.values(CHANNEL_POLLERS).map((name) => {
       const entry = recorded();
@@ -73,6 +80,21 @@ describe("channel poller wakes", () => {
     const before = entry.delays.length;
     wakeChannelOutbound();
     expect(entry.delays).toHaveLength(before);
+  });
+
+  test("a snapshot restores the registry exactly", () => {
+    const original = recorded();
+    const standIn = recorded();
+    registerChannelPoller(CHANNEL_POLLERS.eventRetry, original.poller);
+    original.poller.start();
+    original.advance(10_000);
+    const put = snapshotChannelPollers();
+    registerChannelPoller(CHANNEL_POLLERS.eventRetry, standIn.poller);
+    registerChannelPoller("extra", standIn.poller);
+    put();
+    const before = original.delays.length;
+    wakeChannelEventRetry();
+    expect(original.delays.length).toBe(before + 1);
   });
 });
 

@@ -16,7 +16,9 @@
  *   usually run inside the caller's transaction, so the wake can fire before
  *   the row is committed (and the claim skips the locked row). Empty ticks
  *   after a wake therefore retry quickly (`WAKE_RETRY_DELAYS_MS`) before the
- *   normal 1 s → ceiling backoff resumes.
+ *   normal 1 s → ceiling backoff resumes. A tick that reports a positive
+ *   `nextDueMs` saw committed work that is just not due yet, so it ends the
+ *   burst at once.
  */
 
 export const BUSY_DELAY_MS = 25;
@@ -35,6 +37,15 @@ export function getIdlePollMaxMs(
   const parsed = Number(value);
   // Never poll faster than the historic 1 s interval when idle.
   return Math.min(HARD_MAX_IDLE_MS, Math.max(BASE_IDLE_DELAY_MS, parsed));
+}
+
+/**
+ * The tick saw a committed row that becomes due later. A wake's row might
+ * still be uncommitted only when the tick saw nothing at all.
+ */
+function hasCommittedFutureWork(result: TickResult): boolean {
+  const due = result.nextDueMs;
+  return typeof due === "number" && Number.isFinite(due) && due > 0;
 }
 
 export type TickResult = {
@@ -104,6 +115,9 @@ export class DispatchPoller {
     this.started = true;
     this.stopping = false;
     this.idle = 0;
+    // A poller stopped mid-burst starts clean.
+    this.wakeRetry = WAKE_RETRY_DELAYS_MS.length;
+    this.wakeRequested = false;
     this.schedule(0);
   }
 
@@ -162,12 +176,15 @@ export class DispatchPoller {
           this.schedule(WAKE_DELAY_MS);
         } else if (
           !result.worked &&
-          this.wakeRetry < WAKE_RETRY_DELAYS_MS.length
+          this.wakeRetry < WAKE_RETRY_DELAYS_MS.length &&
+          !hasCommittedFutureWork(result)
         ) {
           // Wait for the waking transaction to commit; idle stays at zero.
           this.schedule(WAKE_RETRY_DELAYS_MS[this.wakeRetry++]!);
         } else {
-          if (result.worked) this.wakeRetry = WAKE_RETRY_DELAYS_MS.length;
+          // Work found, or the queue holds committed work that is simply not
+          // due yet: the burst has nothing left to wait for.
+          this.wakeRetry = WAKE_RETRY_DELAYS_MS.length;
           const next = computeDelay(result, this.idle, this.maxIdleMs);
           this.idle = next.idle;
           this.schedule(next.delay);

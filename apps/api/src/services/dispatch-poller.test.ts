@@ -151,6 +151,74 @@ describe("DispatchPoller", () => {
     expect(ticks()).toBe(5 + 1 + WAKE_RETRY_DELAYS_MS.length + 1);
   });
 
+  test("a woken tick that sees committed future work ends the burst", async () => {
+    const { clock, poller, ticks } = setup([
+      { worked: false },
+      { worked: false, nextDueMs: 3_000 },
+    ]);
+    poller.start();
+    await clock.fire();
+    poller.wake();
+    expect(await clock.fire()).toBe(25);
+    // No rapid retries: the normal idle schedule resumes at once.
+    expect(clock.nextDelay()).toBe(1_000);
+    await clock.fire();
+    expect(clock.nextDelay()).toBe(2_000);
+    expect(ticks()).toBe(3);
+  });
+
+  test("a woken tick that sees nothing, or only overdue work, keeps the burst", async () => {
+    for (const seen of [
+      { worked: false },
+      { worked: false, nextDueMs: null },
+      { worked: false, nextDueMs: 0 },
+      { worked: false, nextDueMs: -50 },
+    ] satisfies TickResult[]) {
+      const { clock, poller } = setup([{ worked: false }, seen]);
+      poller.start();
+      await clock.fire();
+      poller.wake();
+      await clock.fire();
+      expect(clock.nextDelay()).toBe(WAKE_RETRY_DELAYS_MS[0]);
+      await poller.stop();
+    }
+  });
+
+  test("a future-work answer mid-burst stops the remaining retries", async () => {
+    const { clock, poller, ticks } = setup([
+      { worked: false },
+      { worked: false },
+      { worked: false },
+      { worked: false, nextDueMs: 10_000 },
+    ]);
+    poller.start();
+    await clock.fire();
+    poller.wake();
+    const delays = [];
+    for (let i = 0; i < 4; i++) delays.push(await clock.fire());
+    expect(delays).toEqual([
+      25,
+      WAKE_RETRY_DELAYS_MS[0],
+      WAKE_RETRY_DELAYS_MS[1],
+      1_000,
+    ]);
+    expect(ticks()).toBe(5);
+    expect(clock.nextDelay()).toBe(2_000);
+  });
+
+  test("restarting a poller stopped mid-burst does not resume the burst", async () => {
+    const { clock, poller } = setup();
+    poller.start();
+    await clock.fire();
+    poller.wake();
+    await clock.fire();
+    expect(clock.nextDelay()).toBe(WAKE_RETRY_DELAYS_MS[0]);
+    await poller.stop();
+    poller.start();
+    expect(await clock.fire()).toBe(0);
+    expect(clock.nextDelay()).toBe(1_000);
+  });
+
   test("a wake during a tick polls again right after it", async () => {
     const clock = fakeTimers();
     let release: () => void = () => {};
