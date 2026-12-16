@@ -34,15 +34,20 @@ tuples PostgreSQL returned.
   (`getChannelSpineWorkspaceAuthority`) right before claiming, and still checks
   readiness where it did before.
 - **One due probe per tick** (`probeTenantQueueDue`). The probe is a single
-  `UNION ALL` of one scalar `min(due)` subquery per workspace (batches of 100),
+  `UNION ALL` of one scalar `min(due)` subquery per workspace (batches of 50,
+  sized for PostgreSQL's default lock table),
   answered from each queue's due index. It returns empty, due now, or due in N
   ms. Only workspaces with something due run their normal per-workspace path,
   which is unchanged: authority, readiness, the locking claim, then dispatch.
-  If a workspace's probe fails (for example a missing table), that workspace is
-  reported due, so it runs and logs exactly as before. The probe applies the
-  claim's provider and archived-account filters, but not the account-online or
-  lease conditions. A due row that cannot be claimed therefore costs the old
-  per-workspace path only for that workspace. Outbound lease recovery is also
+  If a batch fails, its workspaces are re-probed one by one (warned at most
+  once a minute); a workspace whose own probe fails (for example a missing
+  table) is reported due, so it runs and logs exactly as before. Each probe is
+  a superset of its claim: outbound applies the provider filter but not the
+  archived-account, account-online or lease conditions; event retry applies
+  the provider filter; attachment fetch applies the provider and
+  archived-account filters and counts a held lease as due when it expires. A
+  due row that cannot be claimed therefore costs the old per-workspace path
+  only for that workspace. Outbound lease recovery is also
   probed: it touches only workspaces whose dispatching leases have expired.
 - **Backoff and wake.** All five loops run on the shared `DispatchPoller`
   (`dispatch-poller.ts`, from the outbox-dispatch piece):
@@ -58,8 +63,14 @@ tuples PostgreSQL returned.
   - Wakes also come from every insert into `channel_message_delivery_outbox`:
     `enqueueOutboundRealtimeFanout`, the event processor's `enqueueFanout`, and
     the attachment-fetch completion.
-  - After an applied event, the event processor wakes delivery and attachment
-    fetch. After a failed one, it wakes event retry.
+  - After an applied event commits, the event processor wakes only the queues
+    that received a row: a delivery lane for each delivery-outbox row it
+    inserted, attachment fetch for a pending attachment with a provider id.
+    A failed event is already rescheduled at least 5 s ahead, so it does not
+    wake event retry.
+  - A wake can fire before its row commits, so empty ticks right after one
+    retry quickly. A tick that sees committed work that is not yet due ends
+    that burst at once.
 
   Correctness never depends on a wake. Other replicas and processes are found by
   polling, at most 5 s late by default. Set `OUTBOX_IDLE_POLL_MAX_MS=1000` to
