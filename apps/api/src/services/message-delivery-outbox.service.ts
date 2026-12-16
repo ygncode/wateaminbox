@@ -1,6 +1,7 @@
 import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { sql, type Transaction } from "kysely";
 import { createLogger, formatError } from "../lib/logger.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
 import { lockActiveConnectionForEvent } from "./handlers/connection-event-guard.js";
 import { deliverIncomingMessage } from "./incoming-message-delivery.service.js";
 import type { TenantDatabase } from "./tenant.service.js";
@@ -41,6 +42,24 @@ export async function enqueueMessageDelivery(
         ${transition ? JSON.stringify(transition) : null}::jsonb)
       ON CONFLICT DO NOTHING`.execute(trx);
   }
+  // Optimisation only; polling stays authoritative (other replicas, retries).
+  wakeMessageDelivery(incoming ? ["realtime", "push"] : ["realtime"]);
+}
+
+/**
+ * Milliseconds until the lane's earliest job is due (<= 0: due now), or null
+ * when the lane is empty. One autocommit read: an idle lane no longer opens
+ * a transaction just to find nothing to lock.
+ */
+export async function getMessageDeliveryWaitMs(
+  kind: MessageDeliveryJob["kind"],
+): Promise<number | null> {
+  const wait = (
+    await sql<{ wait_ms: number | null }>`SELECT
+      EXTRACT(EPOCH FROM (min(next_attempt_at) - statement_timestamp())) * 1000 AS wait_ms
+    FROM public.message_delivery_outbox WHERE kind = ${kind}`.execute(db)
+  ).rows[0]?.wait_ms;
+  return wait === null || wait === undefined ? null : Number(wait);
 }
 
 /** Separate jobs prevent a push outage from replaying a completed realtime delivery. */
@@ -101,46 +120,48 @@ export async function dispatchMessageDelivery(
 }
 
 const logger = createLogger("MessageDeliveryOutbox");
+
+/** One lane tick: probe without a transaction, claim only when work is due. */
+async function tickLane(kind: MessageDeliveryJob["kind"]): Promise<TickResult> {
+  const waitMs = await getMessageDeliveryWaitMs(kind);
+  if (waitMs === null) return { worked: false, nextDueMs: null };
+  if (waitMs > 0) return { worked: false, nextDueMs: waitMs };
+  const processed = await dispatchMessageDelivery(deliverIncomingMessage, kind);
+  // A due job held by another replica is retried at the idle cadence.
+  return { worked: processed > 0 };
+}
+
 // Independent bounded lanes: a push provider timeout cannot stall realtime.
 const lanes = {
-  realtime: {
-    timer: null as ReturnType<typeof setTimeout> | null,
-    running: false,
-  },
-  push: { timer: null as ReturnType<typeof setTimeout> | null, running: false },
+  realtime: new DispatchPoller(
+    () => tickLane("realtime"),
+    (error) =>
+      logger.warn(
+        { err: formatError(error), kind: "realtime" },
+        "Message delivery polling failed",
+      ),
+  ),
+  push: new DispatchPoller(
+    () => tickLane("push"),
+    (error) =>
+      logger.warn(
+        { err: formatError(error), kind: "push" },
+        "Message delivery polling failed",
+      ),
+  ),
 };
-let stopping = false;
-async function poll(kind: MessageDeliveryJob["kind"]): Promise<void> {
-  const lane = lanes[kind];
-  if (lane.running || stopping) return;
-  lane.running = true;
-  let processed = 0;
-  try {
-    processed = await dispatchMessageDelivery(deliverIncomingMessage, kind);
-  } catch (error) {
-    logger.warn(
-      { err: formatError(error), kind },
-      "Message delivery polling failed",
-    );
-  } finally {
-    lane.running = false;
-    if (!stopping)
-      lane.timer = setTimeout(() => poll(kind), processed ? 25 : 1_000);
-  }
+
+/** Poll the given lanes soon; no-op unless they run in this process. */
+export function wakeMessageDelivery(
+  kinds: readonly MessageDeliveryJob["kind"][] = ["realtime", "push"],
+): void {
+  for (const kind of kinds) lanes[kind].wake();
 }
+
 export function initializeMessageDelivery(): void {
-  stopping = false;
-  for (const kind of ["realtime", "push"] as const) {
-    if (!lanes[kind].timer && !lanes[kind].running)
-      lanes[kind].timer = setTimeout(() => poll(kind), 0);
-  }
+  for (const lane of Object.values(lanes)) lane.start();
 }
+
 export async function shutdownMessageDelivery(): Promise<void> {
-  stopping = true;
-  for (const lane of Object.values(lanes)) {
-    if (lane.timer) clearTimeout(lane.timer);
-    lane.timer = null;
-  }
-  while (Object.values(lanes).some((lane) => lane.running))
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  await Promise.all(Object.values(lanes).map((lane) => lane.stop()));
 }
