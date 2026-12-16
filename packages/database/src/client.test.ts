@@ -27,6 +27,7 @@ describe("database pool configuration", () => {
     for (const options of [
       { idleTimeoutMillis: 300_000, maxLifetimeSeconds: 3_600 },
       { idleTimeoutMillis: 0, maxLifetimeSeconds: 0 },
+      { idleTimeoutMillis: 300_000, allowExitOnIdle: true },
     ]) {
       const database = createDatabase(
         "postgresql://unused.invalid/test",

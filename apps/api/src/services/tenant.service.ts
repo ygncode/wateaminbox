@@ -19,6 +19,8 @@ const tenantPool = new PgPool({
   max: env.TENANT_DB_POOL_MAX,
   idleTimeoutMillis: env.DB_POOL_IDLE_TIMEOUT_MS,
   maxLifetimeSeconds: env.DB_POOL_MAX_LIFETIME_SECONDS,
+  // Scripts import this module too; idle connections must not keep them alive.
+  allowExitOnIdle: true,
 });
 const baseTenantDb = new Kysely<TenantDatabase>({
   dialect: new PostgresDialect({ pool: tenantPool }),

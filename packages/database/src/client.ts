@@ -1356,6 +1356,13 @@ export interface DatabasePoolOptions {
   idleTimeoutMillis?: number;
   /** Retire a connection this old once it is idle. 0 means no limit. */
   maxLifetimeSeconds?: number;
+  /**
+   * Let the process exit while only idle pool connections remain. A long
+   * idle timeout would otherwise keep a short-lived script that imports the
+   * shared pool alive until its connections time out. Long-running servers
+   * are kept alive by their own listeners and timers.
+   */
+  allowExitOnIdle?: boolean;
 }
 
 /** API pools keep connections for five minutes of idleness. */
@@ -1395,6 +1402,9 @@ function poolRecyclingOptions(
       );
     }
     result.maxLifetimeSeconds = value;
+  }
+  if (options.allowExitOnIdle !== undefined) {
+    result.allowExitOnIdle = options.allowExitOnIdle;
   }
   return result;
 }
@@ -1520,5 +1530,5 @@ export function configuredPoolRecycling(
 export const db = createDatabase(
   process.env.DATABASE_URL || "",
   configuredPublicPoolMax(process.env.PUBLIC_DB_POOL_MAX),
-  configuredPoolRecycling(),
+  { ...configuredPoolRecycling(), allowExitOnIdle: true },
 );

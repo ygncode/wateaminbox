@@ -615,7 +615,9 @@ every few minutes and paid that cost again each time. Warm pools hold up to
 the pool maxima open while the API is idle, so budget the formula above at
 its full value: with the supplied values that is 15 connections per replica.
 The lifetime cap bounds per-backend cache memory and spreads reconnects over
-time.
+time. Both pools set node-postgres `allowExitOnIdle`, so a one-off script
+that imports them exits as soon as its work is done instead of waiting for
+idle connections to time out.
 
 Introduce this topology in two deployments: first deploy the PostgreSQL limiter
 and router with `API_REPLICA_COUNT=1`; after readiness, rate-limit, outbox, and
