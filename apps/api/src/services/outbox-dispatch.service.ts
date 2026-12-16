@@ -5,18 +5,59 @@ import { getSchemaName, getTenantConnection } from "./tenant.service.js";
 type Claim = { company_id: string; claim_token: string };
 
 export async function claimReadyWorkspace(): Promise<Claim | undefined> {
-  const result = await sql<Claim>`WITH candidate AS (
+  return (await claimReadyWorkspaceOrNextDue()).claim;
+}
+
+/**
+ * Claim one due workspace, or report how long until the earliest marker is due.
+ * One round trip: the hint branch only reads when nothing was claimed, and it
+ * is advisory (it shortens the idle poll sleep and never authorizes work).
+ */
+export async function claimReadyWorkspaceOrNextDue(): Promise<{
+  claim: Claim | undefined;
+  nextDueMs: number | null;
+}> {
+  const result = await sql<{
+    company_id: string | null;
+    claim_token: string | null;
+    next_due_ms: number | null;
+  }>`WITH candidate AS (
     SELECT r.company_id FROM public.outbox_dispatch_ready r
     JOIN public.companies c ON c.id = r.company_id AND c.status = 'active'
     WHERE r.due_at <= statement_timestamp()
       AND (r.claimed_until IS NULL OR r.claimed_until <= statement_timestamp())
     ORDER BY r.due_at, r.company_id
     FOR UPDATE OF r SKIP LOCKED LIMIT 1
-  ) UPDATE public.outbox_dispatch_ready r
+  ), claimed AS (
+    UPDATE public.outbox_dispatch_ready r
     SET claim_token = gen_random_uuid(), claimed_until = statement_timestamp() + interval '2 minutes'
     FROM candidate WHERE r.company_id = candidate.company_id
-    RETURNING r.company_id, r.claim_token`.execute(db);
-  return result.rows[0];
+    RETURNING r.company_id, r.claim_token
+  )
+  SELECT company_id, claim_token, NULL::float8 AS next_due_ms FROM claimed
+  UNION ALL
+  SELECT NULL, NULL, EXTRACT(EPOCH FROM (
+      min(GREATEST(r.due_at, COALESCE(r.claimed_until, r.due_at))) - statement_timestamp()
+    )) * 1000
+  FROM public.outbox_dispatch_ready r
+  JOIN public.companies c ON c.id = r.company_id AND c.status = 'active'
+  WHERE r.due_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM claimed)`.execute(
+    db,
+  );
+  const claimRow = result.rows.find((row) => row.company_id !== null);
+  if (claimRow?.company_id && claimRow.claim_token)
+    return {
+      claim: {
+        company_id: claimRow.company_id,
+        claim_token: claimRow.claim_token,
+      },
+      nextDueMs: 0,
+    };
+  const hint = result.rows[0]?.next_due_ms;
+  return {
+    claim: undefined,
+    nextDueMs: hint === null || hint === undefined ? null : Number(hint),
+  };
 }
 
 export async function finishWorkspaceDispatch(claim: Claim): Promise<void> {
@@ -58,15 +99,27 @@ export async function releaseWorkspaceDispatch(claim: Claim): Promise<void> {
   );
 }
 
-/** One bounded recovery page per minute globally, independent of replica count. */
-export async function recoverOutboxDispatch(): Promise<void> {
-  await db.transaction().execute(async (trx) => {
+/**
+ * One bounded recovery page per minute globally, independent of replica count.
+ * Resolves to the milliseconds until the page is next due (null if unknown),
+ * so the caller can skip the transaction until then instead of every tick.
+ */
+export async function recoverOutboxDispatch(): Promise<number | null> {
+  return db.transaction().execute(async (trx) => {
     const state = (
       await sql<{ cursor: string | null }>`SELECT cursor
       FROM public.outbox_dispatch_recovery WHERE id = 1 AND next_run_at <= statement_timestamp()
       FOR UPDATE SKIP LOCKED`.execute(trx)
     ).rows[0];
-    if (!state) return;
+    if (!state) {
+      // Not due, or another replica holds the page. Plain read, no lock.
+      const wait = (
+        await sql<{ wait_ms: number | null }>`SELECT
+          EXTRACT(EPOCH FROM (next_run_at - statement_timestamp())) * 1000 AS wait_ms
+        FROM public.outbox_dispatch_recovery WHERE id = 1`.execute(trx)
+      ).rows[0]?.wait_ms;
+      return wait === null || wait === undefined ? null : Number(wait);
+    }
     const companies = (
       await sql<{ id: string }>`SELECT id FROM public.companies
       WHERE status = 'active' AND (${state.cursor}::uuid IS NULL OR id > ${state.cursor}::uuid)
@@ -94,5 +147,8 @@ export async function recoverOutboxDispatch(): Promise<void> {
       next_run_at = statement_timestamp() + interval '1 minute' WHERE id = 1`.execute(
       trx,
     );
+    return RECOVERY_INTERVAL_MS;
   });
 }
+
+const RECOVERY_INTERVAL_MS = 60_000;
