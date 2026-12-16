@@ -8,6 +8,7 @@ import { channelGatewayFor } from "../channel-spine/providers/external-gateway/g
 import { createLogger, formatError } from "../lib/logger.js";
 import { uploadMedia } from "../lib/storage.js";
 import { readChannelCredential } from "./channel-credential.service.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("ChannelEndpointAvatar");
@@ -85,7 +86,12 @@ export async function dispatchNextEndpointAvatar(): Promise<number> {
     .where("status", "=", "active")
     .orderBy("id")
     .execute();
-  for (const company of companies) {
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (${staleEndpointQuery(companyId)}) OR EXISTS (${staleGroupQuery(companyId)})`,
+  );
+  for (const company of candidates) {
     const claim = await claimStaleEndpoint(company.id);
     if (claim) {
       await refresh(claim);
@@ -112,6 +118,23 @@ interface GroupAvatarClaim {
  * Claim one group conversation on a gateway whose picture is due a look.
  * Only a gateway can be asked for a group's picture today.
  */
+function staleGroupQuery(companyId: string) {
+  const schema = getTenantSchemaName(companyId);
+  return sql`SELECT candidate.id
+          FROM ${sql.table(`${schema}.conversations`)} AS candidate
+          JOIN ${sql.table(`${schema}.channel_accounts`)} AS owner
+            ON owner.id = candidate.channel_account_id
+          WHERE owner.provider = 'external_gateway'
+            AND owner.status = 'connected'
+            AND owner.archived_at IS NULL
+            AND candidate.kind = 'group'
+            AND candidate.archived_at IS NULL
+            AND candidate.external_thread_id IS NOT NULL
+            AND (candidate.avatar_fetched_at IS NULL
+                 OR candidate.avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
+          ORDER BY candidate.avatar_fetched_at NULLS FIRST`;
+}
+
 async function claimStaleGroup(
   companyId: string,
 ): Promise<GroupAvatarClaim | null> {
@@ -128,19 +151,7 @@ async function claimStaleGroup(
       FROM ${sql.table(`${schema}.channel_accounts`)} AS account
       WHERE account.id = conversation.channel_account_id
         AND conversation.id = (
-          SELECT candidate.id
-          FROM ${sql.table(`${schema}.conversations`)} AS candidate
-          JOIN ${sql.table(`${schema}.channel_accounts`)} AS owner
-            ON owner.id = candidate.channel_account_id
-          WHERE owner.provider = 'external_gateway'
-            AND owner.status = 'connected'
-            AND owner.archived_at IS NULL
-            AND candidate.kind = 'group'
-            AND candidate.archived_at IS NULL
-            AND candidate.external_thread_id IS NOT NULL
-            AND (candidate.avatar_fetched_at IS NULL
-                 OR candidate.avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
-          ORDER BY candidate.avatar_fetched_at NULLS FIRST
+          ${staleGroupQuery(companyId)}
           FOR UPDATE OF candidate SKIP LOCKED
           LIMIT 1
         )
@@ -206,6 +217,17 @@ async function refreshGroup(claim: GroupAvatarClaim): Promise<void> {
   }
 }
 
+function staleEndpointQuery(companyId: string) {
+  return sql`SELECT id FROM ${sql.table(`${getTenantSchemaName(companyId)}.contact_endpoints`)}
+        WHERE ((provider = 'telegram_bot' AND endpoint_kind = 'person')
+               OR (provider = 'external_gateway'
+                   AND endpoint_kind IN ('person', 'bot')))
+          AND channel_account_id IS NOT NULL
+          AND (avatar_fetched_at IS NULL
+               OR avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
+        ORDER BY avatar_fetched_at NULLS FIRST`;
+}
+
 async function claimStaleEndpoint(
   companyId: string,
 ): Promise<AvatarClaim | null> {
@@ -223,14 +245,7 @@ async function claimStaleEndpoint(
       UPDATE ${sql.table(`${getTenantSchemaName(companyId)}.contact_endpoints`)}
       SET avatar_fetched_at = now()
       WHERE id = (
-        SELECT id FROM ${sql.table(`${getTenantSchemaName(companyId)}.contact_endpoints`)}
-        WHERE ((provider = 'telegram_bot' AND endpoint_kind = 'person')
-               OR (provider = 'external_gateway'
-                   AND endpoint_kind IN ('person', 'bot')))
-          AND channel_account_id IS NOT NULL
-          AND (avatar_fetched_at IS NULL
-               OR avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
-        ORDER BY avatar_fetched_at NULLS FIRST
+        ${staleEndpointQuery(companyId)}
         FOR UPDATE SKIP LOCKED
         LIMIT 1
       )

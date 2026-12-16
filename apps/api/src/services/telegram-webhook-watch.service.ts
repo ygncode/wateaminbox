@@ -1,6 +1,6 @@
 import { getTelegramWebhookInfo } from "@wateaminbox/adapter-telegram";
-import { db } from "@wateaminbox/database";
-import type { Kysely } from "kysely";
+import { db, getTenantSchemaName } from "@wateaminbox/database";
+import { type Kysely, sql } from "kysely";
 import { telegramIngressUrlPrefix } from "../lib/channel-ingress-url.js";
 import {
   type EmailOptions,
@@ -15,6 +15,7 @@ import {
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
 import { createAndPublishNotifications } from "./notification-delivery.service.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 
 const logger = createLogger("TelegramWebhookWatch");
@@ -204,13 +205,21 @@ async function alertAdmins(
   }
 }
 
-async function executeCycle(): Promise<void> {
+export async function runTelegramWebhookWatchCycle(): Promise<void> {
   const companies = await db
     .selectFrom("companies")
     .select("id")
     .where("status", "=", "active")
     .execute();
-  for (const company of companies) {
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.channel_accounts`)}
+      WHERE provider = 'telegram_bot' AND status = 'connected' AND archived_at IS NULL
+    )`,
+  );
+  for (const company of candidates) {
     if (stopping) return;
     try {
       const authority = await getChannelSpineWorkspaceAuthority(company.id);
@@ -236,7 +245,7 @@ function schedule(delay: number): void {
   timer = setTimeout(() => {
     timer = null;
     if (stopping) return;
-    inFlight = executeCycle()
+    inFlight = runTelegramWebhookWatchCycle()
       .catch((error) => {
         logger.error(
           { err: formatError(error) },

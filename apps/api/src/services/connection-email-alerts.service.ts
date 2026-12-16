@@ -1,4 +1,4 @@
-import { db } from "@wateaminbox/database";
+import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { type Kysely, sql } from "kysely";
 import { renderConnectionAlertEmail } from "../lib/connection-alert-email.js";
 import {
@@ -9,6 +9,7 @@ import {
 import { createLogger, formatError } from "../lib/logger.js";
 import { persistConnectionSystemNotification } from "./connection-system-notifications.service.js";
 import { publishNotificationInvalidation } from "./notification-delivery.service.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 
 const logger = createLogger("ConnectionEmailAlerts");
@@ -161,13 +162,22 @@ export async function processConnectionEmailAlerts(
   }
 }
 
-async function executeCycle(): Promise<void> {
+export async function runConnectionEmailAlertsCycle(): Promise<void> {
   const companies = await db
     .selectFrom("companies")
     .select("id")
     .where("status", "=", "active")
     .execute();
-  for (const company of companies) {
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.connection_email_alerts`)}
+      WHERE (sent_at IS NULL OR notification_created_at IS NULL)
+        AND next_attempt_at <= now()
+    )`,
+  );
+  for (const company of candidates) {
     if (stopping) return;
     try {
       await processConnectionEmailAlerts(
@@ -189,7 +199,7 @@ export function initializeConnectionEmailAlerts(): void {
   stopping = false;
   const run = () => {
     if (inFlight || stopping) return;
-    inFlight = executeCycle()
+    inFlight = runConnectionEmailAlertsCycle()
       .catch((error) => {
         logger.error(
           { err: formatError(error) },
