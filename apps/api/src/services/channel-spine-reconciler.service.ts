@@ -269,8 +269,14 @@ function backoffMs(attempts: number): number {
 export async function runReconcilerCycle(): Promise<ReconcileResult> {
   const companies = await db
     .selectFrom("companies")
-    .select("id")
-    .where("status", "in", ["active", "suspended"])
+    .innerJoin(
+      "channel_spine_workspace_flags as flags",
+      "flags.company_id",
+      "companies.id",
+    )
+    .select("companies.id")
+    .where("companies.status", "in", ["active", "suspended"])
+    .where("flags.dual_write_enabled", "=", true)
     .execute();
   const totals = { ...EMPTY };
   for (const company of companies) {

@@ -1,4 +1,4 @@
-import { db } from "@wateaminbox/database";
+import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { sql } from "kysely";
 import {
   getCleanupConfig,
@@ -7,6 +7,7 @@ import {
 import { MEDIA_DOWNLOAD_LEASE_MS } from "../config/media.config.js";
 import { createLogger } from "../lib/logger.js";
 import { broadcastToContactViewers } from "./message-broadcast.service.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import {
   getSchemaName,
   getTenantConnection,
@@ -286,7 +287,9 @@ export async function shutdownMessageCleanup(): Promise<void> {
  * publisher, `getCommandOutboxBacklog`'s loader).
  */
 export interface CleanupCycleDeps {
-  listCompanies: () => Promise<Array<{ id: string }>>;
+  listCompanies: () => Promise<
+    Array<{ id: string; mediaCleanupDue?: boolean }>
+  >;
   cleanupMessages: (
     companyId: string,
     timeoutMinutes: number,
@@ -302,7 +305,7 @@ export interface CleanupCycleDeps {
  * calling a module function directly and silently escaping the test seam.
  */
 const defaultCleanupDeps: CleanupCycleDeps = {
-  listCompanies: () => getActiveCompanies(),
+  listCompanies: () => getActiveCleanupCompanies(),
   cleanupMessages: (companyId, timeoutMinutes, batchSize) =>
     cleanupCompanyMessages(companyId, timeoutMinutes, batchSize),
   releaseMedia: (companyId) => releaseStrandedMediaDownloads(companyId),
@@ -377,7 +380,7 @@ export async function runCleanupCycle(
     }
 
     try {
-      await releaseMedia(company.id);
+      if (company.mediaCleanupDue !== false) await releaseMedia(company.id);
     } catch (error) {
       logger.error(
         { err: error, companyId: company.id },
@@ -754,16 +757,32 @@ export async function cleanupCompanyMessages(
 
 /**
  * Get all active companies
- * Returns companies with status = 'active' that have members
  */
 async function getActiveCompanies(): Promise<Array<{ id: string }>> {
-  const result = await db
+  return db
     .selectFrom("companies")
     .select(["id"])
     .where("status", "=", "active")
     .execute();
+}
 
-  return result.map((c) => ({ id: c.id }));
+async function getActiveCleanupCompanies(): Promise<
+  Array<{ id: string; mediaCleanupDue: boolean }>
+> {
+  const result = await getActiveCompanies();
+  const cutoff = new Date(Date.now() - MEDIA_DOWNLOAD_LEASE_MS);
+  const mediaCandidates = await periodicSweepCandidates(
+    result,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.messages`)}
+      WHERE media_download_status = 'downloading'
+        AND (media_downloaded_at IS NULL OR media_downloaded_at <= ${cutoff})
+        AND media_direct_path IS NOT NULL
+    )`,
+  );
+  const mediaDue = new Set(mediaCandidates.map(({ id }) => id));
+  return result.map(({ id }) => ({ id, mediaCleanupDue: mediaDue.has(id) }));
 }
 
 /**

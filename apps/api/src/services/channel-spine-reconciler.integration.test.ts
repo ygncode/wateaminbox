@@ -4,7 +4,10 @@ import {
   reconcileChannelSpineConcurrentIndexes,
 } from "@wateaminbox/database";
 import { sql } from "kysely";
-import { reconcileWorkspace } from "./channel-spine-reconciler.service.js";
+import {
+  reconcileWorkspace,
+  runReconcilerCycle,
+} from "./channel-spine-reconciler.service.js";
 import {
   clearTenantConnection,
   createTenantSchema,
@@ -121,7 +124,18 @@ integration(
         })
         .execute();
 
-      const result = await reconcileWorkspace(companyId);
+      await db
+        .updateTable("channel_spine_workspace_flags")
+        .set({ dual_write_enabled: false, revision: "2" })
+        .where("company_id", "=", companyId)
+        .execute();
+      expect((await runReconcilerCycle()).repaired).toBe(0);
+      await db
+        .updateTable("channel_spine_workspace_flags")
+        .set({ dual_write_enabled: true, revision: "3" })
+        .where("company_id", "=", companyId)
+        .execute();
+      const result = await runReconcilerCycle();
       expect(result.repaired).toBe(1);
       expect(result.quarantined).toBe(0);
 
