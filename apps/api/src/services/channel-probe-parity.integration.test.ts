@@ -673,4 +673,66 @@ describe("channel due probes agree with their claims", () => {
       });
     }
   });
+  integrationTest(
+    "a broken workspace ordered first does not starve attachment fetch for the rest",
+    async () => {
+      await clearQueues();
+      // A neutral workspace with a fetching provider but no tenant schema:
+      // its probe fails, so it is reported due and visited - and throws.
+      const broken = `00000000-0000-4000-8000-${crypto.randomUUID().slice(-12)}`;
+      await db
+        .insertInto("companies")
+        .values({
+          id: broken,
+          name: "Broken schema",
+          schema_name: getTenantSchemaName(broken),
+          status: "active",
+        })
+        .execute();
+      await db
+        .insertInto("channel_spine_workspace_flags")
+        .values({
+          company_id: broken,
+          write_authority: "neutral",
+          write_authority_revision: "test",
+          enabled_providers: sql<string[]>`ARRAY['telegram_bot']::text[]`,
+          provider_enable_revision: "test",
+          revision: "1",
+          created_by: userId,
+          updated_by: userId,
+        })
+        .execute();
+      try {
+        expect(broken < companyId).toBe(true);
+        const { account, conversation } = accounts.online;
+        const messageId = await insertMessage(account, conversation, "inbound");
+        await tenantDb
+          .insertInto("message_attachments")
+          .values({
+            message_id: messageId,
+            ordinal: 0,
+            kind: "image",
+            provider_attachment_id: "file-isolation",
+            status: "pending",
+            next_fetch_at: ago(1_000),
+          } as never)
+          .execute();
+        // Before per-workspace isolation this threw out of the pass on the
+        // broken workspace and never reached the healthy one.
+        expect(await dispatchNextChannelAttachmentFetch()).toBe(1);
+        const row = await tenantDb
+          .selectFrom("message_attachments")
+          .select("fetch_attempts")
+          .where("message_id", "=", messageId)
+          .executeTakeFirstOrThrow();
+        expect(row.fetch_attempts).toBe(1);
+      } finally {
+        await db
+          .deleteFrom("channel_spine_workspace_flags")
+          .where("company_id", "=", broken)
+          .execute();
+        await db.deleteFrom("companies").where("id", "=", broken).execute();
+      }
+    },
+  );
 });
