@@ -4,6 +4,10 @@
  * Routes for sending, forwarding, and retrying messages.
  */
 
+import {
+  wakeChannelMessageDelivery,
+  wakeChannelOutbound,
+} from "../../services/channel-poller.js";
 import type { TenantDatabase } from "@wateaminbox/database";
 import { toDbDate } from "@wateaminbox/shared";
 import type { Context } from "hono";
@@ -175,6 +179,9 @@ async function sendChannelContactMessage(
     });
     messageId = inserted.messageId;
   });
+  // Committed: dispatch now instead of on the pollers' next idle tick.
+  wakeChannelOutbound();
+  wakeChannelMessageDelivery("realtime");
   if (autoAssigned) {
     await broadcastAutoAssignment(tenantDb, companyId, contact.id, user.id);
   }
@@ -750,6 +757,9 @@ sendRoutes.post(
           messageId,
         );
       });
+      // Committed: dispatch now instead of on the pollers' next idle tick.
+      wakeChannelOutbound();
+      wakeChannelMessageDelivery("realtime");
       return c.json({
         success: true,
         message: {

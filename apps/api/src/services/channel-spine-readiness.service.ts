@@ -36,11 +36,27 @@ const requiredSuffixes = [
  * did not: every tenant schema holds an index of the same bare name, so the
  * rows fanned out across all of them, and another workspace's index could
  * have answered for this one.
+ *
+ * The namespace is resolved once with `to_regnamespace()` (NULL for a missing
+ * schema, so a missing schema is simply "not ready") and matched by OID. That
+ * lets every lookup use `pg_class_relname_nsp_index` on both keys instead of
+ * seq-scanning `pg_namespace` and fanning out over the same bare index name in
+ * every tenant schema - in production this one query was more than half of all
+ * tuples PostgreSQL returned while idle.
+ *
+ * A positive answer is cached in process (see {@link forgetChannelSpineTenantReadiness}).
+ * A negative answer or an error is never cached, so a workspace whose indexes
+ * are still being built is re-checked on every call.
  */
 export async function isChannelSpineTenantReady(
   tenantDb: Kysely<TenantDatabase> | Transaction<TenantDatabase>,
   companyId: string,
 ): Promise<boolean> {
+  const cachedAt = readyCache.get(companyId);
+  if (cachedAt !== undefined) {
+    if (now() - cachedAt < READY_CACHE_TTL_MS) return true;
+    readyCache.delete(companyId);
+  }
   const schemaName = getTenantSchemaName(companyId);
   try {
     const result = await sql<{ suffix: string; valid: boolean }>`
@@ -48,20 +64,41 @@ export async function isChannelSpineTenantReady(
         COALESCE((
           SELECT index_record.indisvalid
           FROM pg_class AS relation
-          JOIN pg_namespace AS namespace
-            ON namespace.oid = relation.relnamespace
           JOIN pg_index AS index_record
             ON index_record.indexrelid = relation.oid
-          WHERE namespace.nspname = ${schemaName}
+          WHERE relation.relnamespace = to_regnamespace(${schemaName})
             AND relation.relname = suffixes.suffix
         ), false) AS valid
       FROM unnest(${requiredSuffixes}::text[]) AS suffixes(suffix)
     `.execute(tenantDb);
-    return (
+    const ready =
       result.rows.length === requiredSuffixes.length &&
-      result.rows.every(({ valid }) => valid)
-    );
+      result.rows.every(({ valid }) => valid);
+    if (ready) readyCache.set(companyId, now());
+    return ready;
   } catch {
     return false;
   }
+}
+
+/**
+ * Positive readiness answers, by workspace, with the time they were observed.
+ *
+ * The application never invalidates one of these indexes: the concurrent
+ * index runner only drops an index that is already invalid, and nothing else
+ * in the code base drops or rebuilds them. The ways a cached "ready" can go
+ * stale are a tenant schema dropped and recreated - `dropTenantSchema` and
+ * every test fixture go through `clearTenantConnection`, which forgets the
+ * entry - and an operator dropping an index by hand. The TTL bounds that last
+ * case, and the unique indexes it would remove are the ones writes depend on
+ * (ON CONFLICT targets), so such writes fail rather than silently duplicate.
+ */
+const readyCache = new Map<string, number>();
+const READY_CACHE_TTL_MS = 5 * 60_000;
+const now = () => performance.now();
+
+/** Forget a cached positive readiness answer (schema dropped, purged or recreated). */
+export function forgetChannelSpineTenantReadiness(companyId?: string): void {
+  if (companyId === undefined) readyCache.clear();
+  else readyCache.delete(companyId);
 }

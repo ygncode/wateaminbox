@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
+  parseChannelSpineWorkspaceAuthority,
 } from "./channel-spine-authority.service.js";
 
 const companyId = "11111111-1111-4111-8111-111111111111";
@@ -83,5 +84,25 @@ describe("channel spine workspace authority", () => {
     expect(first.writeAuthority).toBe("neutral");
     expect(isChannelProviderEnabled(first, "telegram_bot")).toBe(true);
     expect(second.writeAuthority).toBe("legacy");
+  });
+  test("a row read by the candidate query is validated exactly like a direct read", async () => {
+    for (const row of [
+      enabled(),
+      { ...enabled(), write_authority_revision: null },
+      { ...enabled(), revision: "0" },
+      { ...enabled(), enabled_providers: ["telegram_bot", "telegram_bot"] },
+      undefined,
+    ]) {
+      expect(
+        parseChannelSpineWorkspaceAuthority(
+          row as Parameters<typeof parseChannelSpineWorkspaceAuthority>[0],
+        ),
+      ).toEqual(
+        await getChannelSpineWorkspaceAuthority(
+          companyId,
+          fake(() => row),
+        ),
+      );
+    }
   });
 });

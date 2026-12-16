@@ -30,7 +30,20 @@ import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
-import { listChannelPollingCompanies } from "./channel-polling-companies.js";
+import {
+  CHANNEL_POLLERS,
+  registerChannelPoller,
+  wakeChannelMessageDelivery,
+  wakeChannelOutbound,
+} from "./channel-poller.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
+import {
+  type ChannelPollingCompany,
+  dueChannelPollingCompanies,
+  probeTenantQueueDue,
+  providerArray,
+  tenantTable,
+} from "./channel-polling-companies.js";
 import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
 import { getMemberWithPermissions } from "./permission.service.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
@@ -38,9 +51,6 @@ import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 const logger = createLogger("ChannelOutbound");
 const LEASE_MS = 30_000;
 const LEASE_EXPIRED_ERROR_CODE = "dispatch_lease_expired_outcome_unknown";
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-let stopping = false;
 let lastLeaseRecoveryAt = 0;
 
 interface ClaimedIntent extends OutboundMessageIntent {
@@ -166,17 +176,45 @@ export async function insertNeutralOutboundSend(
       last_error_code: null,
     })
     .execute();
+  // Usually still inside the caller's transaction: the poller keeps polling
+  // quickly for a moment so it sees the row once it commits.
+  wakeChannelOutbound();
+  wakeChannelMessageDelivery("realtime");
   return { messageId };
 }
 
 export async function dispatchNextChannelOutbound(): Promise<number> {
-  const companies = await listChannelPollingCompanies();
+  return (await runChannelOutboundPass()).worked ? 1 : 0;
+}
+
+/**
+ * Earliest pending intent per workspace. Answered from the
+ * `(status, next_attempt_at, created_at)` due index; the claim below still
+ * decides whether a due intent can be sent.
+ */
+const outboundDue = (schema: string, company: ChannelPollingCompany) =>
+  sql`SELECT min(next_attempt_at) FROM ${tenantTable(schema, "outbound_message_intents")}
+    WHERE status = 'pending' AND EXISTS (
+      SELECT 1 FROM ${tenantTable(schema, "channel_accounts")} AS account
+      WHERE account.id = channel_account_id
+        AND account.provider = ANY(${providerArray(company.authority.enabledProviders)}))`;
+
+async function runChannelOutboundPass(): Promise<TickResult> {
+  // Workspaces with nothing pending are skipped after one probe for all of
+  // them. A workspace whose probe fails is reported due, so it runs the same
+  // path as before and fails - and is logged - in the same place.
+  const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
+    () => true,
+    outboundDue,
+    new Date(),
+  );
   for (const company of companies) {
     // Isolated per workspace: the loop walks every eligible company in id
     // order, so one workspace that throws would silently starve every
     // workspace ordered after it - their outbound messages would sit pending
     // for ever with nothing logged against them.
     try {
+      // Read fresh: the candidate list is not an authorization gate.
       const authority = await getChannelSpineWorkspaceAuthority(company.id);
       if (authority.writeAuthority !== "neutral") continue;
       const tenantDb = await getTenantConnection(company.id);
@@ -288,7 +326,7 @@ export async function dispatchNextChannelOutbound(): Promise<number> {
           errorCode: "authorization_or_resource_state_revoked",
         };
         await completeClaim(company.id, claim, result);
-        return 1;
+        return { worked: true };
       }
       try {
         // Capability resolution is part of the fail-closed dispatch path, not a
@@ -357,7 +395,7 @@ export async function dispatchNextChannelOutbound(): Promise<number> {
         };
       }
       await completeClaim(company.id, claim, result);
-      return 1;
+      return { worked: true };
     } catch (error) {
       logger.warn(
         { err: formatError(error), companyId: company.id },
@@ -365,7 +403,7 @@ export async function dispatchNextChannelOutbound(): Promise<number> {
       );
     }
   }
-  return 0;
+  return { worked: false, nextDueMs: nextDueInMs };
 }
 
 /**
@@ -476,6 +514,17 @@ async function completeClaim(
   result: ProviderSendResult,
 ): Promise<void> {
   const tenantDb = await getTenantConnection(companyId);
+  await completeClaimTransaction(tenantDb, companyId, claim, result);
+  // Every settled outcome may have queued realtime fanout.
+  wakeChannelMessageDelivery("realtime");
+}
+
+async function completeClaimTransaction(
+  tenantDb: Awaited<ReturnType<typeof getTenantConnection>>,
+  companyId: string,
+  claim: ClaimedIntent,
+  result: ProviderSendResult,
+): Promise<void> {
   await tenantDb.transaction().execute(async (trx) => {
     const fenced = await trx
       .selectFrom("outbound_message_intents")
@@ -679,11 +728,28 @@ async function markSendOutcomeUnknown(
  * not expired yet, which a startup-only sweep would never see again.
  */
 async function recoverExpiredLeases(): Promise<void> {
-  const companies = await db
+  const active = await db
     .selectFrom("companies")
     .select("id")
     .where("status", "=", "active")
+    .orderBy("id")
     .execute();
+  // Only workspaces holding a dispatching intent whose lease has run out need
+  // the update below; one probe finds them. A workspace whose probe fails is
+  // reported due and runs (and logs) the recovery exactly as before.
+  const reference = new Date();
+  const leases = await probeTenantQueueDue(
+    active.map(({ id }) => id),
+    leaseDue,
+    reference,
+  );
+  // Strictly before the reference, as the update below compares; a lease
+  // expiring later is recovered on a later run, as it always was.
+  const companies = active.filter(({ id }) => {
+    const inMs = leases.get(id);
+    return inMs !== null && (inMs === undefined || inMs < LEASE_PROBE_SLACK_MS);
+  });
+  let recoveredAny = false;
   for (const company of companies) {
     // One unusable workspace must not stop lease recovery for the rest. This
     // runs once at startup and its rejection previously escaped as an
@@ -711,6 +777,7 @@ async function recoverExpiredLeases(): Promise<void> {
             "conversation_id",
           ])
           .execute();
+        if (recovered.length > 0) recoveredAny = true;
         for (const intent of recovered) {
           if (!intent.message_id || intent.operation.startsWith("action:"))
             continue;
@@ -729,37 +796,60 @@ async function recoverExpiredLeases(): Promise<void> {
       );
     }
   }
+  if (recoveredAny) wakeChannelMessageDelivery("realtime");
 }
 
-async function poll(): Promise<void> {
-  if (running || stopping) return;
-  running = true;
-  let processed = 0;
-  try {
-    if (Date.now() - lastLeaseRecoveryAt >= LEASE_MS) {
-      lastLeaseRecoveryAt = Date.now();
-      await recoverExpiredLeases();
-    }
-    processed = await dispatchNextChannelOutbound();
-  } catch (error) {
-    logger.warn({ err: formatError(error) }, "Channel outbound polling failed");
-  } finally {
-    running = false;
-    if (!stopping) timer = setTimeout(poll, processed ? 25 : 1_000);
-  }
-}
+/**
+ * The update compares with a clock read a moment after the probe, so a lease
+ * expiring in that moment would be recovered by it; include it.
+ */
+const LEASE_PROBE_SLACK_MS = 1_000;
+
+/** Earliest lease expiry among dispatching intents, per workspace. */
+const leaseDue = (schema: string) =>
+  sql`SELECT min(lease_expires_at) FROM ${tenantTable(schema, "outbound_message_intents")}
+    WHERE status = 'dispatching'`;
+
+const poller = registerChannelPoller(
+  CHANNEL_POLLERS.outbound,
+  new DispatchPoller(
+    async () => {
+      if (Date.now() - lastLeaseRecoveryAt >= LEASE_MS) {
+        lastLeaseRecoveryAt = Date.now();
+        await recoverExpiredLeases();
+      }
+      return runChannelOutboundPass();
+    },
+    (error) =>
+      logger.warn(
+        { err: formatError(error) },
+        "Channel outbound polling failed",
+      ),
+  ),
+);
+
+let starting = false;
+let shutdownRequested = false;
 
 export function initializeChannelOutbound(): void {
-  stopping = false;
+  shutdownRequested = false;
+  if (starting) return;
+  starting = true;
   lastLeaseRecoveryAt = Date.now();
-  void recoverExpiredLeases().finally(() => {
-    if (!stopping && !timer) timer = setTimeout(poll, 0);
-  });
+  void recoverExpiredLeases()
+    .catch((error) =>
+      logger.warn(
+        { err: formatError(error) },
+        "Channel outbound polling failed",
+      ),
+    )
+    .finally(() => {
+      starting = false;
+      if (!shutdownRequested) poller.start();
+    });
 }
 
 export async function shutdownChannelOutbound(): Promise<void> {
-  stopping = true;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  while (running) await new Promise((resolve) => setTimeout(resolve, 25));
+  shutdownRequested = true;
+  await poller.stop();
 }
