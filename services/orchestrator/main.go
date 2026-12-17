@@ -87,7 +87,7 @@ func main() {
 	autoRestartEnabled := config.GetBoolEnv("AUTO_RESTART_ENABLED", true)
 	autoRestartMaxRetries := config.GetIntEnv("AUTO_RESTART_MAX_RETRIES", 5)
 	autoRestartBackoff := config.GetDurationEnv("AUTO_RESTART_BACKOFF", 5*time.Second)
-	maxWorkers := config.GetIntEnv("ORCHESTRATOR_MAX_WORKERS", 15)
+	maxWorkers := config.GetIntEnv("ORCHESTRATOR_MAX_WORKERS", 0) // 0 = unlimited (optional per-host limit)
 	artifactRoot := config.GetEnv("WORKER_ARTIFACT_ROOT", "/var/lib/wateaminbox/worker-artifacts")
 	defaultArtifactVersion := config.GetEnv("WORKER_DEFAULT_ARTIFACT_VERSION", "embedded")
 	defaultArtifactSHA256 := config.GetEnv("WORKER_DEFAULT_ARTIFACT_SHA256", "")
@@ -101,9 +101,12 @@ func main() {
 	if databaseURL != "" && nodeID == "" {
 		log.Fatalf("ORCHESTRATOR_NODE_ID is required when DATABASE_URL is configured")
 	}
-	// Fleet-wide connection ceiling enforced atomically inside the registry
-	// claim; per-process ORCHESTRATOR_MAX_WORKERS remains host capacity.
-	fleetMaxConnections := config.GetIntEnv("ORCHESTRATOR_FLEET_MAX_CONNECTIONS", 15)
+	// Optional fleet-wide connection ceiling enforced atomically inside the
+	// registry claim. 0 (the default) disables it: there is no platform-wide
+	// connection cap, capacity is handled by scaling the server. A positive
+	// value is still enforced. Per-process ORCHESTRATOR_MAX_WORKERS remains an
+	// optional per-host limit (also 0 = unlimited by default).
+	fleetMaxConnections := config.GetIntEnv("ORCHESTRATOR_FLEET_MAX_CONNECTIONS", 0)
 	nodeLeaseDuration := config.GetDurationEnv("ORCHESTRATOR_NODE_LEASE_DURATION", 60*time.Second)
 	nodeTakeoverMargin := config.GetDurationEnv("ORCHESTRATOR_NODE_TAKEOVER_MARGIN", 60*time.Second)
 	if maxWorkers < 0 {

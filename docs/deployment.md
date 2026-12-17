@@ -50,9 +50,11 @@ per-node stop-first replacement; an instance that cannot renew its lease
 (`ORCHESTRATOR_NODE_LEASE_DURATION`, default 60s) self-fences — it stops its
 workers and exits — and a peer adopts a failed node's connections only after
 the lease has been expired past `ORCHESTRATOR_NODE_TAKEOVER_MARGIN` (default
-60s). `ORCHESTRATOR_FLEET_MAX_CONNECTIONS` (default 15) is enforced across all
-nodes atomically inside the launch claim, while `ORCHESTRATOR_MAX_WORKERS`
-remains per-host capacity; a full node places brand-new connections on a live
+60s). `ORCHESTRATOR_FLEET_MAX_CONNECTIONS` (default 0 = unlimited; there is no
+platform-wide connection cap by default, capacity is handled by scaling the
+server) is, when set to a positive value, enforced across all nodes atomically
+inside the launch claim, while `ORCHESTRATOR_MAX_WORKERS` (default 0 =
+unlimited) remains an optional per-host limit; a full node places brand-new connections on a live
 peer with free slots, and existing connections keep node affinity because a
 worker's outbound IP is part of its WhatsApp identity. The operator API adds
 `/nodes` for lease liveness, and `/workers` reports the durable fleet with

@@ -57,8 +57,10 @@ processes:
 - `handleKillCommand` treats `ErrWorkerNotFound` as an idempotent success and
   acknowledges the message (`internal/manager/handlers.go:213`), and
   `handleStatusCommand` answers from the local in-memory worker map.
-- `ORCHESTRATOR_MAX_WORKERS` (default `15`) is a per-process counter that
-  currently doubles as the global effective-connection ceiling.
+- `ORCHESTRATOR_MAX_WORKERS` was a per-process counter (then default `15`)
+  that doubled as the global effective-connection ceiling. Since 2026-12-17
+  both it and `ORCHESTRATOR_FLEET_MAX_CONNECTIONS` default to `0`
+  (unlimited): there is no platform-wide connection cap by default.
 - The worker upgrade and rollout state machine in `internal/manager/upgrade.go`
   drives a single global batch and assumes it owns every item in it.
 - The operator HTTP API binds `127.0.0.1:8080` and serves `/workers` and
@@ -127,8 +129,10 @@ another host, producing two whatsmeow clients against one set of device rows.
 ### 3. Placement and global capacity (implemented)
 
 - Separate per-node capacity from the fleet-wide connection ceiling. The
-  effective-connection cap of 15 is a commercial invariant and must be enforced
-  from authoritative shared state, not from a per-process counter.
+  fleet ceiling, when configured, must be enforced from authoritative shared
+  state, not from a per-process counter. (Superseded 2026-12-17: there is no
+  default platform-wide cap; `ORCHESTRATOR_FLEET_MAX_CONNECTIONS` defaults to
+  `0` and is an optional operator limit.)
 - Keep entitlement authority in the private control plane. The orchestrator
   enforces placement and capacity; it does not acquire commercial policy.
 - Select a target node by live capacity, subject to the affinity rule in the
@@ -210,8 +214,8 @@ routing leaves kill and status commands landing on the wrong instance.
   multiple orchestrators on one host add process resilience but not availability.
 - **No SLA implication.** Completing this plan does not by itself justify an
   availability commitment, and none should be published on the current topology.
-- **Capacity is not the current pressure.** The 15-connection effective ceiling
-  fits comfortably on one host. The near-term value of this work is rolling
+- **Capacity is not the current pressure.** Current connection counts fit
+  comfortably on one host; growth is handled by scaling the server up. The near-term value of this work is rolling
   orchestrator replacement and failure recovery, not throughput.
 
 ## Validation expectations
