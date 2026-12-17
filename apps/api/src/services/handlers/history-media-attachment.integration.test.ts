@@ -22,6 +22,7 @@ import {
 } from "@wateaminbox/database";
 import { sql } from "kysely";
 import {
+  DOWNLOAD_MIRROR_FAILED,
   HISTORY_MEDIA_NOT_FETCHED,
   LINKED_DEVICE_DOWNLOAD_FAILED,
   shadowLinkedDeviceLegacyMutation,
@@ -148,6 +149,8 @@ async function attachment(fixture: Fixture, messageId: string) {
       "error_code",
       "storage_uri",
       "provider_attachment_id",
+      "byte_size",
+      "content_type",
     ])
     .where("message_id", "=", messageId)
     .where("ordinal", "=", 0)
@@ -243,17 +246,27 @@ describe("history media attachment state", () => {
         );
         expect((await attachment(fixture, messageId)).status).toBe("available");
 
-        // A re-upsert from a stale copy (no URL) must not hide the media.
+        expect((await attachment(fixture, messageId)).byte_size).toBe("2048");
+
+        // A re-upsert from a stale copy (no URL, size or type) must not hide
+        // the media nor blank what the download recorded.
         const tenantDb = getTenantConnection(fixture.companyId);
         await tenantDb
           .updateTable("messages")
-          .set({ media_url: null, media_download_status: "pending" })
+          .set({
+            media_url: null,
+            media_size: null,
+            media_mime_type: null,
+            media_download_status: "pending",
+          })
           .where("id", "=", messageId)
           .execute();
         await mirror(fixture, messageId);
         expect(await attachment(fixture, messageId)).toMatchObject({
           status: "available",
           storage_uri: "s3://whatsapp-media/fetched",
+          byte_size: "2048",
+          content_type: "image/jpeg",
         });
       }),
     60_000,
@@ -296,6 +309,68 @@ describe("history media attachment state", () => {
         expect(await attachment(fixture, messageId)).toMatchObject({
           status: "available",
           storage_uri: "s3://whatsapp-media/retry",
+        });
+      }),
+    60_000,
+  );
+
+  integration(
+    "a mirror that cannot record a download is journalled; the legacy settlement commits",
+    () =>
+      withTenant(async (fixture) => {
+        const messageId = await insertHistoryMedia(fixture);
+        await mirror(fixture, messageId);
+        await setDownloading(fixture, messageId);
+        const tenantDb = getTenantConnection(fixture.companyId);
+        // Make every attachment update fail, as a lock timeout would.
+        const attachments = `"${fixture.schemaName}".message_attachments`;
+        await sql
+          .raw(`CREATE FUNCTION "${fixture.schemaName}".refuse_update()
+            RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'simulated mirror failure'; END $$;
+            CREATE TRIGGER refuse_update BEFORE UPDATE ON ${attachments}
+            FOR EACH ROW EXECUTE FUNCTION "${fixture.schemaName}".refuse_update();`)
+          .execute(db);
+
+        await handleDownloadResponseEvent(
+          response(fixture, messageId, {
+            mediaUrl: "s3://whatsapp-media/drifted",
+          }),
+        );
+        const legacy = await tenantDb
+          .selectFrom("messages")
+          .select(["media_url", "media_download_status"])
+          .where("id", "=", messageId)
+          .executeTakeFirstOrThrow();
+        expect(legacy).toEqual({
+          media_url: "s3://whatsapp-media/drifted",
+          media_download_status: "completed",
+        });
+        expect((await attachment(fixture, messageId)).status).toBe("failed");
+        const journal = await tenantDb
+          .selectFrom("channel_spine_reconciliation_journal")
+          .select(["kind", "legacy_table", "error_code", "status"])
+          .where("legacy_id", "=", messageId)
+          .execute();
+        expect(journal).toEqual([
+          {
+            kind: "message",
+            legacy_table: "messages",
+            error_code: DOWNLOAD_MIRROR_FAILED,
+            status: "pending",
+          },
+        ]);
+
+        // What the reconciler does with that journal row: re-mirror the
+        // message from its settled legacy row.
+        await sql
+          .raw(`DROP TRIGGER refuse_update ON ${attachments}`)
+          .execute(db);
+        await mirror(fixture, messageId);
+        expect(await attachment(fixture, messageId)).toMatchObject({
+          status: "available",
+          storage_uri: "s3://whatsapp-media/drifted",
+          error_code: null,
         });
       }),
     60_000,
@@ -368,6 +443,27 @@ describe("mark-history-media-unavailable", () => {
           .set({ status: "pending", provider_attachment_id: "file-q" })
           .where("message_id", "=", queued)
           .execute();
+        // Not eligible: the neutral row already holds an object.
+        const stored = await insertHistoryMedia(fixture);
+        await mirror(fixture, stored);
+        await tenantDb
+          .updateTable("message_attachments")
+          .set({ status: "pending", storage_uri: "s3://whatsapp-media/kept" })
+          .where("message_id", "=", stored)
+          .execute();
+        // Not eligible: not a WhatsApp linked-device message.
+        const foreign = await insertHistoryMedia(fixture);
+        await mirror(fixture, foreign);
+        await tenantDb
+          .updateTable("message_attachments")
+          .set({ status: "pending", error_code: null })
+          .where("message_id", "=", foreign)
+          .execute();
+        await tenantDb
+          .updateTable("messages")
+          .set({ whatsapp_connection_id: null })
+          .where("id", "=", foreign)
+          .execute();
 
         const schemas = [fixture.schemaName];
         const lines: string[] = [];
@@ -409,6 +505,9 @@ describe("mark-history-media-unavailable", () => {
             "pending",
           );
           expect((await attachment(fixture, queued)).status).toBe("pending");
+          expect((await attachment(fixture, stored)).status).toBe("pending");
+          expect((await attachment(fixture, foreign)).status).toBe("pending");
+          expect(applied.remaining).toEqual({});
 
           // Idempotent: nothing left, and an existing id file is protected.
           await expect(
@@ -435,6 +534,15 @@ describe("mark-history-media-unavailable", () => {
             .set({ status: "available", error_code: null })
             .where("message_id", "=", stale[1]!)
             .execute();
+          // A mistyped --schema fails instead of reverting nothing.
+          await expect(
+            runHistoryMediaMarking(db, {
+              mode: "revert",
+              idsFile,
+              schemas: [`${fixture.schemaName}x`],
+              log,
+            }),
+          ).rejects.toThrow("not in");
           const reverted = await runHistoryMediaMarking(db, {
             mode: "revert",
             idsFile,

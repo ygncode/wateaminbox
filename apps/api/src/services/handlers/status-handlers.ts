@@ -5,7 +5,10 @@
 import { toDbDate } from "@wateaminbox/shared";
 import type { TenantDatabase } from "@wateaminbox/database";
 import { sql, type Transaction } from "kysely";
-import { mirrorLinkedDeviceDownloadResult } from "../../channel-spine/providers/whatsapp-linked-device/shadow.js";
+import {
+  journalLinkedDeviceDownloadMirrorFailure,
+  mirrorLinkedDeviceDownloadResult,
+} from "../../channel-spine/providers/whatsapp-linked-device/shadow.js";
 import { formatError } from "../../lib/logger.js";
 import type {
   DownloadResponseEvent,
@@ -22,20 +25,28 @@ import { handlerLogger as logger } from "./types.js";
 
 /**
  * Mirror a settled download onto the neutral attachment row. Best-effort: the
- * legacy row stays authoritative, so a mirror failure is logged and the legacy
- * settlement still commits.
+ * legacy row stays authoritative, so the legacy settlement still commits when
+ * the mirror fails. The failure is journalled like every other shadow-write
+ * failure, so the reconciler re-mirrors the message from its settled legacy
+ * row instead of leaving the attachment stale (the unmirrored-message sweep
+ * never revisits it: the message already has a conversation).
  */
 async function mirrorDownloadResult(
   trx: Transaction<TenantDatabase>,
+  companyId: string,
   messageId: string,
   result: Parameters<typeof mirrorLinkedDeviceDownloadResult>[2],
 ): Promise<void> {
-  if (!(await mirrorLinkedDeviceDownloadResult(trx, messageId, result))) {
-    logger.warn(
-      { messageId },
-      "Failed to mirror a media download result onto the attachment row",
-    );
-  }
+  if (await mirrorLinkedDeviceDownloadResult(trx, messageId, result)) return;
+  const journalled = await journalLinkedDeviceDownloadMirrorFailure(
+    trx,
+    companyId,
+    messageId,
+  );
+  logger.warn(
+    { companyId, messageId, journalled },
+    "Failed to mirror a media download result onto the attachment row",
+  );
 }
 
 /**
@@ -338,7 +349,7 @@ export async function handleDownloadResponseEvent(
           // Same transaction as the legacy settlement, so the neutral copy
           // never claims media the legacy row does not have (or vice versa).
           if (settled) {
-            await mirrorDownloadResult(trx, settled.id, {
+            await mirrorDownloadResult(trx, companyId, settled.id, {
               success: true,
               storageUri: payload.mediaUrl!,
               byteSize: payload.mediaSize,
@@ -436,7 +447,9 @@ export async function handleDownloadResponseEvent(
           .returning(["id", "contact_id"])
           .executeTakeFirst();
         if (failed) {
-          await mirrorDownloadResult(trx, failed.id, { success: false });
+          await mirrorDownloadResult(trx, companyId, failed.id, {
+            success: false,
+          });
         }
         return failed;
       });

@@ -8,6 +8,7 @@ import type { MediaDownloadStatus } from "@wateaminbox/shared";
 export const WHATSAPP_MEDIA_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type MediaPlaceholderState =
+  | "checking"
   | "pending"
   | "downloading"
   | "failed"
@@ -25,6 +26,11 @@ export interface MediaPlaceholderInput {
    * `null` means the connection is gone (archived or deleted).
    */
   connectionStatus: string | null | undefined;
+  /**
+   * The connection list is still loading, so whether WhatsApp can still be
+   * asked for the file is not known yet.
+   */
+  connectionLoading?: boolean;
   now?: number;
 }
 
@@ -35,17 +41,25 @@ export interface MediaPlaceholderInput {
  * no longer be asked for the file: the connection is not connected, or the
  * media is older than WhatsApp's retention. Recent media on a connected
  * connection keeps the auto-download, spinner and retry behaviour.
+ *
+ * "checking" is shown while the connection list is loading and the answer
+ * depends on it: a neutral state with no retry and no text that could flip
+ * meaning a moment later ("not yet downloaded" -> "no longer available").
  */
 export function resolveMediaPlaceholderState({
   downloadStatus,
   requestInFlight,
   messageDate,
   connectionStatus,
+  connectionLoading = false,
   now = Date.now(),
 }: MediaPlaceholderInput): MediaPlaceholderState {
   if (downloadStatus === "downloading" || requestInFlight) {
     return "downloading";
   }
+  // Past WhatsApp's retention the answer does not depend on the connection.
+  if (isMediaUnavailable(messageDate, undefined, now)) return "unavailable";
+  if (connectionLoading) return "checking";
   if (isMediaUnavailable(messageDate, connectionStatus, now)) {
     return "unavailable";
   }
