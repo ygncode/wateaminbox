@@ -6,6 +6,10 @@ import {
   normalizeJid,
 } from "@wateaminbox/shared";
 import type { MessageEvent } from "../../../lib/nats/index.js";
+import {
+  linkedDeviceAttachmentState,
+  linkedDeviceEventDownloadStatus,
+} from "./attachment-state.js";
 
 export function normalizeLinkedDeviceMessageEvent(
   event: MessageEvent,
@@ -88,6 +92,14 @@ function normalizeAttachments(
   ) {
     return undefined;
   }
+  // The same rule, on the same inputs, as the legacy row the message handler
+  // stores and the shadow mirror derives from it: never `pending`, since no
+  // queue fetches an attachment without a provider id.
+  const state = linkedDeviceAttachmentState({
+    media_url: event.payload.mediaUrl || null,
+    media_download_status: linkedDeviceEventDownloadStatus(event.payload),
+    media_download_error: null,
+  });
   return [
     {
       ordinal: 0,
@@ -96,7 +108,8 @@ function normalizeAttachments(
       contentType: event.payload.mediaType,
       byteSize: event.payload.mediaSize,
       storageUri: event.payload.mediaUrl,
-      status: event.payload.mediaUrl ? "available" : "pending",
+      status: state.status,
+      ...(state.errorCode ? { errorCode: state.errorCode } : {}),
     },
   ];
 }

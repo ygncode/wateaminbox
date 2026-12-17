@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { MessageEvent } from "../../../lib/nats/index.js";
+import {
+  HISTORY_MEDIA_NOT_FETCHED,
+  linkedDeviceAttachmentState,
+  linkedDeviceEventDownloadStatus,
+} from "./attachment-state";
 import { normalizeLinkedDeviceMessageEvent } from "./normalize";
 
 function messageEvent(): MessageEvent {
@@ -47,7 +52,8 @@ describe("linked-device event normalization", () => {
     expect(event.payload.attachments?.[0]).toMatchObject({
       contentType: "image/jpeg",
       byteSize: 42,
-      status: "pending",
+      status: "failed",
+      errorCode: HISTORY_MEDIA_NOT_FETCHED,
     });
     const serialized = JSON.stringify(event);
     expect(serialized).not.toContain("secret-key-material");
@@ -61,4 +67,123 @@ describe("linked-device event normalization", () => {
       normalizeLinkedDeviceMessageEvent(input).eventId,
     );
   });
+});
+
+type MediaInput = Partial<
+  Pick<
+    MessageEvent["payload"],
+    "mediaUrl" | "mediaDirectPath" | "mediaKey" | "mediaType" | "mediaSize"
+  >
+>;
+
+function mediaEvent(media: MediaInput): MessageEvent {
+  const base = messageEvent();
+  const {
+    mediaUrl: _url,
+    mediaDirectPath: _path,
+    mediaKey: _key,
+    mediaType: _type,
+    mediaSize: _size,
+    ...payload
+  } = base.payload;
+  return { ...base, payload: { ...payload, ...media } };
+}
+
+function attachmentOf(media: MediaInput) {
+  return normalizeLinkedDeviceMessageEvent(mediaEvent(media)).payload
+    .attachments?.[0];
+}
+
+describe("linked-device attachment state in the normalized event", () => {
+  test("stored media is available with its URL and no error", () => {
+    const attachment = attachmentOf({
+      mediaUrl: "s3://whatsapp-media/key",
+      mediaType: "image/jpeg",
+      mediaSize: 42,
+    });
+    expect(attachment).toMatchObject({
+      status: "available",
+      storageUri: "s3://whatsapp-media/key",
+    });
+    expect(attachment?.errorCode).toBeUndefined();
+  });
+
+  test("a deferred reference without a URL is terminal, never pending", () => {
+    expect(
+      attachmentOf({
+        mediaDirectPath: "/v/t62.history",
+        mediaKey: "a2V5",
+        mediaType: "image/jpeg",
+      }),
+    ).toMatchObject({
+      status: "failed",
+      errorCode: HISTORY_MEDIA_NOT_FETCHED,
+    });
+    // Incomplete references and metadata-only media have nothing to fetch.
+    for (const media of [
+      { mediaDirectPath: "/v/t62.history" },
+      { mediaKey: "a2V5" },
+      { mediaType: "image/jpeg" },
+    ]) {
+      expect(attachmentOf(media)).toMatchObject({
+        status: "failed",
+        errorCode: HISTORY_MEDIA_NOT_FETCHED,
+      });
+    }
+  });
+
+  test("a URL wins over a deferred reference", () => {
+    expect(
+      attachmentOf({
+        mediaUrl: "s3://whatsapp-media/key",
+        mediaDirectPath: "/v/t62.history",
+        mediaKey: "a2V5",
+      })?.status,
+    ).toBe("available");
+  });
+
+  test("a message without media has no attachment", () => {
+    expect(attachmentOf({})).toBeUndefined();
+  });
+});
+
+/**
+ * The shadow mirror derives the attachment from the legacy row the message
+ * handler stores: `media_url` is the event's URL and `media_download_status`
+ * is `linkedDeviceEventDownloadStatus(payload)`. The normalized event must
+ * land on the same status and error code for every media shape. (A failed
+ * download is never in a message event; it arrives later as a download
+ * response and is covered by `attachment-state.test.ts`.)
+ */
+describe("normalized event agrees with the shadow mirror", () => {
+  const cases: Array<[string, MediaInput]> = [
+    ["stored", { mediaUrl: "s3://whatsapp-media/a", mediaType: "image/jpeg" }],
+    [
+      "stored with reference",
+      {
+        mediaUrl: "s3://whatsapp-media/b",
+        mediaDirectPath: "/p",
+        mediaKey: "k",
+      },
+    ],
+    ["deferred", { mediaDirectPath: "/p", mediaKey: "k", mediaSize: 9 }],
+    ["path only", { mediaDirectPath: "/p" }],
+    ["key only", { mediaKey: "k" }],
+    ["type only", { mediaType: "audio/ogg" }],
+    ["empty url", { mediaUrl: "", mediaType: "image/png" }],
+  ];
+  for (const [name, media] of cases) {
+    test(name, () => {
+      const payload = mediaEvent(media).payload;
+      const legacyRow = {
+        media_url: payload.mediaUrl || null,
+        media_download_status: linkedDeviceEventDownloadStatus(payload),
+        media_download_error: null,
+      };
+      const mirrored = linkedDeviceAttachmentState(legacyRow);
+      const normalized = attachmentOf(media);
+      expect(normalized?.status).toBe(mirrored.status);
+      expect(normalized?.errorCode ?? null).toBe(mirrored.errorCode);
+    });
+  }
 });

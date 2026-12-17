@@ -1370,6 +1370,21 @@ async function replaceAttachments(
   payload: MessageUpsertEventPayload,
 ): Promise<void> {
   for (const attachment of payload.attachments ?? []) {
+    const incomingProviderId = attachment.providerAttachmentId ?? null;
+    const incomingByteSize = attachment.byteSize?.toString() ?? null;
+    // An attachment without a provider id (WhatsApp linked device) is never
+    // fetched by the queue; its file arrives through an on-demand download.
+    // Once that stored the object, a re-upsert that is not itself `available`
+    // (history replay, a deferred reference recorded as failed) must not hide
+    // it again - the same preserve-available rule as the legacy shadow mirror.
+    // A row with a provider id (Telegram/LINE fetch queue) keeps exactly the
+    // previous expressions below.
+    const keepAvailable = sql<boolean>`(
+      message_attachments.provider_attachment_id IS NULL
+      AND ${incomingProviderId}::text IS NULL
+      AND message_attachments.status = 'available'
+      AND ${attachment.status}::text <> 'available'
+    )`;
     const stored = await trx
       .insertInto("message_attachments")
       .values({
@@ -1393,19 +1408,33 @@ async function replaceAttachments(
           kind: attachment.kind,
           provider_attachment_id: attachment.providerAttachmentId ?? null,
           file_name: attachment.fileName ?? null,
-          content_type: attachment.contentType ?? null,
-          byte_size: attachment.byteSize?.toString() ?? null,
-          storage_uri: attachment.storageUri
-            ? attachment.storageUri
-            : sql`message_attachments.storage_uri`,
+          content_type: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN COALESCE(${attachment.contentType ?? null}::text, message_attachments.content_type)
+            ELSE ${attachment.contentType ?? null}::text
+          END`,
+          byte_size: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN COALESCE(${incomingByteSize}::bigint, message_attachments.byte_size)
+            ELSE ${incomingByteSize}::bigint
+          END`,
+          storage_uri: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN message_attachments.storage_uri
+            ELSE COALESCE(${attachment.storageUri || null}::text, message_attachments.storage_uri)
+          END`,
           status: sql`CASE
+            WHEN ${keepAvailable}
+              THEN message_attachments.status
             WHEN message_attachments.status = 'available' AND ${attachment.status} = 'pending'
               THEN message_attachments.status
             ELSE ${attachment.status}
           END`,
-          error_code: attachment.errorCode
-            ? attachment.errorCode
-            : sql`message_attachments.error_code`,
+          error_code: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN message_attachments.error_code
+            ELSE COALESCE(${attachment.errorCode || null}::text, message_attachments.error_code)
+          END`,
           provider_metadata: attachment.providerMetadata ?? {},
           updated_at: new Date(),
         }),

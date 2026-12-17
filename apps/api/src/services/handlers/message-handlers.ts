@@ -14,6 +14,7 @@ import {
   isSuppressionEnforced,
   recordSuppressedInbound,
 } from "../../channel-spine/application/contact-policy.js";
+import { linkedDeviceEventDownloadStatus } from "../../channel-spine/providers/whatsapp-linked-device/attachment-state.js";
 import { normalizeLinkedDeviceMessageEvent } from "../../channel-spine/providers/whatsapp-linked-device/normalize.js";
 import { shadowLinkedDeviceLegacyMutation } from "../../channel-spine/providers/whatsapp-linked-device/shadow.js";
 import { compareLinkedDeviceMessageShadow } from "../../channel-spine/providers/whatsapp-linked-device/shadow-compare.js";
@@ -300,14 +301,7 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
 
     // Store the message - also normalize sender_jid
     // Determine media download status based on whether it's a history sync with deferred media
-    const hasMediaReference = Boolean(
-      payload.mediaDirectPath && payload.mediaKey,
-    );
-    const mediaDownloadStatus = payload.mediaUrl
-      ? "completed"
-      : hasMediaReference
-        ? "pending"
-        : null;
+    const mediaDownloadStatus = linkedDeviceEventDownloadStatus(payload);
     const messageStatus: MessageStatus = payload.fromMe
       ? (payload.status ?? "sent")
       : "delivered";
