@@ -211,7 +211,7 @@ func (c *PGContainer) GetProcessedCommand(ctx context.Context, commandID string)
 // an intent can never overwrite an existing intent or completed result.
 func (c *PGContainer) BeginSendCommand(ctx context.Context, commandID, commandType string, intent []byte) (bool, error) {
 	result, err := c.db.ExecContext(ctx, `INSERT INTO processed_commands (connection_id, command_id, command_type, result)
- VALUES ($1,$2,$3,$4) ON CONFLICT (connection_id, command_id) DO NOTHING`, c.connectionID, commandID, commandType, intent)
+ VALUES ($1,$2,$3,$4) ON CONFLICT (connection_id, command_id) DO NOTHING`, c.connectionID, commandID, commandType, string(intent))
 	if err != nil {
 		return false, fmt.Errorf("claim send intent: %w", err)
 	}
@@ -228,7 +228,7 @@ func (c *PGContainer) SaveProcessedCommand(ctx context.Context, commandID, comma
         SET result = EXCLUDED.result, processed_at = now(), event_published = false
         WHERE processed_commands.result->>'in_flight' = 'true'
           AND NOT processed_commands.event_published
-	`, c.connectionID, commandID, commandType, result)
+	`, c.connectionID, commandID, commandType, string(result))
 	if err != nil {
 		return fmt.Errorf("save processed command: %w", err)
 	}

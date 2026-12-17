@@ -29,6 +29,43 @@ output=$(docker run --rm \
   ')
 [[ $output == ok ]]
 
+# Optional worker-only endpoint (e.g. a transaction pooler): only the worker URL
+# moves; the manager URL stays on postgres:5432.
+output=$(docker run --rm \
+  -e POSTGRES_USER=service -e POSTGRES_DB=wateaminbox \
+  -e POSTGRES_PASSWORD_FILE=/secrets/admin-db \
+  -e WORKER_POSTGRES_PASSWORD_FILE=/secrets/worker-db \
+  -e NATS_SERVICE_PASSWORD_FILE=/secrets/service-nats \
+  -e NATS_WORKER_PASSWORD_FILE=/secrets/worker-nats \
+  -e WORKER_DATABASE_HOST=pgbouncer -e WORKER_DATABASE_PORT=6432 \
+  -e WORKER_DATABASE_OPTIONS=binary_parameters=yes \
+  -v "$tmp:/secrets:ro" \
+  -v "$ROOT/infrastructure/docker/secret-entrypoint.sh:/entrypoint:ro" \
+  alpine:3.22 /bin/sh /entrypoint sh -ec '
+    case "$DATABASE_URL" in postgresql://service:AdminPassword_*@postgres:5432/wateaminbox\?sslmode=disable) ;; *) exit 1;; esac
+    case "$WORKER_DATABASE_URL" in postgresql://wateaminbox_worker:WorkerPassword_*@pgbouncer:6432/wateaminbox\?sslmode=disable\&binary_parameters=yes) ;; *) exit 1;; esac
+    test -z "${worker_db_host-}${worker_db_port-}${worker_db_options-}"
+    printf ok
+  ')
+[[ $output == ok ]]
+
+for bad in \
+  'WORKER_DATABASE_HOST=evil.example/x' 'WORKER_DATABASE_HOST=-x' 'WORKER_DATABASE_PORT=0' \
+  'WORKER_DATABASE_PORT=70000' 'WORKER_DATABASE_PORT=64x' \
+  'WORKER_DATABASE_OPTIONS=sslmode=require' 'WORKER_DATABASE_OPTIONS=user=postgres' \
+  'WORKER_DATABASE_OPTIONS=a=b#c' 'WORKER_DATABASE_OPTIONS=&a=b'; do
+  if docker run --rm \
+    -e POSTGRES_DB=wateaminbox -e "$bad" \
+    -e WORKER_POSTGRES_PASSWORD_FILE=/secrets/worker-db \
+    -e NATS_WORKER_PASSWORD_FILE=/secrets/worker-nats \
+    -v "$tmp:/secrets:ro" \
+    -v "$ROOT/infrastructure/docker/secret-entrypoint.sh:/entrypoint:ro" \
+    alpine:3.22 /bin/sh /entrypoint true >/dev/null 2>&1; then
+    echo "entrypoint accepted an unsafe worker database endpoint: $bad" >&2
+    exit 1
+  fi
+done
+
 if docker run --rm \
   -e POSTGRES_DB=wateaminbox \
   -e WORKER_POSTGRES_PASSWORD_FILE=/secrets/worker-db \

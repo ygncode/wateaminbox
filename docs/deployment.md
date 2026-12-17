@@ -145,7 +145,15 @@ The runtime names match the applications: `secret-entrypoint.sh` derives the
 manager `DATABASE_URL` from `postgres_password` and the privileged `NATS_URL`
 from `nats_service_password`. The orchestrator separately receives
 `WORKER_DATABASE_URL` derived from `worker_postgres_password` and
-`WORKER_NATS_URL` derived from `nats_worker_password`. Child workers receive
+`WORKER_NATS_URL` derived from `nats_worker_password`. The worker URL points
+at `postgres:5432` unless the orchestrator sets the optional
+`WORKER_DATABASE_HOST`, `WORKER_DATABASE_PORT` and `WORKER_DATABASE_OPTIONS`
+(extra `&`-joined URL options, e.g. `binary_parameters=yes`; `sslmode`, user,
+host, port and database cannot be overridden). Use them only to put a
+worker-only transaction pooler such as PgBouncer in front of PostgreSQL; the
+manager `DATABASE_URL` always stays direct. Behind a transaction pooler,
+workers need `binary_parameters=yes`: lib/pq otherwise prepares each query on
+one server connection and binds it on whichever the pooler lends next. Child workers receive
 only those restricted URLs through the audited allowlist; they never inherit
 the manager database or service NATS credential. API also receives
 `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `JWT_SECRET`,

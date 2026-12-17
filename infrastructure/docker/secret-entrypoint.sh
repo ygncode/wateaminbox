@@ -53,7 +53,26 @@ if [ -n "${WORKER_POSTGRES_PASSWORD:-}" ] || [ -n "${NATS_WORKER_PASSWORD:-}" ];
   : "${WORKER_POSTGRES_PASSWORD:?WORKER_POSTGRES_PASSWORD is required with restricted worker credentials}"
   : "${NATS_WORKER_PASSWORD:?NATS_WORKER_PASSWORD is required with restricted worker credentials}"
   : "${POSTGRES_DB:?POSTGRES_DB is required to derive WORKER_DATABASE_URL}"
-  export WORKER_DATABASE_URL="postgresql://wateaminbox_worker:${WORKER_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
+  # Optional worker-only endpoint, e.g. a transaction pooler in front of
+  # PostgreSQL. Defaults keep the direct postgres:5432 route. Extra options are
+  # appended after sslmode=disable (e.g. binary_parameters=yes for poolers).
+  worker_db_host=${WORKER_DATABASE_HOST:-postgres}
+  worker_db_port=${WORKER_DATABASE_PORT:-5432}
+  worker_db_options=${WORKER_DATABASE_OPTIONS:-}
+  case "$worker_db_host" in
+    ''|-*|*[!A-Za-z0-9.-]*) echo "secret-entrypoint: invalid WORKER_DATABASE_HOST" >&2; exit 1 ;;
+  esac
+  case "$worker_db_port" in
+    ''|0*|*[!0-9]*) echo "secret-entrypoint: invalid WORKER_DATABASE_PORT" >&2; exit 1 ;;
+  esac
+  [ "$worker_db_port" -le 65535 ] || { echo "secret-entrypoint: invalid WORKER_DATABASE_PORT" >&2; exit 1; }
+  case "$worker_db_options" in
+    '') ;;
+    *[!A-Za-z0-9_=\&.-]*|\&*|*\&|*\&\&*|*sslmode=*|*password=*|*user=*|*host=*|*port=*|*dbname=*)
+      echo "secret-entrypoint: invalid WORKER_DATABASE_OPTIONS" >&2; exit 1 ;;
+  esac
+  export WORKER_DATABASE_URL="postgresql://wateaminbox_worker:${WORKER_POSTGRES_PASSWORD}@${worker_db_host}:${worker_db_port}/${POSTGRES_DB}?sslmode=disable${worker_db_options:+&$worker_db_options}"
+  unset worker_db_host worker_db_port worker_db_options
   export WORKER_NATS_URL="nats://worker:${NATS_WORKER_PASSWORD}@nats:4222"
 fi
 # Retain only the URLs consumed by services; avoid duplicate plaintext password
