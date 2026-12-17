@@ -11,6 +11,10 @@ import {
   shutdownAbandonedPairingSessions,
 } from "./services/abandoned-pairing-session.service.js";
 import {
+  initializeTelegramWebhookWatch,
+  shutdownTelegramWebhookWatch,
+} from "./services/telegram-webhook-watch.service.js";
+import {
   initializeChannelAttachmentFetch,
   shutdownChannelAttachmentFetch,
 } from "./services/channel-attachment-fetch.service.js";
@@ -46,6 +50,10 @@ import {
   initializeConnectionPurgeCleanup,
   shutdownConnectionPurgeCleanup,
 } from "./services/connection-purge-cleanup.service.js";
+import {
+  initializeEndedSessionOutboxCleanup,
+  shutdownEndedSessionOutboxCleanup,
+} from "./services/ended-session-outbox-cleanup.service.js";
 import {
   initializeMessageCleanup,
   shutdownMessageCleanup,
@@ -112,6 +120,8 @@ if (!isTestEnvironment) {
   initializeConnectionPurgeCleanup();
   initializeConnectionEmailAlerts();
   initializeAbandonedPairingSessions();
+  initializeEndedSessionOutboxCleanup();
+  initializeTelegramWebhookWatch();
   initializeChannelSpineReconciler();
 
   logger.info(
@@ -160,6 +170,11 @@ function shutdownSteps(): ShutdownStep[] {
       name: "abandoned-pairing-sessions",
       run: shutdownAbandonedPairingSessions,
     },
+    {
+      name: "ended-session-outbox-cleanup",
+      run: shutdownEndedSessionOutboxCleanup,
+    },
+    { name: "telegram-webhook-watch", run: shutdownTelegramWebhookWatch },
     { name: "channel-outbound", run: shutdownChannelOutbound },
     { name: "channel-event-retry", run: shutdownChannelEventRetry },
     {

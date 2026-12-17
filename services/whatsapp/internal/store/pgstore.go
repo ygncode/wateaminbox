@@ -211,7 +211,7 @@ func (c *PGContainer) GetProcessedCommand(ctx context.Context, commandID string)
 // an intent can never overwrite an existing intent or completed result.
 func (c *PGContainer) BeginSendCommand(ctx context.Context, commandID, commandType string, intent []byte) (bool, error) {
 	result, err := c.db.ExecContext(ctx, `INSERT INTO processed_commands (connection_id, command_id, command_type, result)
- VALUES ($1,$2,$3,$4) ON CONFLICT (connection_id, command_id) DO NOTHING`, c.connectionID, commandID, commandType, intent)
+ VALUES ($1,$2,$3,$4) ON CONFLICT (connection_id, command_id) DO NOTHING`, c.connectionID, commandID, commandType, string(intent))
 	if err != nil {
 		return false, fmt.Errorf("claim send intent: %w", err)
 	}
@@ -228,7 +228,7 @@ func (c *PGContainer) SaveProcessedCommand(ctx context.Context, commandID, comma
         SET result = EXCLUDED.result, processed_at = now(), event_published = false
         WHERE processed_commands.result->>'in_flight' = 'true'
           AND NOT processed_commands.event_published
-	`, c.connectionID, commandID, commandType, result)
+	`, c.connectionID, commandID, commandType, string(result))
 	if err != nil {
 		return fmt.Errorf("save processed command: %w", err)
 	}
@@ -343,11 +343,16 @@ func (c *PGContainer) ListPendingEvents(
 	ctx context.Context,
 	limit int,
 ) ([]natsClient.PendingEvent, error) {
+	// Qualify the sort key: a bare `event_id` binds to the `event_id::text`
+	// output column, which no index provides, so a backlog was sorted in full
+	// on every poll. The uuid column orders identically (hex text of a uuid
+	// sorts like its bytes) and lets worker_event_outbox_unpublished_idx
+	// return the oldest rows directly.
 	rows, err := c.db.QueryContext(ctx, `
 		SELECT event_id::text, subject, payload
 		FROM worker_event_outbox
 		WHERE connection_id = $1 AND published_at IS NULL
-		ORDER BY created_at ASC, event_id ASC
+		ORDER BY worker_event_outbox.created_at ASC, worker_event_outbox.event_id ASC
 		LIMIT $2
 	`, c.connectionID, limit)
 	if err != nil {

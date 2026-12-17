@@ -7,6 +7,7 @@ import {
   resolveTelegramWebhookSecret,
 } from "../services/channel-credential.service.js";
 import { ChannelAdapterRegistry } from "./application/adapter-registry.js";
+import { channelGateways } from "./providers/external-gateway/gateways.js";
 import { telegramTransportPorts } from "./providers/telegram-bot/ports.js";
 import { WhatsAppLinkedDeviceAdapter } from "./providers/whatsapp-linked-device/adapter.js";
 import { LinkedDeviceNatsTransport } from "./providers/whatsapp-linked-device/transport.js";
@@ -24,3 +25,9 @@ channelAdapterRegistry.register(
     outboundTransport: new TelegramBotApiTransport(telegramTransportPorts),
   }),
 );
+// One adapter per configured gateway. With no gateway configured this
+// registers nothing, so the provider key stays unknown to the registry and
+// every route that asks for it fails closed.
+for (const gateway of channelGateways.values()) {
+  channelAdapterRegistry.register(gateway.adapter);
+}

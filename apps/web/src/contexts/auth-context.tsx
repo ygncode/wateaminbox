@@ -20,6 +20,7 @@ import {
   updateCurrentUserProfile,
 } from "../lib/api";
 import { applyAccountLanguage } from "../lib/i18n";
+import { setSessionHint } from "../lib/session-hint";
 import { useChatStore } from "../stores/chat-store";
 import {
   restoreSession,
@@ -36,6 +37,8 @@ export interface AuthUser {
   hasCustomAvatar: boolean;
   /** Interface language saved on the account, or null if never chosen. */
   preferredLanguage: string | null;
+  /** Interface theme saved on the account, or null if never chosen. */
+  themePreference: string | null;
 }
 
 export interface AuthState {
@@ -85,6 +88,7 @@ interface ApiUser {
   gravatarUrl?: string;
   hasCustomAvatar?: boolean;
   preferredLanguage?: string | null;
+  themePreference?: string | null;
 }
 
 function mapApiUser(apiUser: ApiUser): AuthUser {
@@ -99,6 +103,7 @@ function mapApiUser(apiUser: ApiUser): AuthUser {
     gravatarUrl: apiUser.gravatarUrl,
     hasCustomAvatar: Boolean(apiUser.hasCustomAvatar),
     preferredLanguage: apiUser.preferredLanguage ?? null,
+    themePreference: apiUser.themePreference ?? null,
   };
 }
 
@@ -191,6 +196,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (verdict === "rejected") throw sessionExpiredError();
     if (verdict === "unverified") setState(UNAVAILABLE_STATE);
   }, []);
+
+  // Remember whether this browser is signed in, so the next cold load can
+  // paint the right loader before the session is confirmed.
+  React.useEffect(() => {
+    if (state.isAuthenticated) setSessionHint(true);
+    else if (!state.isLoading && !state.authUnavailable) setSessionHint(false);
+  }, [state.isAuthenticated, state.isLoading, state.authUnavailable]);
 
   React.useEffect(() => {
     initializeAuth();

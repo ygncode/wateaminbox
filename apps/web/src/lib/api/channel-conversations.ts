@@ -30,6 +30,16 @@ export interface ChannelConversation {
     addressDisplay: string | null;
     avatarUrl: string | null;
   } | null;
+  /**
+   * True while the other person has yet to accept this account on their
+   * network (a friend request, say). Nothing can be sent until they do.
+   */
+  awaitingAcceptance?: boolean;
+  /**
+   * True once the account is no longer in the conversation: it left the
+   * group, was removed, or the group is gone. Nothing can be sent.
+   */
+  leftConversation?: boolean;
 }
 
 export interface ChannelMessageAttachment {

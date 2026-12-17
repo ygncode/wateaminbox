@@ -9,9 +9,16 @@ import {
   toDbDate,
 } from "@wateaminbox/shared";
 import { sql } from "kysely";
+import {
+  activeSuppressions,
+  isSuppressionEnforced,
+  recordSuppressedInbound,
+} from "../../channel-spine/application/contact-policy.js";
+import { linkedDeviceEventDownloadStatus } from "../../channel-spine/providers/whatsapp-linked-device/attachment-state.js";
 import { normalizeLinkedDeviceMessageEvent } from "../../channel-spine/providers/whatsapp-linked-device/normalize.js";
 import { shadowLinkedDeviceLegacyMutation } from "../../channel-spine/providers/whatsapp-linked-device/shadow.js";
 import { compareLinkedDeviceMessageShadow } from "../../channel-spine/providers/whatsapp-linked-device/shadow-compare.js";
+import { findKnownGroupSenderAvatar } from "../../lib/group-sender-avatars.js";
 import { formatError } from "../../lib/logger.js";
 import { buildInboundMessageMetadata } from "../../lib/message-formatters.js";
 import {
@@ -270,16 +277,31 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
         null;
     }
 
+    // A participant's picture reaches message rows only through the
+    // profile-picture event, which updates the rows that already exist. Seed a
+    // new message with the picture already known for this sender so later
+    // messages do not lose the avatar the earlier ones show.
+    const senderAvatarUrl =
+      isGroupMessage &&
+      !payload.fromMe &&
+      normalizedSenderJid &&
+      !normalizedSenderJid.includes("@g.us")
+        ? await findKnownGroupSenderAvatar(tenantDb, {
+            connectionId: connection.id,
+            groupContactId: contact.id,
+            senderJid: normalizedSenderJid,
+          }).catch((error) => {
+            logger.warn(
+              { error: formatError(error), jid: normalizedSenderJid },
+              "Failed to resolve known group sender avatar",
+            );
+            return null;
+          })
+        : null;
+
     // Store the message - also normalize sender_jid
     // Determine media download status based on whether it's a history sync with deferred media
-    const hasMediaReference = Boolean(
-      payload.mediaDirectPath && payload.mediaKey,
-    );
-    const mediaDownloadStatus = payload.mediaUrl
-      ? "completed"
-      : hasMediaReference
-        ? "pending"
-        : null;
+    const mediaDownloadStatus = linkedDeviceEventDownloadStatus(payload);
     const messageStatus: MessageStatus = payload.fromMe
       ? (payload.status ?? "sent")
       : "delivered";
@@ -317,13 +339,35 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
     // versa) would corrupt the SLA clock. See conversation-case.service.ts
     // for why the case-open step itself is additionally safe under retries
     // and concurrent events (partial unique index + ON CONFLICT DO NOTHING).
-    const { insertResult } = await tenantDb
+    const { insertResult, suppressed } = await tenantDb
       .transaction()
       .execute(async (trx) => {
         if (!(await lockActiveConnectionForEvent(trx, connection.id))) {
           throw new PermanentEventError(
             `Message event references inactive connection ${connection.id}`,
           );
+        }
+        // Customer suppression gate (contact blocking, phase 2). The phone's
+        // own blocklist already stops a contact blocked on WhatsApp; this
+        // covers a merged customer blocked through another channel, and a
+        // mute. Only live inbound direct messages are gated - history sync
+        // is the past, and a person block never silences a group.
+        let silenced = false;
+        if (
+          !payload.fromMe &&
+          !payload.isHistorySync &&
+          !isGroupMessage &&
+          (await isSuppressionEnforced(trx))
+        ) {
+          const suppressions = await activeSuppressions(trx, contact.id);
+          if (suppressions.some((row) => row.scope === "block")) {
+            await recordSuppressedInbound(trx, {
+              contactId: contact.id,
+              channel: "whatsapp",
+            });
+            return { insertResult: null, caseResult: null, suppressed: true };
+          }
+          silenced = suppressions.some((row) => row.scope === "mute_inbound");
         }
         // Linked-device outbound messages use the same contact lock as API and
         // automatic sends, so an auto reply cannot pass its unanswered check
@@ -344,7 +388,7 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
           from_me: payload.fromMe,
           sender_jid: normalizedSenderJid,
           sender_name: senderName,
-          sender_avatar_url: null,
+          sender_avatar_url: senderAvatarUrl,
           message_type: payload.messageType as MessageType,
           content: payload.content,
           search_vector: sql`to_tsvector('english', ${payload.content ?? ""})`,
@@ -398,6 +442,9 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
                   THEN messages.sender_name
                 ELSE COALESCE(excluded.sender_name, messages.sender_name)
               END`,
+                    sender_avatar_url: sql<
+                      string | null
+                    >`COALESCE(messages.sender_avatar_url, excluded.sender_avatar_url)`,
                     // Merge rather than replace. History replay can omit a
                     // filename or other metadata that the original event
                     // carried, so retain existing keys while accepting new
@@ -440,7 +487,7 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
         // processing - including opening/reopening a case, which must never
         // happen for a message that was already processed.
         if (!insertResult) {
-          return { insertResult: null, caseResult: null };
+          return { insertResult: null, caseResult: null, suppressed: false };
         }
 
         // Open/reopen the contact's conversation case FIRST, before any
@@ -456,7 +503,7 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
         let caseResult: Awaited<
           ReturnType<typeof openOrReopenCaseForInboundMessage>
         > = null;
-        if (!payload.fromMe && !payload.isHistorySync) {
+        if (!payload.fromMe && !payload.isHistorySync && !silenced) {
           caseResult = await openOrReopenCaseForInboundMessage(
             trx,
             companyId,
@@ -528,12 +575,14 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
         }
 
         if (!payload.isHistorySync) {
+          // A muted person's message still refreshes open screens (the
+          // realtime lane) but raises no push notification.
           await enqueueMessageDelivery(
             trx,
             companyId,
             connection.id,
             insertResult.id,
-            !payload.fromMe,
+            !payload.fromMe && !silenced,
             caseResult,
           );
           if (caseResult?.unassignedPreviousAssignee) {
@@ -562,8 +611,16 @@ export async function handleMessageEvent(event: MessageEvent): Promise<void> {
             insertResult.id,
           );
         }
-        return { insertResult, caseResult };
+        return { insertResult, caseResult, suppressed: false };
       });
+
+    if (suppressed) {
+      logger.debug(
+        { companyId, connectionId },
+        "Dropped inbound message from a blocked customer",
+      );
+      return;
+    }
 
     // If insert was skipped due to duplicate, skip all downstream processing.
     if (!insertResult) {

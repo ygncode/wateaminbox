@@ -51,6 +51,11 @@ export interface Message {
   metadata?: MessageMetadata;
   replyToMessageId?: string;
   replyToMessage?: Message;
+  /**
+   * Set on a `replyToMessage` rebuilt from WhatsApp's copy of the quote
+   * because the original is not stored; its `id` is the WhatsApp message id.
+   */
+  isSnapshot?: boolean;
   isForwarded?: boolean;
   isDeleted?: boolean;
   isStarred?: boolean;
@@ -74,7 +79,11 @@ export type MessageType =
   | "template";
 
 export type MessageStatus =
-  "pending" | "sent" | "delivered" | "read" | "failed";
+  | "pending"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed";
 
 const MESSAGE_STATUS_RANK: Record<Exclude<MessageStatus, "failed">, number> = {
   pending: 0,
@@ -102,7 +111,12 @@ export function advanceMessageStatus(
 }
 
 export type ScheduledMessageStatus =
-  "scheduled" | "processing" | "sent" | "failed" | "canceled" | "skipped";
+  | "scheduled"
+  | "processing"
+  | "sent"
+  | "failed"
+  | "canceled"
+  | "skipped";
 
 /**
  * An outbound message queued for future delivery. Timestamps are ISO 8601 UTC
@@ -137,7 +151,11 @@ export interface ScheduledMessage {
 }
 
 export type MediaDownloadStatus =
-  "pending" | "downloading" | "completed" | "failed" | null;
+  | "pending"
+  | "downloading"
+  | "completed"
+  | "failed"
+  | null;
 
 export interface MessageMetadata {
   /**
@@ -177,6 +195,12 @@ export interface MessageMetadata {
   // Deferred media download fields
   mediaPending?: boolean; // True if media needs to be downloaded on-demand
   mediaDownloadStatus?: MediaDownloadStatus;
+  /**
+   * The WhatsApp connection that can download pending media on demand. Set
+   * only while `mediaPending`; the client checks that connection's live status
+   * to tell media that can still be fetched from media WhatsApp no longer has.
+   */
+  mediaConnectionId?: string | null;
   // Error-related fields for failed messages
   error?: string; // Error code, e.g., "delivery_timeout", "network_error", "rate_limit"
   errorMessage?: string; // Human-readable error message

@@ -12,8 +12,9 @@ import {
   publishOutboxCommand,
 } from "../lib/nats/index.js";
 import { broadcastToCompany } from "../lib/realtime.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
 import {
-  claimReadyWorkspace,
+  claimReadyWorkspaceOrNextDue,
   finishWorkspaceDispatch,
   recoverOutboxDispatch,
   releaseWorkspaceDispatch,
@@ -26,14 +27,10 @@ import {
 import { getActiveSessionId } from "./whatsapp/session.js";
 
 const logger = createLogger("CommandOutbox");
-const POLL_INTERVAL_MS = 1_000;
 const BATCH_SIZE = 25;
 const MAX_ATTEMPTS = 10;
 const CLAIM_LEASE_MS = 30_000;
 
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-let stopping = false;
 let lastPollAt: Date | null = null;
 let lastPublishLatencyMs: number | null = null;
 let publishedTotal = 0;
@@ -41,9 +38,9 @@ let failedTotal = 0;
 
 export function getCommandOutboxHealth() {
   return {
-    initialized: timer !== null || running,
-    running,
-    stopping,
+    initialized: poller.scheduled || poller.running,
+    running: poller.running,
+    stopping: poller.isStopping,
     lastPollAt,
     lastPublishLatencyMs,
     publishedTotal,
@@ -166,6 +163,9 @@ export async function enqueueCommand(
       created_at: databaseNow,
     })
     .execute();
+  // Optimisation only: the caller may still be inside its transaction; the
+  // poller retries briefly after a wake, and polling remains authoritative.
+  wakeCommandOutbox();
   return id;
 }
 
@@ -395,18 +395,47 @@ export async function dispatchCompany(
   return rows.length;
 }
 
-export async function dispatchPendingCommands(): Promise<number> {
+/**
+ * Earliest local time (performance.now()) at which the global recovery page
+ * can be due. Recovery runs once a minute across all replicas; until then the
+ * dispatcher skips its transaction instead of opening one every tick. Another
+ * replica can only move next_run_at later, so a stale value merely costs one
+ * extra probe. Not a correctness gate: recovery still runs within a minute.
+ */
+let recoveryNotBefore = 0;
+
+export function resetOutboxRecoverySchedule(): void {
+  recoveryNotBefore = 0;
+}
+
+async function runRecoveryIfDue(): Promise<void> {
+  if (performance.now() < recoveryNotBefore) return;
   try {
-    await recoverOutboxDispatch();
+    const waitMs = await recoverOutboxDispatch();
+    // Unknown (missing row) keeps the historic per-tick behaviour.
+    recoveryNotBefore =
+      waitMs === null ? 0 : performance.now() + Math.max(0, waitMs);
   } catch (error) {
+    recoveryNotBefore = 0;
     logger.warn({ err: formatError(error) }, "Outbox recovery scan will retry");
   }
+}
+
+async function dispatchReadyWorkspaces(): Promise<
+  TickResult & { processed: number }
+> {
+  await runRecoveryIfDue();
   let processed = 0;
+  let nextDueMs: number | null = null;
   // Bound each turn; replicas share the durable ready list. A busy workspace
   // rejoins behind older due work instead of monopolizing a full scan.
   for (let turn = 0; turn < 4; turn++) {
-    const claim = await claimReadyWorkspace();
-    if (!claim) break;
+    const next = await claimReadyWorkspaceOrNextDue();
+    const claim = next.claim;
+    if (!claim) {
+      nextDueMs = next.nextDueMs;
+      break;
+    }
     try {
       processed += await dispatchCompany(claim.company_id);
       await finishWorkspaceDispatch(claim);
@@ -415,38 +444,40 @@ export async function dispatchPendingCommands(): Promise<number> {
       logger.error({ err: formatError(error) }, "Workspace dispatch failed");
     }
   }
-  return processed;
+  return {
+    processed,
+    worked: processed > 0,
+    nextDueMs,
+    // The recovery scan's own timer: caps the sleep without claiming that a
+    // committed row is waiting.
+    nextCheckMs: Math.max(0, recoveryNotBefore - performance.now()),
+  };
 }
 
-async function poll(): Promise<void> {
-  if (running || stopping) return;
-  running = true;
-  lastPollAt = new Date();
-  let processed = 0;
-  try {
-    processed = await dispatchPendingCommands();
-  } catch (error) {
-    logger.error({ err: formatError(error) }, "Outbox polling failed");
-  } finally {
-    running = false;
-    if (!stopping)
-      timer = setTimeout(poll, processed > 0 ? 25 : POLL_INTERVAL_MS);
-  }
+export async function dispatchPendingCommands(): Promise<number> {
+  return (await dispatchReadyWorkspaces()).processed;
+}
+
+const poller = new DispatchPoller(
+  async () => {
+    lastPollAt = new Date();
+    return dispatchReadyWorkspaces();
+  },
+  (error) => logger.error({ err: formatError(error) }, "Outbox polling failed"),
+);
+
+/** Poll soon; no-op unless the dispatcher runs in this process. */
+export function wakeCommandOutbox(): void {
+  poller.wake();
 }
 
 export function initializeCommandOutbox(): void {
-  if (timer || running) return;
-  stopping = false;
-  timer = setTimeout(poll, 0);
+  if (poller.scheduled || poller.running) return;
+  poller.start();
   logger.info("Command outbox dispatcher initialized");
 }
 
 export async function shutdownCommandOutbox(): Promise<void> {
-  stopping = true;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  while (running) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await poller.stop();
   logger.info("Command outbox dispatcher stopped");
 }

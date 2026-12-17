@@ -263,6 +263,43 @@ describe("production environment validation", () => {
     );
   });
 
+  test("Google sign-in is optional but must be configured as a pair", () => {
+    expect(() =>
+      validateProductionEnv(
+        productionEnv({ GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "" }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateProductionEnv(
+        productionEnv({
+          GOOGLE_CLIENT_ID: "123.apps.googleusercontent.com",
+          GOOGLE_CLIENT_SECRET: "GOCSPX-live-google-secret",
+        }),
+      ),
+    ).not.toThrow();
+    expectInvalid(
+      {
+        GOOGLE_CLIENT_ID: "123.apps.googleusercontent.com",
+        GOOGLE_CLIENT_SECRET: "",
+      },
+      /must both be set/,
+    );
+    expectInvalid(
+      {
+        GOOGLE_CLIENT_ID: "",
+        GOOGLE_CLIENT_SECRET: "GOCSPX-live-google-secret",
+      },
+      /must both be set/,
+    );
+    expectInvalid(
+      {
+        GOOGLE_CLIENT_ID: "123.apps.googleusercontent.com",
+        GOOGLE_CLIENT_SECRET: "secret",
+      },
+      /GOOGLE_CLIENT_SECRET/,
+    );
+  });
+
   test("requires effective production rate limiting", () => {
     expectInvalid({ RATE_LIMIT_ENABLED: false }, /must be true/);
     expectInvalid(
@@ -587,4 +624,95 @@ describe("refresh token reuse grace window", () => {
     const negative = await resolveGraceSeconds("-1");
     expect(negative.exitCode).not.toBe(0);
   }, 30_000);
+});
+
+describe("database pool recycling", () => {
+  async function resolvePoolRecycling(
+    overrides: Record<string, string | undefined>,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const childEnv: Record<string, string> = {
+      ...(process.env as Record<string, string>),
+      NODE_ENV: "development",
+      JWT_SECRET: "an-explicitly-supplied-secret-123456789",
+      CENTRIFUGO_TOKEN_HMAC_SECRET: "a-distinct-explicit-secret-987654321",
+    };
+    delete childEnv.DB_POOL_IDLE_TIMEOUT_MS;
+    delete childEnv.DB_POOL_MAX_LIFETIME_SECONDS;
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value !== undefined) childEnv[key] = value;
+    }
+
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        'const { env } = await import("./src/lib/env.ts"); console.log(`${env.DB_POOL_IDLE_TIMEOUT_MS} ${env.DB_POOL_MAX_LIFETIME_SECONDS}`)',
+      ],
+      {
+        cwd: new URL("../..", import.meta.url).pathname,
+        env: childEnv,
+        stderr: "pipe",
+        stdout: "pipe",
+      },
+    );
+    const [stdout, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { exitCode: await child.exited, stdout: stdout.trim(), stderr };
+  }
+
+  test("defaults to a 5-minute idle timeout and a 1-hour lifetime", async () => {
+    const result = await resolvePoolRecycling({});
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("300000 3600");
+  }, 30_000);
+
+  test("accepts 0 for both, which turns each limit off", async () => {
+    const result = await resolvePoolRecycling({
+      DB_POOL_IDLE_TIMEOUT_MS: "0",
+      DB_POOL_MAX_LIFETIME_SECONDS: "0",
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("0 0");
+  }, 30_000);
+
+  test("rejects an idle timeout above an hour", async () => {
+    const result = await resolvePoolRecycling({
+      DB_POOL_IDLE_TIMEOUT_MS: "3600001",
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /DB_POOL_IDLE_TIMEOUT_MS must be an integer between 0 and 3600000/,
+    );
+  }, 30_000);
+
+  test("rejects a fractional or negative lifetime", async () => {
+    for (const value of ["1.5", "-1"]) {
+      const result = await resolvePoolRecycling({
+        DB_POOL_MAX_LIFETIME_SECONDS: value,
+      });
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toMatch(
+        /DB_POOL_MAX_LIFETIME_SECONDS must be an integer between 0 and 86400/,
+      );
+    }
+  }, 30_000);
+
+  test("production validation rejects out-of-bounds values", () => {
+    expect(() =>
+      validateProductionEnv(
+        productionEnv({ DB_POOL_IDLE_TIMEOUT_MS: 3_600_001 }),
+      ),
+    ).toThrow(/pool recycling settings are out of bounds/);
+    expect(() =>
+      validateProductionEnv(
+        productionEnv({ DB_POOL_MAX_LIFETIME_SECONDS: -1 }),
+      ),
+    ).toThrow(/pool recycling settings are out of bounds/);
+  });
 });

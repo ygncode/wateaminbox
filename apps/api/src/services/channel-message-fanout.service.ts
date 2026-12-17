@@ -1,6 +1,7 @@
 import type { TenantDatabase } from "@wateaminbox/database";
 import type { Transaction } from "kysely";
 import { sql } from "kysely";
+import { wakeChannelMessageDelivery } from "./channel-poller.js";
 
 /**
  * Queue realtime fanout for a message that this workspace just wrote.
@@ -25,6 +26,9 @@ export async function enqueueOutboundRealtimeFanout(
     VALUES
       (${companyId}::uuid, ${channelAccountId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, 'realtime', NULL)
     ON CONFLICT DO NOTHING`.execute(trx);
+  // Still inside the caller's transaction; the lane retries briefly after a
+  // wake so it sees the row once it commits. Polling finds it regardless.
+  wakeChannelMessageDelivery("realtime");
 }
 
 /**

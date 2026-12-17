@@ -5,7 +5,9 @@
  */
 import { getContactDisplayName } from "@wateaminbox/shared";
 import { Hono } from "hono";
+import { loadAlbumQuoteRows, pickAlbumQuote } from "../../lib/album-quotes.js";
 import { badRequest, notFound } from "../../lib/errors.js";
+import { hydrateGroupSenderAvatars } from "../../lib/group-sender-avatars.js";
 import {
   authorizeMessageMedia,
   formatMessagesForFetch,
@@ -13,6 +15,7 @@ import {
   type QuotedMessageSimple,
 } from "../../lib/message-formatters.js";
 import { loadMessageReactions } from "../../lib/message-reactions.js";
+import { readQuotedSnapshot } from "../../lib/quoted-snapshots.js";
 import { extractPaginationParams } from "../../lib/route-helpers.js";
 import { getRouteContext } from "../../middleware/context.js";
 import { hasContactVisibility } from "../../middleware/resource-visibility.js";
@@ -91,6 +94,37 @@ fetchRoutes.get("/", async (c) => {
         .filter((q) => q.message_id !== null)
         .map((q) => [q.message_id as string, q]),
     );
+
+    // Album replies quote the album parent id; use the album's first item.
+    const albumRows = await loadAlbumQuoteRows(
+      tenantDb,
+      messages as MessageDbRow[],
+      new Set(quotedMessages.keys()),
+    );
+    for (const message of messages as MessageDbRow[]) {
+      const key = message.quoted_message_id;
+      if (!key || quotedMessages.has(key)) continue;
+      const album = pickAlbumQuote(albumRows, message);
+      if (album) {
+        quotedMessages.set(key, {
+          message_id: key,
+          content: album.content,
+          message_type: album.message_type,
+          sender_jid: album.sender_jid,
+        });
+        continue;
+      }
+      // Last resort: WhatsApp's own copy of the quote, carried on the reply.
+      const snapshot = readQuotedSnapshot(message);
+      if (snapshot) {
+        quotedMessages.set(key, {
+          message_id: key,
+          content: snapshot.content,
+          message_type: snapshot.messageType,
+          sender_jid: snapshot.senderJid ?? null,
+        });
+      }
+    }
   }
 
   const reactionsMap = await loadMessageReactions(
@@ -103,7 +137,7 @@ fetchRoutes.get("/", async (c) => {
 
   // Format messages using shared formatter
   const authorizedMessages = await authorizeMessageMedia(
-    sortedMessages as MessageDbRow[],
+    await hydrateGroupSenderAvatars(tenantDb, sortedMessages as MessageDbRow[]),
     companyId,
   );
   const formattedMessages = formatMessagesForFetch(

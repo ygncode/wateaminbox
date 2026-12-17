@@ -84,6 +84,11 @@ export interface QuotedMessageData {
   status: string;
   createdAt: Date;
   updatedAt: Date;
+  /**
+   * Built from WhatsApp's copy carried on the reply, not from a stored row:
+   * `id` is the WhatsApp message id, so clients navigate by reference.
+   */
+  isSnapshot?: boolean;
 }
 
 /**
@@ -116,10 +121,14 @@ export interface MessageMetadata {
   fileSize: number | null;
   mediaPending: boolean;
   mediaDownloadStatus: string | null;
+  /** Connection that can fetch pending media on demand; set only while pending. */
+  mediaConnectionId?: string | null;
   mediaAlbumId?: string;
   mediaAlbumIndex?: number;
   mediaAlbumCount?: number;
   contactCards?: ContactCardData[];
+  /** Why a send failed or is unconfirmed, e.g. "send_outcome_unknown". */
+  error?: string;
 }
 
 function optionalAlbumString(
@@ -292,6 +301,8 @@ function documentDownloadOverrides(
  */
 export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
   const contactCards = normalizeStoredContactCards(msg.metadata?.contactCards);
+  const mediaPending =
+    msg.media_download_status === "pending" && msg.media_direct_path !== null;
   return {
     // The neutral pipeline records provider events as `system`; the legacy
     // enum has no such value, so the flag is what the client can branch on.
@@ -303,13 +314,23 @@ export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
     fileName:
       readStoredFileName(msg.metadata) ?? fileNameFromMediaKey(msg.media_url),
     fileSize: msg.media_size,
-    mediaPending:
-      msg.media_download_status === "pending" && msg.media_direct_path !== null,
+    mediaPending,
     mediaDownloadStatus: msg.media_download_status,
+    // Only pending media needs it: the placeholder reads the connection's live
+    // status to decide whether WhatsApp can still be asked for the file.
+    ...(mediaPending ? { mediaConnectionId: msg.whatsapp_connection_id } : {}),
     mediaAlbumId: optionalAlbumString(msg.metadata, "mediaAlbumId"),
     mediaAlbumIndex: optionalAlbumInteger(msg.metadata, "mediaAlbumIndex"),
     mediaAlbumCount: optionalAlbumInteger(msg.metadata, "mediaAlbumCount"),
     ...(contactCards.length > 0 ? { contactCards } : {}),
+    // The status icon reads this to tell an unconfirmed or failed send from
+    // one that is still sending. Without it a reload turned the amber
+    // "unconfirmed" mark back into a spinner, since the stored marker never
+    // reached the client. Only the code: the stored error_message can be an
+    // internal provider code, and the client translates the code itself.
+    ...(typeof msg.metadata?.error === "string" && msg.metadata.error
+      ? { error: msg.metadata.error }
+      : {}),
   };
 }
 

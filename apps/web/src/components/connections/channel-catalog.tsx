@@ -27,6 +27,23 @@ export interface ChannelCatalogEntry {
   implemented: boolean;
   /** Short line under an unimplemented provider. */
   note?: string;
+  /**
+   * The channel's own name, where it differs from the tile's. Telegram has a
+   * tile per way of connecting; prose about a conversation says "Telegram".
+   */
+  channelName?: string;
+  /**
+   * An entry that exists only where the deployment runs a gateway for its
+   * channel. Unlike a roadmap placeholder it is not shown greyed without
+   * one: a channel that already has a real tile should not also advertise
+   * a second way of connecting that this deployment does not offer.
+   */
+  gatewayOnly?: boolean;
+  /**
+   * Where the operator finds the scanner in the channel's own app, as a
+   * translation key, when it is not obvious.
+   */
+  scanHintKey?: string;
 }
 
 /**
@@ -48,7 +65,7 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     channel: "whatsapp",
     provider: "whatsapp_linked_device",
     Mark: WhatsAppMark,
-    tileClassName: "bg-[#25D366] text-white",
+    tileClassName: "bg-brand-whatsapp text-white",
     implemented: true,
   },
   {
@@ -57,9 +74,22 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     channel: "whatsapp",
     provider: null,
     Mark: WhatsAppMark,
-    tileClassName: "bg-[#128C7E] text-white",
+    tileClassName: "bg-brand-whatsapp-business text-white",
     implemented: false,
     note: "Coming soon",
+  },
+  {
+    // A person's own Telegram account, linked like a phone. It sees what the
+    // account sees, groups included, which a bot does not.
+    key: "telegram_account",
+    name: "Telegram",
+    channel: "telegram",
+    provider: null,
+    Mark: TelegramMark,
+    tileClassName: "bg-brand-telegram text-white",
+    implemented: false,
+    gatewayOnly: true,
+    scanHintKey: "connections.gateway.scanHintTelegram",
   },
   {
     // Telegram offers bots and user accounts; this connects a bot, and a bot
@@ -70,8 +100,9 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     channel: "telegram",
     provider: "telegram_bot",
     Mark: TelegramMark,
-    tileClassName: "bg-[#2AABEE] text-white",
+    tileClassName: "bg-brand-telegram text-white",
     implemented: true,
+    channelName: "Telegram",
   },
   {
     key: "messenger",
@@ -79,7 +110,7 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     channel: "messenger",
     provider: null,
     Mark: MessengerMark,
-    tileClassName: "bg-[#0084FF] text-white",
+    tileClassName: "bg-brand-messenger text-white",
     implemented: false,
     note: "Planned",
   },
@@ -90,7 +121,7 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     provider: null,
     Mark: InstagramMark,
     tileClassName:
-      "bg-gradient-to-br from-[#F58529] via-[#DD2A7B] to-[#8134AF] text-white",
+      "bg-gradient-to-br from-brand-instagram-1 via-brand-instagram-2 to-brand-instagram-3 text-white",
     implemented: false,
     note: "Planned",
   },
@@ -100,7 +131,7 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     channel: "line",
     provider: null,
     Mark: LineMark,
-    tileClassName: "bg-[#06C755] text-white",
+    tileClassName: "bg-brand-line text-white",
     implemented: false,
     note: "Planned",
   },
@@ -110,11 +141,49 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     channel: "email",
     provider: null,
     Mark: EmailMark,
-    tileClassName: "bg-[#5B6B79] text-white",
+    tileClassName: "bg-fg-muted text-white",
     implemented: false,
     note: "Planned",
   },
 ];
+
+/** The provider key of an account or tile served by a channel gateway. */
+export const GATEWAY_PROVIDER: ChannelProvider = "external_gateway";
+
+/**
+ * The catalog as this deployment can actually serve it.
+ *
+ * A channel gateway is deployment configuration, not something this build
+ * knows about: the server lists one per channel it has a gateway for. When it
+ * does, that channel's placeholder tile becomes a real one. Without a gateway
+ * the catalog is returned untouched, so a channel is never offered on the
+ * strength of this list alone.
+ */
+export function resolveChannelCatalog(
+  availability: ChannelProviderAvailability[] | undefined,
+): ChannelCatalogEntry[] {
+  const gatewayChannels = new Set(
+    (availability ?? [])
+      .filter((record) => record.provider === GATEWAY_PROVIDER)
+      .map((record) => record.channel),
+  );
+  if (gatewayChannels.size === 0) return PLAIN_CATALOG;
+  return CHANNEL_CATALOG.filter(
+    (entry) => !entry.gatewayOnly || gatewayChannels.has(entry.channel),
+  ).map((entry) =>
+    entry.provider === null && gatewayChannels.has(entry.channel)
+      ? {
+          ...entry,
+          provider: GATEWAY_PROVIDER,
+          implemented: true,
+          note: undefined,
+        }
+      : entry,
+  );
+}
+
+/** The catalog of a deployment that runs no gateway at all. */
+const PLAIN_CATALOG = CHANNEL_CATALOG.filter((entry) => !entry.gatewayOnly);
 
 /**
  * The catalog entry that owns a connected account, for list rendering.
@@ -129,6 +198,15 @@ export function catalogEntryForAccount(
   channel: string,
   provider: string,
 ): ChannelCatalogEntry | undefined {
+  if (provider === GATEWAY_PROVIDER) {
+    // No entry names the gateway provider outright: a gateway serves
+    // whichever channel the deployment gives it. The account's entry is the
+    // one its channel keeps open for a gateway.
+    const gatewayEntry = CHANNEL_CATALOG.find(
+      (entry) => entry.channel === channel && entry.provider === null,
+    );
+    if (gatewayEntry) return gatewayEntry;
+  }
   const byProvider = CHANNEL_CATALOG.find(
     (entry) => entry.provider === provider,
   );
@@ -157,7 +235,12 @@ export function channelUnavailableReason(
   if (!entry.implemented) return entry.note ?? "Not available yet";
   if (isLoading) return "Checking availability";
   const record = availability?.find(
-    (candidate) => candidate.provider === entry.provider,
+    (candidate) =>
+      candidate.provider === entry.provider &&
+      // Several channels can each have a gateway, and they all share one
+      // provider key, so a gateway tile is matched on its channel as well.
+      (entry.provider !== GATEWAY_PROVIDER ||
+        candidate.channel === entry.channel),
   );
   if (!record) return "Unavailable for this workspace";
   if (record.available) return null;
@@ -166,7 +249,8 @@ export function channelUnavailableReason(
 
 /** Human name for a channel, for prose the user reads. */
 export function channelDisplayName(channel: string): string {
-  return (
-    CHANNEL_CATALOG.find((entry) => entry.channel === channel)?.name ?? channel
+  const entry = CHANNEL_CATALOG.find(
+    (candidate) => candidate.channel === channel,
   );
+  return entry?.channelName ?? entry?.name ?? channel;
 }

@@ -3,16 +3,20 @@ import { db } from "@wateaminbox/database";
 import { sql } from "kysely";
 import {
   dispatchCompany,
+  dispatchPendingCommands,
   enqueueCommand,
   getCommandOutboxBacklog,
   resetCommandOutboxBacklogCache,
+  resetOutboxRecoverySchedule,
 } from "./command-outbox.service.js";
 import {
   claimReadyWorkspace,
+  claimReadyWorkspaceOrNextDue,
   finishWorkspaceDispatch,
   recoverOutboxDispatch,
   settleWorkspaceDispatch,
 } from "./outbox-dispatch.service.js";
+import { getMessageDeliveryWaitMs } from "./message-delivery-outbox.service.js";
 import {
   createTenantSchema,
   dropTenantSchema,
@@ -195,5 +199,109 @@ integration(
     expect((await marker(companyA))?.due_at).toBeInstanceOf(Date);
     resetCommandOutboxBacklogCache();
     expect((await getCommandOutboxBacklog()).pending).toBe(1);
+  },
+);
+
+integration(
+  "an empty claim reports the earliest active marker's due time in the same round trip",
+  async () => {
+    await reset();
+    expect(await claimReadyWorkspaceOrNextDue()).toEqual({
+      claim: undefined,
+      nextDueMs: null,
+    });
+    await enqueue(companyA);
+    const claimed = await claimReadyWorkspaceOrNextDue();
+    expect(claimed.claim?.company_id).toBe(companyA);
+    // Only marker is now claimed for 2 minutes: the hint respects the lease.
+    const leased = await claimReadyWorkspaceOrNextDue();
+    expect(leased.claim).toBeUndefined();
+    expect(leased.nextDueMs!).toBeGreaterThan(100_000);
+    await sql`UPDATE public.outbox_dispatch_ready
+      SET claim_token = NULL, claimed_until = NULL, due_at = now() + interval '3 seconds'
+      WHERE company_id = ${companyA}::uuid`.execute(db);
+    const later = await claimReadyWorkspaceOrNextDue();
+    expect(later.claim).toBeUndefined();
+    expect(later.nextDueMs!).toBeGreaterThan(1_000);
+    expect(later.nextDueMs!).toBeLessThanOrEqual(3_000);
+    // Inactive workspaces never shorten the sleep.
+    await db
+      .updateTable("companies")
+      .set({ status: "suspended" })
+      .where("id", "=", companyA)
+      .execute();
+    try {
+      expect((await claimReadyWorkspaceOrNextDue()).nextDueMs).toBeNull();
+    } finally {
+      await db
+        .updateTable("companies")
+        .set({ status: "active" })
+        .where("id", "=", companyA)
+        .execute();
+    }
+  },
+);
+
+integration(
+  "recovery reports its wait and the dispatcher skips it until due",
+  async () => {
+    await reset();
+    await sql`UPDATE public.outbox_dispatch_recovery SET cursor = NULL, next_run_at = now() WHERE id = 1`.execute(
+      db,
+    );
+    expect(await recoverOutboxDispatch()).toBe(60_000);
+    const wait = await recoverOutboxDispatch();
+    expect(wait!).toBeGreaterThan(55_000);
+    expect(wait!).toBeLessThanOrEqual(60_000);
+
+    // The dispatcher caches the wait: further turns open no recovery transaction.
+    resetOutboxRecoverySchedule();
+    await dispatchPendingCommands();
+    await sql`UPDATE public.outbox_dispatch_recovery SET cursor = NULL, next_run_at = now() WHERE id = 1`.execute(
+      db,
+    );
+    await dispatchPendingCommands();
+    const untouched = (
+      await sql<{ due: boolean }>`SELECT next_run_at <= now() AS due
+      FROM public.outbox_dispatch_recovery WHERE id = 1`.execute(db)
+    ).rows[0]!;
+    expect(untouched.due).toBe(true);
+    resetOutboxRecoverySchedule();
+    await dispatchPendingCommands();
+    const ran = (
+      await sql<{ due: boolean }>`SELECT next_run_at <= now() AS due
+      FROM public.outbox_dispatch_recovery WHERE id = 1`.execute(db)
+    ).rows[0]!;
+    expect(ran.due).toBe(false);
+  },
+);
+
+integration(
+  "message delivery lane probe reports empty, due and future work per lane",
+  async () => {
+    await sql`DELETE FROM public.message_delivery_outbox WHERE company_id = ${companyA}::uuid`.execute(
+      db,
+    );
+    try {
+      expect(await getMessageDeliveryWaitMs("realtime")).toBeNull();
+      await sql`INSERT INTO public.message_delivery_outbox
+        (company_id, connection_id, message_id, kind, next_attempt_at)
+        VALUES (${companyA}::uuid, gen_random_uuid(), gen_random_uuid(), 'push', now() + interval '30 seconds')`.execute(
+        db,
+      );
+      expect(await getMessageDeliveryWaitMs("realtime")).toBeNull();
+      const push = await getMessageDeliveryWaitMs("push");
+      expect(push!).toBeGreaterThan(25_000);
+      await sql`INSERT INTO public.message_delivery_outbox
+        (company_id, connection_id, message_id, kind)
+        VALUES (${companyA}::uuid, gen_random_uuid(), gen_random_uuid(), 'realtime')`.execute(
+        db,
+      );
+      expect(await getMessageDeliveryWaitMs("realtime")).toBeLessThanOrEqual(0);
+    } finally {
+      await sql`DELETE FROM public.message_delivery_outbox WHERE company_id = ${companyA}::uuid`.execute(
+        db,
+      );
+    }
   },
 );

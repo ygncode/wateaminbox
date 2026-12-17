@@ -15,11 +15,11 @@ export function MessageSelectionToolbar({
   if (!selectionMode) return null;
 
   return (
-    <div className="sticky top-0 z-30 bg-whatsapp-teal-green text-white px-4 py-3 flex items-center justify-between shadow-md">
+    <div className="sticky top-0 z-30 bg-primary text-on-primary px-4 py-3 flex items-center justify-between shadow-md">
       <div className="flex items-center gap-4">
         <button
           onClick={onExit}
-          className="p-1 hover:bg-white/10 rounded-full transition-colors"
+          className="p-1 hover:bg-on-primary/10 rounded-full transition-colors"
           aria-label={t("chat.exitSelectionMode", "Exit selection mode")}
         >
           <svg

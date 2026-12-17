@@ -8,7 +8,7 @@
  */
 
 import type { ScheduledMessagesTable } from "@wateaminbox/database";
-import { db } from "@wateaminbox/database";
+import { db, getTenantSchemaName } from "@wateaminbox/database";
 import type {
   BulkRecipientSkipReason,
   ScheduledMessage,
@@ -17,6 +17,11 @@ import type {
 import { toDbDate } from "@wateaminbox/shared";
 import type { Kysely, Selectable, Transaction } from "kysely";
 import { sql } from "kysely";
+import {
+  activeSuppressions,
+  isSuppressionEnforced,
+  resolveContactOutboundPolicy,
+} from "../channel-spine/application/contact-policy.js";
 import { shadowLinkedDeviceLegacyMutation } from "../channel-spine/providers/whatsapp-linked-device/shadow.js";
 import { bulkConfig } from "../config/bulk.config.js";
 import { NoActiveCaseError } from "../lib/errors.js";
@@ -54,6 +59,7 @@ import {
 } from "./send-access.service.js";
 import { isWithinBusinessHours } from "./sla-policy/calendar.js";
 import { getCurrentSlaPolicy } from "./sla-policy/policy.service.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 import { getUserAvatarSources, getUserNames } from "./user.service.js";
 import { getActiveSessionId } from "./whatsapp/session.js";
@@ -253,6 +259,13 @@ async function sendScheduledMessage(
     if (!contact) throw new BulkSkipError("contact_missing");
     if (!contact.jid) throw new BulkSkipError("no_jid");
     if (contact.is_blocked) throw new BulkSkipError("blocked");
+    if (
+      (await isSuppressionEnforced(tenantDb)) &&
+      !(await resolveContactOutboundPolicy(tenantDb, { contactId: contact.id }))
+        .allowed
+    ) {
+      throw new BulkSkipError("blocked");
+    }
     const job = await tenantDb
       .selectFrom("bulk_jobs")
       .select(["audience"])
@@ -451,9 +464,21 @@ async function sendScheduledMessage(
               toDbDate(),
             )
           : false;
+      // An auto-reply to a customer blocked or muted since it was queued is
+      // dropped, not sent.
+      const suppressedNow =
+        lockedContact && (await isSuppressionEnforced(trx))
+          ? (await activeSuppressions(trx, lockedContact.id)).some(
+              (row) =>
+                row.scope === "block" ||
+                row.scope === "do_not_contact" ||
+                row.scope === "mute_inbound",
+            )
+          : false;
       const eligible =
         lockedContact &&
         !lockedContact.is_blocked &&
+        !suppressedNow &&
         caseId &&
         setting?.enabled &&
         setting.quick_reply_id === row.auto_reply_quick_reply_id &&
@@ -1275,8 +1300,17 @@ export async function dispatchDueScheduledMessages(): Promise<number> {
     .where("status", "=", "active")
     .execute();
 
+  const dueAt = toDbDate();
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.scheduled_messages`)}
+      WHERE status IN ('scheduled', 'processing') AND next_attempt_at <= ${dueAt}
+    )`,
+  );
   let processed = 0;
-  for (const company of companies) {
+  for (const company of candidates) {
     try {
       processed += await dispatchCompanyScheduledMessages(company.id);
     } catch (error) {

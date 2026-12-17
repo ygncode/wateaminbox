@@ -35,6 +35,7 @@ export const ChatListItem = memo(function ChatListItem({
   isSelected,
   onClick,
   onPrefetch,
+  showAccount = false,
 }: ChatListItemProps) {
   const { t } = useTranslation();
 
@@ -157,11 +158,12 @@ export const ChatListItem = memo(function ChatListItem({
       type="button"
       onClick={onClick}
       onMouseEnter={handlePrefetch}
+      data-sk="list-row"
       className={`w-full flex items-center gap-3 px-3 text-start
-                  transition-colors duration-150 border-b border-gray-100 dark:border-dark-border
-                  touch-manipulation active:bg-gray-200 dark:active:bg-dark-border
-                  ${isSelected ? "bg-gray-200 dark:bg-dark-tertiary" : "hover:bg-gray-50 dark:hover:bg-dark-elevated"}
-                  py-3 md:py-3 min-h-[72px] md:min-h-0`}
+                  list-row transition-colors duration-150 border-b border-row-line
+                  touch-manipulation active:bg-muted-strong
+                  ${isSelected ? "bg-selected list-row-selected" : "hover:bg-row-hover"}
+                  py-2.5 min-h-[68px]`}
       aria-selected={isSelected}
       aria-current={isSelected ? "true" : undefined}
       aria-label={accessibleLabel}
@@ -169,19 +171,22 @@ export const ChatListItem = memo(function ChatListItem({
     >
       {/* Avatar with Online Indicator */}
       <div className="relative flex-shrink-0">
-        <div className="w-12 h-12 rounded-full overflow-hidden bg-gray-200 dark:bg-dark-tertiary">
+        <div
+          data-sk="list-avatar"
+          className="size-11 rounded-full overflow-hidden bg-muted"
+        >
           {contact.avatarUrl ? (
             <img
               src={contact.avatarUrl}
               alt={displayName}
-              width={48}
-              height={48}
+              width={44}
+              height={44}
               className="w-full h-full object-cover"
               loading="lazy"
             />
           ) : contact.isGroup ? (
             // Group avatar - show group icon
-            <div className="w-full h-full flex items-center justify-center bg-gray-400 dark:bg-dark-text-tertiary text-white">
+            <div className="w-full h-full flex items-center justify-center bg-muted-strong text-fg-muted">
               <svg
                 className="w-6 h-6"
                 fill="currentColor"
@@ -195,7 +200,7 @@ export const ChatListItem = memo(function ChatListItem({
             <IdentityAvatarFallback
               displayName={displayName}
               identity={contact.jid || contact.phoneNumber || contact.id}
-              className="text-lg"
+              className="text-[15px]"
             />
           )}
         </div>
@@ -225,8 +230,8 @@ export const ChatListItem = memo(function ChatListItem({
         {/* Online Indicator - only for individual contacts */}
         {!contact.isGroup && contact.isOnline && (
           <span
-            className="absolute top-0 end-0 w-3 h-3 bg-whatsapp-green
-                       border-2 border-white dark:border-dark-secondary rounded-full"
+            className="absolute top-0 end-0 w-3 h-3 bg-signal
+                       border-2 border-surface rounded-full"
             aria-label={t("chat.online", "Online")}
           />
         )}
@@ -237,19 +242,15 @@ export const ChatListItem = memo(function ChatListItem({
         {/* Top Row: Name and Time */}
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`text-base truncate ${
-              unreadCount > 0
-                ? "font-semibold text-gray-900 dark:text-dark-text-primary"
-                : "text-gray-900 dark:text-dark-text-primary"
+            className={`text-[14.5px] leading-5 truncate tracking-[-0.005em] ${
+              unreadCount > 0 ? "font-semibold text-fg" : "font-medium text-fg"
             }`}
           >
             {displayName}
           </span>
           <span
-            className={`text-xs flex-shrink-0 ${
-              unreadCount > 0
-                ? "text-whatsapp-green font-medium"
-                : "text-gray-500 dark:text-dark-text-secondary"
+            className={`text-[11.5px] flex-shrink-0 tabular-nums ${
+              unreadCount > 0 ? "text-unread font-semibold" : "text-fg-subtle"
             }`}
           >
             {formattedTime}
@@ -259,10 +260,10 @@ export const ChatListItem = memo(function ChatListItem({
         {/* Bottom Row: Message Preview and Unread Badge */}
         <div className="flex items-center justify-between gap-2 mt-0.5">
           <div className="flex items-center gap-1 min-w-0 flex-1">
-            {chat.conversationStatus !== "open" && (
-              <ConversationStatusBadge status={chat.conversationStatus} />
+            {chat.conversationStatus === "pending" && (
+              <ConversationStatusBadge status="pending" />
             )}
-            {contact.connection && (
+            {showAccount && contact.connection && (
               <ConnectionBadge
                 connection={contact.connection}
                 compact
@@ -272,7 +273,7 @@ export const ChatListItem = memo(function ChatListItem({
             {/* A merged customer is one row here. This says how many threads
                 sit behind it, so the collapse never looks like a lost chat. */}
             {(chat.chatCount ?? 1) > 1 && (
-              <span className="flex shrink-0 items-center gap-0.5 text-xs text-gray-500 dark:text-dark-text-secondary">
+              <span className="flex shrink-0 items-center gap-0.5 text-xs text-fg-muted">
                 <MessagesSquare className="size-3" aria-hidden="true" />
                 {t("chat.chatCount", {
                   count: chat.chatCount,
@@ -285,7 +286,7 @@ export const ChatListItem = memo(function ChatListItem({
               <span className="flex-shrink-0" aria-hidden="true">
                 {lastMessage.status === "read" && (
                   <svg
-                    className="w-4 h-4 text-blue-500"
+                    className="w-4 h-4 text-info"
                     fill="currentColor"
                     viewBox="0 0 24 24"
                   >
@@ -294,7 +295,7 @@ export const ChatListItem = memo(function ChatListItem({
                 )}
                 {lastMessage.status === "delivered" && (
                   <svg
-                    className="w-4 h-4 text-gray-400 dark:text-dark-text-tertiary"
+                    className="w-4 h-4 text-fg-subtle"
                     fill="currentColor"
                     viewBox="0 0 24 24"
                   >
@@ -303,7 +304,7 @@ export const ChatListItem = memo(function ChatListItem({
                 )}
                 {lastMessage.status === "sent" && (
                   <svg
-                    className="w-4 h-4 text-gray-400 dark:text-dark-text-tertiary"
+                    className="w-4 h-4 text-fg-subtle"
                     fill="currentColor"
                     viewBox="0 0 24 24"
                   >
@@ -312,7 +313,7 @@ export const ChatListItem = memo(function ChatListItem({
                 )}
                 {lastMessage.status === "sending" && (
                   <svg
-                    className="w-4 h-4 text-gray-400 dark:text-dark-text-tertiary animate-pulse"
+                    className="w-4 h-4 text-fg-subtle animate-pulse"
                     fill="currentColor"
                     viewBox="0 0 24 24"
                   >
@@ -322,11 +323,9 @@ export const ChatListItem = memo(function ChatListItem({
               </span>
             )}
             <span
-              className={`text-sm truncate ${
-                unreadCount > 0
-                  ? "text-gray-700 dark:text-dark-text-primary"
-                  : "text-gray-500 dark:text-dark-text-secondary"
-              }`}
+              className={`text-[13px] leading-5 truncate ${
+                unreadCount > 0 ? "text-fg" : "text-fg-muted"
+              } ${chat.conversationStatus === "resolved" ? "opacity-75" : ""}`}
             >
               {messagePreview}
             </span>
@@ -337,7 +336,7 @@ export const ChatListItem = memo(function ChatListItem({
             {/* Muted Icon */}
             {chat.isMuted && (
               <svg
-                className="w-4 h-4 text-gray-400 dark:text-dark-text-tertiary"
+                className="w-4 h-4 text-fg-subtle"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -361,7 +360,7 @@ export const ChatListItem = memo(function ChatListItem({
             {/* Pinned Icon */}
             {chat.isPinned && (
               <svg
-                className="w-4 h-4 text-gray-400 dark:text-dark-text-tertiary"
+                className="w-4 h-4 text-fg-subtle"
                 fill="currentColor"
                 viewBox="0 0 24 24"
                 aria-hidden="true"
@@ -373,8 +372,8 @@ export const ChatListItem = memo(function ChatListItem({
             {/* Unread Badge */}
             {unreadCount > 0 && (
               <span
-                className="flex items-center justify-center min-w-[20px] h-5 px-1.5
-                           text-xs font-medium text-white bg-whatsapp-green rounded-full tabular-nums"
+                className="flex items-center justify-center min-w-[18px] h-[18px] px-1.5
+                           text-[11px] font-semibold text-on-unread bg-unread rounded-full tabular-nums"
               >
                 {unreadCount > 99 ? "99+" : unreadCount}
               </span>
@@ -385,24 +384,3 @@ export const ChatListItem = memo(function ChatListItem({
     </button>
   );
 });
-
-/**
- * Loading skeleton for chat list item
- */
-export function ChatListItemSkeleton() {
-  return (
-    <div className="flex items-center gap-3 px-3 py-3 border-b border-gray-100 dark:border-dark-border animate-pulse">
-      {/* Avatar Skeleton */}
-      <div className="w-12 h-12 rounded-full bg-gray-200 dark:bg-dark-tertiary flex-shrink-0" />
-
-      {/* Content Skeleton */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="h-4 bg-gray-200 dark:bg-dark-tertiary rounded w-32" />
-          <div className="h-3 bg-gray-200 dark:bg-dark-tertiary rounded w-12" />
-        </div>
-        <div className="mt-2 h-3 bg-gray-200 dark:bg-dark-tertiary rounded w-48" />
-      </div>
-    </div>
-  );
-}

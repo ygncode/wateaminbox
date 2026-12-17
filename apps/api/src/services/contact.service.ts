@@ -1,6 +1,7 @@
 import { toDbDate } from "@wateaminbox/shared";
 import type { Kysely, RawBuilder, SqlBool } from "kysely";
 import { sql } from "kysely";
+import { createLogger, formatError } from "../lib/logger.js";
 import { normalizePhoneNumber } from "../lib/schemas.js";
 import { conversationIdForContact } from "./channel-workflow.service.js";
 import { coalesceContactListRead } from "./contact-list-inflight.js";
@@ -8,8 +9,20 @@ import {
   buildContactWhereClause,
   phoneSearchDigits,
 } from "./helpers/contact-query-builder.js";
+import type { MentionPreviewParticipant } from "./contact-mention-preview.js";
+import { resolveLastMessageMentions } from "./last-message-mentions.js";
+import {
+  activityMicrosSql,
+  afterInboxCursorSql,
+  beforeInboxCursorSql,
+  CONTACT_ROW,
+  type InboxCursor,
+  type InboxDirection,
+} from "./inbox-cursor.js";
 import { getSchemaName, type TenantDatabase } from "./tenant.service.js";
 import { getUserNames } from "./user.service.js";
+
+const logger = createLogger("ContactService");
 
 /**
  * Options for fetching contacts with last message
@@ -41,6 +54,18 @@ export interface GetContactsWithLastMessageOptions {
   conversationStatus?: "open" | "pending" | "resolved" | "all";
   /** Filter to conversations with unread messages. */
   unreadOnly?: boolean;
+  /**
+   * Keyset position for the unified inbox: return only rows after it in
+   * inbox order (activity DESC, id DESC). When set, `offset` is ignored.
+   */
+  cursor?: InboxCursor;
+  /**
+   * "after" (default) continues down the inbox; "before" returns the rows just
+   * above the cursor, nearest first in SQL, for paging back up.
+   */
+  cursorDirection?: InboxDirection;
+  /** Skip the total count (the unified inbox pages by cursor, not by total). */
+  skipCount?: boolean;
 }
 
 /**
@@ -61,6 +86,8 @@ export interface ContactWithLastMessage {
   updated_at: Date;
   assigned_to: string | null;
   last_message_at: Date | null;
+  /** `last_message_at` as epoch microseconds (exact, for inbox cursors). */
+  activity_us: string | null;
   unread_count: number | bigint;
   /** Threads this customer is reachable on, including merged-away contacts. */
   chat_count: number;
@@ -87,6 +114,8 @@ export interface ContactWithLastMessage {
     content: string | null;
     status: string;
     timestamp: Date;
+    /** Names for the `@<token>` mentions in a group's last message. */
+    mentionParticipants?: MentionPreviewParticipant[];
   } | null;
 }
 
@@ -132,11 +161,38 @@ async function loadContactsWithLastMessage(
 
   // Release our read transaction before this shared-pool lookup. Holding one
   // connection while borrowing another can exhaust the pool under concurrency.
-  const userNames = await getUserNames(
-    rawContacts
-      .map((contact) => contact.last_message_sent_by_user_id)
-      .filter((id): id is string => Boolean(id)),
-  );
+  const [userNames, mentionsByContact] = await Promise.all([
+    getUserNames(
+      rawContacts
+        .map((contact) => contact.last_message_sent_by_user_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+    // Display-only: a failed lookup leaves the raw `@<token>` text in place
+    // rather than failing the whole inbox.
+    resolveLastMessageMentions(
+      tenantDb,
+      companyId,
+      rawContacts.flatMap((contact) =>
+        contact.is_group &&
+        contact.connection_id &&
+        contact.last_message_content
+          ? [
+              {
+                contactId: contact.id,
+                connectionId: contact.connection_id,
+                content: contact.last_message_content,
+              },
+            ]
+          : [],
+      ),
+    ).catch((error) => {
+      logger.warn(
+        { err: formatError(error) },
+        "Failed to resolve last-message mention names",
+      );
+      return new Map<string, MentionPreviewParticipant[]>();
+    }),
+  ]);
 
   const contacts: ContactWithLastMessage[] = rawContacts.map((contact) => {
     const lastMessage =
@@ -153,6 +209,9 @@ async function loadContactsWithLastMessage(
             content: contact.last_message_content,
             status: contact.last_message_status!,
             timestamp: contact.last_message_timestamp!,
+            ...(mentionsByContact.has(contact.id)
+              ? { mentionParticipants: mentionsByContact.get(contact.id) }
+              : {}),
           }
         : null;
 
@@ -170,6 +229,7 @@ async function loadContactsWithLastMessage(
       updated_at: contact.updated_at,
       assigned_to: contact.assigned_to,
       last_message_at: contact.last_message_at,
+      activity_us: contact.activity_us,
       unread_count: BigInt(contact.unread_count),
       chat_count: Number(contact.chat_count ?? 1),
       account_ids: contact.account_ids ?? [],
@@ -210,6 +270,9 @@ async function queryContactPage(
     restrictToAssigned = false,
     conversationStatus,
     unreadOnly = false,
+    cursor,
+    cursorDirection = "after",
+    skipCount = false,
   } = options;
 
   // `withSchema()` qualifies Kysely query-builder calls, but raw SQL has to
@@ -238,6 +301,27 @@ async function queryContactPage(
       unreadOnly,
     });
 
+  // The cursor compares the same activity expression the page sorts by, so a
+  // keyset page continues exactly where the previous one stopped.
+  const cursorClause = cursor
+    ? (cursorDirection === "before"
+        ? beforeInboxCursorSql
+        : afterInboxCursorSql)(
+        sql`GREATEST(COALESCE(lmc.timestamp, lml.timestamp), grp.last_message_at)`,
+        sql`c.id`,
+        CONTACT_ROW,
+        cursor,
+      )
+    : null;
+  const pageWhere =
+    hasWhereCondition && cursorClause
+      ? sql`WHERE ${whereClause} AND ${cursorClause}`
+      : hasWhereCondition
+        ? sql`WHERE ${whereClause}`
+        : cursorClause
+          ? sql`WHERE ${cursorClause}`
+          : sql``;
+
   const result = await sql<{
     id: string;
     jid: string | null;
@@ -252,6 +336,7 @@ async function queryContactPage(
     updated_at: Date;
     assigned_to: string | null;
     last_message_at: Date | null;
+    activity_us: string | null;
     last_message_id: string | null;
     last_message_message_id: string | null;
     last_message_from_me: boolean | null;
@@ -365,10 +450,14 @@ async function queryContactPage(
       WHERE mc.merged_into_contact_id IS NOT NULL
       GROUP BY mc.merged_into_contact_id
     ) grp ON grp.contact_id = c.id
-    ${hasWhereCondition ? sql`WHERE ${whereClause}` : sql``}
-    ORDER BY last_message_at DESC NULLS LAST, c.id DESC
+    ${pageWhere}
+    ${
+      cursor && cursorDirection === "before"
+        ? sql`ORDER BY last_message_at ASC NULLS FIRST, c.id ASC`
+        : sql`ORDER BY last_message_at DESC NULLS LAST, c.id DESC`
+    }
     LIMIT ${limit}
-    OFFSET ${offset}
+    OFFSET ${cursor ? 0 : offset}
     )
     SELECT
       c.id,
@@ -393,6 +482,7 @@ async function queryContactPage(
       wc.status::text as connection_status,
       page.assigned_to,
       page.last_message_at,
+      ${activityMicrosSql(sql`page.last_message_at`)} as activity_us,
       lm.id as last_message_id,
       lm.message_id as last_message_message_id,
       lm.from_me as last_message_from_me,
@@ -421,6 +511,8 @@ async function queryContactPage(
       ON acc.id = conv.channel_account_id
     ORDER BY page.last_message_at DESC NULLS LAST, page.id DESC
   `.execute(tenantDb);
+
+  if (skipCount) return { rawContacts: result.rows, total: -1 };
 
   // Count with the same filters and conversation-first state resolution as the
   // page query, including state rows with no legacy contact_id.

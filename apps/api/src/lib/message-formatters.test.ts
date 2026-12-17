@@ -149,6 +149,38 @@ describe("incoming reply formatting", () => {
   });
 });
 
+describe("send error formatting", () => {
+  test("hands the stored error code to the client, without the internal detail", () => {
+    const formatted = formatMessageForConversation(
+      baseMessage({
+        from_me: true,
+        status: "pending",
+        metadata: {
+          error: "send_outcome_unknown",
+          error_message: "telegram_send_outcome_unknown",
+        },
+      }),
+      new Map(),
+      new Map(),
+    );
+
+    expect(formatted.metadata.error).toBe("send_outcome_unknown");
+    expect(JSON.stringify(formatted)).not.toContain(
+      "telegram_send_outcome_unknown",
+    );
+  });
+
+  test("adds no error to a message that has none", () => {
+    const formatted = formatMessageForConversation(
+      baseMessage({ metadata: { fileName: "a.pdf" } }),
+      new Map(),
+      new Map(),
+    );
+
+    expect("error" in formatted.metadata).toBe(false);
+  });
+});
+
 describe("outbound media formatting", () => {
   test("persists album metadata alongside the media filename", () => {
     expect(
@@ -196,5 +228,36 @@ describe("contact card formatting", () => {
         phoneNumbers: [{ value: "+6591234567", label: "Cell" }],
       },
     ]);
+  });
+});
+
+describe("pending media connection", () => {
+  test("names the owning connection only while media is pending", () => {
+    const pending = formatMessageForConversation(
+      baseMessage({
+        message_type: "image",
+        media_direct_path: "/v/t62.x",
+        media_download_status: "pending",
+      }),
+      new Map(),
+      new Map(),
+    );
+    expect(pending.metadata.mediaPending).toBe(true);
+    expect(pending.metadata.mediaConnectionId).toBe(
+      "00000000-0000-4000-8000-000000000003",
+    );
+
+    const downloaded = formatMessageForConversation(
+      baseMessage({
+        message_type: "image",
+        media_url: "https://media.example/signed",
+        media_direct_path: "/v/t62.x",
+        media_download_status: "completed",
+      }),
+      new Map(),
+      new Map(),
+    );
+    expect(downloaded.metadata.mediaPending).toBe(false);
+    expect("mediaConnectionId" in downloaded.metadata).toBe(false);
   });
 });

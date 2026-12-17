@@ -3,10 +3,15 @@ import {
   formatPhoneLikeText,
   getContactDisplayName,
 } from "@wateaminbox/shared";
+import { loadAlbumQuoteRows, pickAlbumQuote } from "../lib/album-quotes.js";
 import {
   buildQuotedMessageData,
   type MessageDbRow,
 } from "../lib/message-formatters.js";
+import {
+  buildSnapshotQuote,
+  loadSnapshotSenders,
+} from "../lib/quoted-snapshots.js";
 import { broadcastAutoUnassignment } from "./assignment-broadcast.service.js";
 import { broadcastToContactViewers } from "./message-broadcast.service.js";
 import type { MessageDeliveryJob } from "./message-delivery-outbox.service.js";
@@ -75,6 +80,29 @@ export async function deliverIncomingMessage(
       .executeTakeFirst();
     if (quotedMessage) {
       replyToMessage = buildQuotedMessageData(quotedMessage as MessageDbRow);
+    } else {
+      // A reply to a photo album quotes the album's parent id.
+      const reply = {
+        contact_id: contact.id,
+        whatsapp_connection_id: connection.id,
+        quoted_message_id: payload.quotedMessageId,
+        timestamp: message.timestamp,
+      };
+      const album = pickAlbumQuote(
+        await loadAlbumQuoteRows(tenantDb, [reply], new Set()),
+        reply,
+      );
+      if (album) {
+        replyToMessage = buildQuotedMessageData(album);
+      } else {
+        // Last resort: WhatsApp's own copy of the quote, carried on the reply.
+        const reply = message as unknown as MessageDbRow;
+        replyToMessage =
+          buildSnapshotQuote(
+            reply,
+            await loadSnapshotSenders(tenantDb, [reply]),
+          ) ?? undefined;
+      }
     }
   }
 
@@ -129,6 +157,7 @@ export async function deliverIncomingMessage(
         },
         conversationId: contact.id,
         channelConversationId: message.conversation_id,
+        contactJid: contactJid || null,
       },
       { connectionId, requireDelivery: true },
     );

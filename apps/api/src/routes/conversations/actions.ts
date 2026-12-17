@@ -1,3 +1,4 @@
+import { wakeChannelOutbound } from "../../services/channel-poller.js";
 import { createHash } from "node:crypto";
 import { isChannel, isChannelProvider } from "@wateaminbox/shared";
 import { Hono } from "hono";
@@ -166,6 +167,8 @@ neutralActionRoutes.post(
         .returning("id")
         .executeTakeFirstOrThrow();
     });
+    // Committed: dispatch now instead of on the poller's next idle tick.
+    wakeChannelOutbound();
     return successData(c, { intentId: intent.id, status: "pending" }, 202);
   },
 );

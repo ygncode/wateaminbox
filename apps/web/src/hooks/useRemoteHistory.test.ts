@@ -53,6 +53,24 @@ describe("remote WhatsApp history cache", () => {
     expect(oldestLoadedMessageId(history(["new", "old"]))).toBe("old");
   });
 
+  test("finds the anchor when the last page loaded is empty", () => {
+    // A thread of exactly two full pages ends with a third, empty page that
+    // only reports there is no more. The anchor is on the page before it.
+    const data = history(["new", "newer"]);
+    data.pages.push(
+      {
+        messages: [message("old"), message("oldest")],
+        hasMore: true,
+        remoteHistoryStatus: "unknown",
+      },
+      { messages: [], hasMore: false, remoteHistoryStatus: "unknown" },
+    );
+    data.pageParams.push("newer", "oldest");
+    expect(oldestLoadedMessageId(data)).toBe("oldest");
+    expect(oldestLoadedMessageId(history([]))).toBeUndefined();
+    expect(oldestLoadedMessageId(undefined)).toBeUndefined();
+  });
+
   test("appends only newly imported messages and retains remote availability", () => {
     const result = appendRemoteHistoryPage(
       history(["new", "anchor"]),

@@ -128,7 +128,13 @@
     "discoverySource": "Como você conheceu a gente?",
     "optional": "(opcional)",
     "discoverySourcePlaceholder": "Selecione uma opção",
-    "discoveryOther": "Onde você conheceu a gente? (opcional)"
+    "discoveryOther": "Onde você conheceu a gente? (opcional)",
+    "continueWithGoogle": "Continuar com o Google",
+    "orUseEmail": "ou use seu e-mail",
+    "googleCancelled": "O login com o Google foi cancelado.",
+    "googleUnverified": "O e-mail da sua conta Google não está verificado. Verifique-o no Google ou entre com seu e-mail.",
+    "googleMismatch": "Este e-mail já está vinculado a outra conta Google.",
+    "googleFailed": "O login com o Google não foi concluído. Tente novamente."
   },
   "chat": {
     "sendMessage": "Enviar mensagem",
@@ -170,6 +176,7 @@
       "contact": "Contato"
     },
     "mediaNotDownloaded": "Mídia ainda não baixada",
+    "mediaUnavailableOnWhatsApp": "Não está mais disponível no WhatsApp",
     "downloadingMedia": "Baixando…",
     "downloadFailed": "Falha no download",
     "retryDownload": "Tentar novamente",
@@ -542,7 +549,10 @@
     "failedCount": "{{count}} com falha",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Desconectada",
-    "whatsappAccountAria": "Conta de WhatsApp: {{title}}"
+    "whatsappAccountAria": "Conta de WhatsApp: {{title}}",
+    "leftConversation": "Esta conta não faz mais parte desta conversa, então não é possível enviar mensagens aqui.",
+    "awaitingAcceptance": "{{name}} ainda não aceitou. Você poderá escrever assim que aceitar.",
+    "waitingForOlder": "Carregando mensagens anteriores…"
   },
   "settings": {
     "title": "Configurações",
@@ -649,11 +659,16 @@
     "workspaceLeaveFailed": "Não foi possível sair do espaço de trabalho",
     "themePanel": {
       "title": "Tema",
-      "description": "Alterne entre claro, escuro e a preferência do sistema.",
+      "description": "Escolha a aparência do WATeamInbox. Sistema segue seu dispositivo entre Claro e Escuro.",
       "changed": "Tema alterado para {{theme}}",
       "system": "Sistema ({{resolved}})",
       "light": "Claro",
-      "dark": "Escuro"
+      "dark": "Escuro",
+      "whatsapp": "WhatsApp",
+      "systemLabel": "Sistema",
+      "lightLabel": "Claro",
+      "darkLabel": "Escuro",
+      "whatsappLabel": "WhatsApp"
     },
     "languagePanel": {
       "title": "Idioma",
@@ -674,11 +689,6 @@
       "description": "As exportações do espaço de trabalho estão disponíveis nas telas correspondentes do Painel e da Auditoria."
     },
     "exportsScope": "As exportações contêm apenas dados de {{name}}.",
-    "themeLight": "Claro",
-    "themeDark": "Escuro",
-    "themeSystem": "Seguir o sistema",
-    "themeChanged": "Tema alterado para {{theme}}",
-    "themeToggleAria": "Tema atual: {{current}}. Clique para mudar para {{next}}",
     "apiTokensPanel": {
       "title": "Agentes de IA (MCP)",
       "description": "Conecte agentes de IA a este espaço de trabalho pelo endpoint MCP com tokens pessoais e revogáveis."
@@ -686,13 +696,15 @@
     "viewShortcuts": "Ver atalhos",
     "leftWorkspace": "Você saiu de {{name}}",
     "languageSaveFailed": "Não foi possível salvar o idioma na sua conta. Ele será aplicado apenas neste navegador.",
+    "themeSaveFailed": "Não foi possível salvar o tema na sua conta",
     "notificationSounds": {
       "default": "Padrão",
       "chime": "Carrilhão",
       "bell": "Sino",
       "pop": "Pop",
       "none": "Nenhum"
-    }
+    },
+    "themeMenuAria": "Tema: {{current}}"
   },
   "dashboard": {
     "totalMessages": "Total de mensagens",
@@ -1072,7 +1084,7 @@
     "downloadConversation": "Baixar esta conversa em CSV ou JSON",
     "noCustomName": "Nenhum nome personalizado definido",
     "customNameVisible": "O nome personalizado fica visível para todos os membros da equipe",
-    "muteHint": "Silenciar afeta apenas os alertas da área de trabalho e as notificações push.",
+    "muteHint": "Silenciar desativa os alertas da área de trabalho e push e o som do aplicativo.",
     "errorsLabel": "Erros",
     "groupInfo": "Informações do grupo",
     "contactInfo": "Informações do contato",
@@ -1166,7 +1178,14 @@
     "newLabel": "Novo",
     "andMore_one": "E mais {{count}} contato...",
     "andMore_many": "E mais {{count}} de contatos...",
-    "andMore_other": "E mais {{count}} contatos..."
+    "andMore_other": "E mais {{count}} contatos...",
+    "channelLabel": "Canal",
+    "channelHint": "Encontre alguém no {{channel}} para iniciar uma conversa. Nada é enviado até você escrever para a pessoa.",
+    "lookupBy": "Buscar por",
+    "lookupHandle": "ID do {{channel}}",
+    "lookupPhone": "Número de telefone",
+    "lookupNotFound": "Ninguém no {{channel}} corresponde a isso.",
+    "openConversation": "Abrir conversa"
   },
   "groups": {
     "participants": "Participantes",
@@ -1736,7 +1755,14 @@
       "searchAria": "Buscar canais",
       "noMatch": "Nenhum canal corresponde a “{{query}}”.",
       "connect": "Conectar {{name}}",
-      "connectedCount": "{{count}} conectada(s)"
+      "connectedCount": "{{count}} conectada(s)",
+      "comingSoon": "Em breve",
+      "about": {
+        "whatsapp_linked_device": "Vincule um celular por código QR, como no WhatsApp Web.",
+        "telegram_account": "Sua própria conta do Telegram, vinculada por código QR. Inclui seus grupos.",
+        "telegram_bot": "Um bot que você criou com o BotFather. Os clientes escrevem para o bot.",
+        "line": "Sua própria conta do LINE, vinculada por código QR."
+      }
     },
     "telegram": {
       "connected": "Telegram conectado",
@@ -1756,7 +1782,40 @@
       "openBotFather": "Abrir @BotFather",
       "connecting": "Conectando",
       "connect": "Conectar",
-      "groupRestricted": "As mensagens de grupo estão limitadas: este bot está com o modo de privacidade do Telegram ativado, então só recebe comandos e respostas em grupos. Envie <code>/setprivacy</code> ao @BotFather, escolha este bot, selecione Disable e depois remova e adicione o bot novamente em cada grupo. Chats diretos não são afetados."
+      "groupRestricted": "As mensagens de grupo estão limitadas: este bot está com o modo de privacidade do Telegram ativado, então só recebe comandos e respostas em grupos. Envie <code>/setprivacy</code> ao @BotFather, escolha este bot, selecione Disable e depois remova e adicione o bot novamente em cada grupo. Chats diretos não são afetados.",
+      "webhookTakenOver": "Não está recebendo mensagens: outro app registrou o próprio webhook com o token deste bot, então o Telegram envia as mensagens para lá. Crie um bot próprio para esse app e depois escolha Reconectar. As mensagens enviadas nesse meio-tempo não chegam aqui.",
+      "webhookMissing": "Não está recebendo mensagens: o webhook deste bot foi removido do Telegram. Escolha Reconectar para voltar a receber mensagens. As mensagens enviadas nesse meio-tempo não chegam aqui."
+    },
+    "gateway": {
+      "linkTitle": "Vincular uma conta do {{name}}",
+      "linkHint": "Escaneie o código com o {{name}} no telefone dono da conta. As conversas chegarão à caixa de entrada deste workspace.",
+      "preparing": "Preparando um código",
+      "scanTitle": "Escaneie este código com o {{name}} no seu telefone",
+      "codeTitle": "Digite este código no seu telefone",
+      "codeHint": "O {{name}} está pedindo um código de verificação no seu telefone. Digite o código exibido aqui.",
+      "finishing": "Concluindo a vinculação",
+      "connectedTitle": "{{name}} vinculado",
+      "connectedBody": "{{account}} agora entrega mensagens na caixa de entrada deste workspace.",
+      "startFailed": "Não foi possível preparar um código.",
+      "expired": "O código expirou antes de ser usado.",
+      "rejected": "A vinculação foi recusada ou expirou no telefone.",
+      "failed": "Não foi possível vincular a conta.",
+      "tryAgain": "Obter um novo código",
+      "noticeSingleSession": "Vincular aqui encerra a sessão desta conta na extensão do navegador no computador. Entrar lá novamente a desconecta aqui.",
+      "noticeRecentHistory": "Só é possível importar as mensagens que a rede ainda guarda, em geral as recentes. Conversas antigas aparecem sem o histórico, que fica no telefone. Tudo o que chegar a partir de agora é mantido.",
+      "sessionEnded": "Sessão encerrada: a sessão desta conta foi encerrada por outro dispositivo. Vincule-a novamente para reconectar. As mensagens enviadas nesse intervalo não são entregues aqui.",
+      "unlinkDescription": "Isso encerra a sessão da conta aqui e apaga a sessão armazenada, então reconectar exige uma nova leitura do código. Conversas, atribuições e notas são mantidas.",
+      "scanHintTelegram": "No Telegram do seu celular, abra Configurações, depois Dispositivos, depois Conectar dispositivo, e escaneie este código.",
+      "passwordTitle": "Verificação em duas etapas",
+      "passwordBody": "Esta conta do {{name}} é protegida por uma senha. Digite-a para concluir a vinculação. Ela é usada uma vez neste acesso e não é armazenada.",
+      "passwordLabel": "Senha da conta",
+      "passwordHint": "Dica: {{hint}}",
+      "passwordInvalid": "Essa senha não foi aceita. Tente novamente.",
+      "passwordLimited": "Tentativas demais. Feche isto e comece a vinculação de novo.",
+      "passwordSubmit": "Continuar",
+      "importing": "Importando o histórico do {{name}}",
+      "importingBody": "As conversas anteriores ainda estão chegando. Você pode continuar trabalhando; este aviso some quando a importação terminar.",
+      "importingShort": "Importando mensagens anteriores…"
     },
     "archived": "Arquivada",
     "identityRetained": "Identidade mantida para o histórico da caixa de entrada",

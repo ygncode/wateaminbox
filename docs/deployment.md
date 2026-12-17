@@ -50,9 +50,11 @@ per-node stop-first replacement; an instance that cannot renew its lease
 (`ORCHESTRATOR_NODE_LEASE_DURATION`, default 60s) self-fences — it stops its
 workers and exits — and a peer adopts a failed node's connections only after
 the lease has been expired past `ORCHESTRATOR_NODE_TAKEOVER_MARGIN` (default
-60s). `ORCHESTRATOR_FLEET_MAX_CONNECTIONS` (default 15) is enforced across all
-nodes atomically inside the launch claim, while `ORCHESTRATOR_MAX_WORKERS`
-remains per-host capacity; a full node places brand-new connections on a live
+60s). `ORCHESTRATOR_FLEET_MAX_CONNECTIONS` (default 0 = unlimited; there is no
+platform-wide connection cap by default, capacity is handled by scaling the
+server) is, when set to a positive value, enforced across all nodes atomically
+inside the launch claim, while `ORCHESTRATOR_MAX_WORKERS` (default 0 =
+unlimited) remains an optional per-host limit; a full node places brand-new connections on a live
 peer with free slots, and existing connections keep node affinity because a
 worker's outbound IP is part of its WhatsApp identity. The operator API adds
 `/nodes` for lease liveness, and `/workers` reports the durable fleet with
@@ -143,7 +145,15 @@ The runtime names match the applications: `secret-entrypoint.sh` derives the
 manager `DATABASE_URL` from `postgres_password` and the privileged `NATS_URL`
 from `nats_service_password`. The orchestrator separately receives
 `WORKER_DATABASE_URL` derived from `worker_postgres_password` and
-`WORKER_NATS_URL` derived from `nats_worker_password`. Child workers receive
+`WORKER_NATS_URL` derived from `nats_worker_password`. The worker URL points
+at `postgres:5432` unless the orchestrator sets the optional
+`WORKER_DATABASE_HOST`, `WORKER_DATABASE_PORT` and `WORKER_DATABASE_OPTIONS`
+(extra `&`-joined URL options, e.g. `binary_parameters=yes`; `sslmode`, user,
+host, port and database cannot be overridden). Use them only to put a
+worker-only transaction pooler such as PgBouncer in front of PostgreSQL; the
+manager `DATABASE_URL` always stays direct. Behind a transaction pooler,
+workers need `binary_parameters=yes`: lib/pq otherwise prepares each query on
+one server connection and binds it on whichever the pooler lends next. Child workers receive
 only those restricted URLs through the audited allowlist; they never inherit
 the manager database or service NATS credential. API also receives
 `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `JWT_SECRET`,
@@ -225,6 +235,30 @@ queued recipient, is treated as a failed send.
 Production requires a delivering driver. If email is intentionally disabled,
 use a reviewed override rather than a fake provider key; production defaults
 assume `MAIL_DRIVER=resend`.
+
+## Google sign-in (optional)
+
+"Continue with Google" appears on the sign-in and registration pages only when
+both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set; with neither, the
+button is hidden and nothing changes. Setting only one is a startup error.
+
+1. In Google Cloud Console, create an OAuth client of type **Web application**.
+2. Add the authorized redirect URI `${APP_URL}/api/auth/google/callback`
+   (for example `https://inbox.example.com/api/auth/google/callback`).
+   The API derives the same URI from `APP_URL`; set `GOOGLE_REDIRECT_URI` only
+   when the API is not served under `${APP_URL}/api`.
+3. Configure the OAuth consent screen with the `openid`, `email` and `profile`
+   scopes, then publish it (an unpublished app accepts only listed test users).
+4. Set `GOOGLE_CLIENT_ID` in the API environment and supply the secret through
+   `GOOGLE_CLIENT_SECRET_FILE`, like the other API secrets.
+
+The API must be able to reach `oauth2.googleapis.com` and `www.googleapis.com`
+over HTTPS. Accounts are matched by Google's stable subject. A Google email
+that matches an existing verified account links to it and keeps its password.
+A matching **unverified** account is taken over: its unproven password,
+pending tokens and sessions are discarded, because Google has now proven who
+owns the address. Google accounts whose email Google has not verified are
+refused.
 
 ## Build, validate, and first start
 
@@ -579,6 +613,32 @@ The supplied starting values are five public and ten tenant connections per API
 replica. Validate them against PostgreSQL `max_connections` and measured pool
 waits before increasing replicas. HAProxy reserves ten Docker-DNS server slots,
 matching the application validation ceiling.
+
+Both API pools keep idle connections for `DB_POOL_IDLE_TIMEOUT_MS` (default
+`300000`, 5 minutes; `0` never closes an idle connection; maximum `3600000`)
+and retire every connection once it is older than
+`DB_POOL_MAX_LIFETIME_SECONDS` (default `3600`; `0` removes the cap; maximum
+`86400`). With one schema per tenant, a new PostgreSQL backend has to rebuild
+its relation and catalog caches for every tenant table the background pollers
+touch. node-postgres's own 10-second idle timeout recycled API connections
+every few minutes and paid that cost again each time. Warm pools hold up to
+the pool maxima open while the API is idle, so budget the formula above at
+its full value: with the supplied values that is 15 connections per replica.
+
+Idle background loops poll less often than they used to. The dispatch loops
+(command, message-delivery and channel outboxes, channel event retry,
+attachment fetch and delivery lanes) back off from 1 s to
+`OUTBOX_IDLE_POLL_MAX_MS` (default `5000`; plain digits, clamped to
+`1000`..`60000`) and are woken in-process when this replica queues work. The
+history barrier drain idles at `HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS`
+(default `10000`; plain digits in `1000`..`600000`, otherwise the default).
+Work queued by another replica or process is picked up within these ceilings;
+expired channel outbound leases are still recovered every 30 s. Set both to
+`1000` to restore the previous fixed 1 s cadence.
+The lifetime cap bounds per-backend cache memory and spreads reconnects over
+time. Both pools set node-postgres `allowExitOnIdle`, so a one-off script
+that imports them exits as soon as its work is done instead of waiting for
+idle connections to time out.
 
 Introduce this topology in two deployments: first deploy the PostgreSQL limiter
 and router with `API_REPLICA_COUNT=1`; after readiness, rate-limit, outbox, and

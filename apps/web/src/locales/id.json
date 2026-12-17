@@ -128,7 +128,13 @@
     "discoverySource": "Dari mana Anda mengetahui kami?",
     "optional": "(opsional)",
     "discoverySourcePlaceholder": "Pilih salah satu opsi",
-    "discoveryOther": "Di mana Anda mengetahui kami? (opsional)"
+    "discoveryOther": "Di mana Anda mengetahui kami? (opsional)",
+    "continueWithGoogle": "Lanjutkan dengan Google",
+    "orUseEmail": "atau gunakan email",
+    "googleCancelled": "Masuk dengan Google dibatalkan.",
+    "googleUnverified": "Email akun Google Anda belum terverifikasi. Verifikasi di Google atau masuk dengan email.",
+    "googleMismatch": "Email ini sudah ditautkan ke akun Google lain.",
+    "googleFailed": "Masuk dengan Google tidak selesai. Silakan coba lagi."
   },
   "chat": {
     "sendMessage": "Kirim pesan",
@@ -170,6 +176,7 @@
       "contact": "Kontak"
     },
     "mediaNotDownloaded": "Media belum diunduh",
+    "mediaUnavailableOnWhatsApp": "Tidak lagi tersedia di WhatsApp",
     "downloadingMedia": "Mengunduh…",
     "downloadFailed": "Unduhan gagal",
     "retryDownload": "Coba lagi",
@@ -518,7 +525,10 @@
     "failedCount": "{{count}} gagal",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Terputus",
-    "whatsappAccountAria": "Akun WhatsApp: {{title}}"
+    "whatsappAccountAria": "Akun WhatsApp: {{title}}",
+    "leftConversation": "Akun ini tidak lagi berada dalam percakapan ini, jadi pesan tidak dapat dikirim di sini.",
+    "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima.",
+    "waitingForOlder": "Memuat pesan sebelumnya…"
   },
   "settings": {
     "title": "Pengaturan",
@@ -625,11 +635,16 @@
     "workspaceLeaveFailed": "Tidak dapat keluar dari ruang kerja",
     "themePanel": {
       "title": "Tema",
-      "description": "Beralih antara terang, gelap, dan preferensi sistem Anda.",
+      "description": "Pilih tampilan WATeamInbox. Sistem mengikuti perangkat Anda antara Terang dan Gelap.",
       "changed": "Tema diubah ke {{theme}}",
       "system": "Sistem ({{resolved}})",
       "light": "Terang",
-      "dark": "Gelap"
+      "dark": "Gelap",
+      "whatsapp": "WhatsApp",
+      "systemLabel": "Sistem",
+      "lightLabel": "Terang",
+      "darkLabel": "Gelap",
+      "whatsappLabel": "WhatsApp"
     },
     "languagePanel": {
       "title": "Bahasa",
@@ -650,11 +665,6 @@
       "description": "Ekspor ruang kerja tersedia di tampilan Dasbor dan Audit yang relevan."
     },
     "exportsScope": "Ekspor hanya berisi data dari {{name}}.",
-    "themeLight": "Terang",
-    "themeDark": "Gelap",
-    "themeSystem": "Ikuti sistem",
-    "themeChanged": "Tema diubah ke {{theme}}",
-    "themeToggleAria": "Tema saat ini: {{current}}. Klik untuk beralih ke {{next}}",
     "apiTokensPanel": {
       "title": "Agen AI (MCP)",
       "description": "Hubungkan agen AI ke ruang kerja ini melalui endpoint MCP dengan token pribadi yang dapat dicabut."
@@ -662,13 +672,15 @@
     "viewShortcuts": "Lihat pintasan",
     "leftWorkspace": "Anda keluar dari {{name}}",
     "languageSaveFailed": "Bahasa tidak dapat disimpan ke akun Anda. Bahasa hanya berlaku di browser ini.",
+    "themeSaveFailed": "Tema tidak dapat disimpan ke akun Anda",
     "notificationSounds": {
       "default": "Bawaan",
       "chime": "Lonceng angin",
       "bell": "Lonceng",
       "pop": "Pop",
       "none": "Tidak ada"
-    }
+    },
+    "themeMenuAria": "Tema: {{current}}"
   },
   "dashboard": {
     "totalMessages": "Total pesan",
@@ -1046,7 +1058,7 @@
     "downloadConversation": "Unduh percakapan ini sebagai CSV atau JSON",
     "noCustomName": "Belum ada nama kustom",
     "customNameVisible": "Nama kustom terlihat oleh semua anggota tim",
-    "muteHint": "Membisukan hanya memengaruhi peringatan desktop dan push.",
+    "muteHint": "Membisukan mematikan peringatan desktop dan push serta suara di aplikasi.",
     "errorsLabel": "Kesalahan",
     "groupInfo": "Info grup",
     "contactInfo": "Info kontak",
@@ -1126,7 +1138,14 @@
     "status": "Status",
     "exists": "Sudah ada",
     "newLabel": "Baru",
-    "andMore_other": "Dan {{count}} kontak lainnya..."
+    "andMore_other": "Dan {{count}} kontak lainnya...",
+    "channelLabel": "Kanal",
+    "channelHint": "Cari seseorang di {{channel}} untuk memulai percakapan. Tidak ada yang dikirim sampai Anda menulis kepadanya.",
+    "lookupBy": "Cari berdasarkan",
+    "lookupHandle": "ID {{channel}}",
+    "lookupPhone": "Nomor telepon",
+    "lookupNotFound": "Tidak ada orang di {{channel}} yang cocok.",
+    "openConversation": "Buka percakapan"
   },
   "groups": {
     "participants": "Peserta",
@@ -1688,7 +1707,14 @@
       "searchAria": "Cari kanal",
       "noMatch": "Tidak ada kanal yang cocok dengan “{{query}}”.",
       "connect": "Hubungkan {{name}}",
-      "connectedCount": "{{count}} terhubung"
+      "connectedCount": "{{count}} terhubung",
+      "comingSoon": "Segera hadir",
+      "about": {
+        "whatsapp_linked_device": "Tautkan ponsel dengan kode QR, seperti WhatsApp Web.",
+        "telegram_account": "Akun Telegram Anda sendiri, ditautkan dengan kode QR. Termasuk grup Anda.",
+        "telegram_bot": "Bot yang Anda buat dengan BotFather. Pelanggan menulis ke bot.",
+        "line": "Akun LINE Anda sendiri, ditautkan dengan kode QR."
+      }
     },
     "telegram": {
       "connected": "Telegram terhubung",
@@ -1708,7 +1734,40 @@
       "openBotFather": "Buka @BotFather",
       "connecting": "Menghubungkan",
       "connect": "Hubungkan",
-      "groupRestricted": "Pesan grup terbatas: bot ini menggunakan mode privasi Telegram yang aktif, sehingga di grup hanya menerima perintah dan balasan. Kirim <code>/setprivacy</code> ke @BotFather, pilih bot ini, pilih Disable, lalu keluarkan dan tambahkan kembali ke setiap grup. Obrolan langsung tidak terpengaruh."
+      "groupRestricted": "Pesan grup terbatas: bot ini menggunakan mode privasi Telegram yang aktif, sehingga di grup hanya menerima perintah dan balasan. Kirim <code>/setprivacy</code> ke @BotFather, pilih bot ini, pilih Disable, lalu keluarkan dan tambahkan kembali ke setiap grup. Obrolan langsung tidak terpengaruh.",
+      "webhookTakenOver": "Tidak menerima pesan: aplikasi lain mendaftarkan webhook-nya sendiri dengan token bot ini, jadi Telegram mengirim pesan ke sana. Buat bot tersendiri untuk aplikasi itu, lalu pilih Hubungkan ulang. Pesan yang dikirim selama itu tidak sampai ke sini.",
+      "webhookMissing": "Tidak menerima pesan: webhook bot ini dihapus dari Telegram. Pilih Hubungkan ulang untuk menerima pesan lagi. Pesan yang dikirim selama itu tidak sampai ke sini."
+    },
+    "gateway": {
+      "linkTitle": "Tautkan akun {{name}}",
+      "linkHint": "Pindai kode dengan {{name}} di ponsel pemilik akun. Obrolannya akan masuk ke kotak masuk workspace ini.",
+      "preparing": "Menyiapkan kode",
+      "scanTitle": "Pindai kode ini dengan {{name}} di ponsel Anda",
+      "codeTitle": "Masukkan kode ini di ponsel Anda",
+      "codeHint": "{{name}} meminta kode verifikasi di ponsel Anda. Ketik kode yang ditampilkan di sini.",
+      "finishing": "Menyelesaikan penautan",
+      "connectedTitle": "{{name}} tertaut",
+      "connectedBody": "{{account}} kini mengirimkan pesan ke kotak masuk workspace ini.",
+      "startFailed": "Kode tidak dapat disiapkan.",
+      "expired": "Kode kedaluwarsa sebelum digunakan.",
+      "rejected": "Penautan ditolak atau kehabisan waktu di ponsel.",
+      "failed": "Akun tidak dapat ditautkan.",
+      "tryAgain": "Dapatkan kode baru",
+      "noticeSingleSession": "Menautkan di sini akan mengeluarkan akun ini dari ekstensi browser desktopnya. Masuk lagi di sana akan memutuskannya di sini.",
+      "noticeRecentHistory": "Hanya pesan yang masih disimpan jaringan yang dapat diimpor, biasanya yang terbaru. Obrolan lama muncul tanpa riwayatnya; riwayat itu tetap di ponsel. Semua pesan mulai sekarang disimpan.",
+      "sessionEnded": "Keluar: sesi akun ini diakhiri dari perangkat lain. Tautkan lagi untuk menyambungkan kembali. Pesan yang dikirim sementara itu tidak diterima di sini.",
+      "unlinkDescription": "Tindakan ini mengeluarkan akun di sini dan menghapus sesi tersimpannya, sehingga menyambungkan kembali memerlukan pemindaian baru. Percakapan, penugasan, dan catatan tetap disimpan.",
+      "scanHintTelegram": "Di Telegram pada ponsel Anda, buka Pengaturan, lalu Perangkat, lalu Tautkan Perangkat Desktop, dan pindai kode ini.",
+      "passwordTitle": "Verifikasi dua langkah",
+      "passwordBody": "Akun {{name}} ini dilindungi kata sandi. Masukkan untuk menyelesaikan penautan. Kata sandi dipakai sekali untuk proses masuk ini dan tidak disimpan.",
+      "passwordLabel": "Kata sandi akun",
+      "passwordHint": "Petunjuk: {{hint}}",
+      "passwordInvalid": "Kata sandi itu tidak diterima. Coba lagi.",
+      "passwordLimited": "Terlalu banyak percobaan. Tutup ini dan mulai penautan lagi.",
+      "passwordSubmit": "Lanjutkan",
+      "importing": "Mengimpor riwayat {{name}}",
+      "importingBody": "Percakapan sebelumnya masih berdatangan. Anda dapat terus bekerja; pemberitahuan ini hilang setelah impor selesai.",
+      "importingShort": "Mengimpor pesan sebelumnya…"
     },
     "archived": "Diarsipkan",
     "identityRetained": "Identitas dipertahankan untuk riwayat kotak masuk",

@@ -3,7 +3,9 @@ import type { ChannelProviderAvailability } from "@/lib/api/channel-accounts";
 import {
   CHANNEL_CATALOG,
   catalogEntryForAccount,
+  channelDisplayName,
   channelUnavailableReason,
+  resolveChannelCatalog,
 } from "./channel-catalog";
 
 const entry = (key: string) => {
@@ -130,5 +132,137 @@ describe("inbox account marks", () => {
       expect(typeof entry.Mark).toBe("function");
       expect(entry.tileClassName.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("channel gateways", () => {
+  const LINE_GATEWAY: ChannelProviderAvailability = {
+    channel: "line",
+    provider: "external_gateway",
+    available: true,
+    unavailableReason: null,
+  };
+
+  test("the catalog is untouched when the server lists no gateway", () => {
+    const plain = resolveChannelCatalog(AVAILABLE);
+    expect(resolveChannelCatalog(undefined)).toBe(plain);
+    // Everything except the tiles that only exist where a gateway does.
+    expect(plain).toEqual(
+      CHANNEL_CATALOG.filter((candidate) => !candidate.gatewayOnly),
+    );
+    expect(
+      plain.some((candidate) => candidate.key === "telegram_account"),
+    ).toBe(false);
+    expect(plain.some((candidate) => candidate.key === "line")).toBe(true);
+  });
+
+  test("a Telegram gateway adds a second Telegram tile beside the bot", () => {
+    const telegramGateway = { ...LINE_GATEWAY, channel: "telegram" as const };
+    const resolved = resolveChannelCatalog([...AVAILABLE, telegramGateway]);
+    const personal = resolved.find(
+      (candidate) => candidate.key === "telegram_account",
+    );
+    expect(personal).toMatchObject({
+      name: "Telegram",
+      provider: "external_gateway",
+      implemented: true,
+    });
+    expect(
+      channelUnavailableReason(
+        personal!,
+        [...AVAILABLE, telegramGateway],
+        false,
+      ),
+    ).toBeNull();
+    // The bot tile is still there, still a bot, and its availability is its
+    // own: both records are on the telegram channel.
+    const bot = resolved.find((candidate) => candidate.key === "telegram_bot")!;
+    expect(bot.provider).toBe("telegram_bot");
+    expect(
+      channelUnavailableReason(
+        bot,
+        [
+          { ...AVAILABLE[1], available: false, unavailableReason: "No bots" },
+          telegramGateway,
+        ],
+        false,
+      ),
+    ).toBe("No bots");
+    // A LINE gateway alone does not bring the Telegram tile with it.
+    expect(
+      resolveChannelCatalog([LINE_GATEWAY]).some(
+        (candidate) => candidate.key === "telegram_account",
+      ),
+    ).toBe(false);
+  });
+
+  test("accounts and prose on a channel with two tiles get the right name", () => {
+    expect(catalogEntryForAccount("telegram", "external_gateway")?.key).toBe(
+      "telegram_account",
+    );
+    expect(catalogEntryForAccount("telegram", "telegram_bot")?.key).toBe(
+      "telegram_bot",
+    );
+    // A conversation is "on Telegram" whichever way the account connected.
+    expect(channelDisplayName("telegram")).toBe("Telegram");
+    expect(channelDisplayName("line")).toBe("LINE");
+  });
+
+  test("a gateway turns its channel's placeholder into a real tile, and only that one", () => {
+    const resolved = resolveChannelCatalog([...AVAILABLE, LINE_GATEWAY]);
+    const line = resolved.find((candidate) => candidate.key === "line");
+    expect(line).toMatchObject({
+      provider: "external_gateway",
+      implemented: true,
+    });
+    expect(channelUnavailableReason(line!, [LINE_GATEWAY], false)).toBeNull();
+    // Every other placeholder stays a placeholder.
+    expect(
+      resolved
+        .filter((candidate) => candidate.key !== "line")
+        .filter((candidate) => candidate.provider === "external_gateway"),
+    ).toEqual([]);
+    // The shared catalog itself is never mutated.
+    expect(entry("line").provider).toBeNull();
+  });
+
+  test("a gateway for one channel never unlocks another", () => {
+    const resolved = resolveChannelCatalog([
+      LINE_GATEWAY,
+      { ...LINE_GATEWAY, channel: "messenger" },
+    ]);
+    const line = resolved.find((candidate) => candidate.key === "line")!;
+    // Both tiles share one provider key, so availability has to be matched
+    // on the channel too: Messenger being ready says nothing about LINE.
+    expect(
+      channelUnavailableReason(
+        line,
+        [
+          { ...LINE_GATEWAY, channel: "messenger" },
+          {
+            ...LINE_GATEWAY,
+            available: false,
+            unavailableReason: "This channel is not enabled for this workspace",
+          },
+        ],
+        false,
+      ),
+    ).toBe("This channel is not enabled for this workspace");
+  });
+
+  test("a built-in adapter is never replaced by a gateway on the same channel", () => {
+    const resolved = resolveChannelCatalog([
+      ...AVAILABLE,
+      { ...LINE_GATEWAY, channel: "telegram" },
+    ]);
+    expect(
+      resolved.find((candidate) => candidate.key === "telegram_bot")?.provider,
+    ).toBe("telegram_bot");
+  });
+
+  test("a connected gateway account renders under its channel's brand", () => {
+    expect(catalogEntryForAccount("line", "external_gateway")?.name).toBe(
+      "LINE",
+    );
   });
 });

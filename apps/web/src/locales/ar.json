@@ -128,7 +128,13 @@
     "discoverySource": "كيف سمعت عنا؟",
     "optional": "(اختياري)",
     "discoverySourcePlaceholder": "اختر أحد الخيارات",
-    "discoveryOther": "أين سمعت عنا؟ (اختياري)"
+    "discoveryOther": "أين سمعت عنا؟ (اختياري)",
+    "continueWithGoogle": "المتابعة باستخدام Google",
+    "orUseEmail": "أو استخدم البريد الإلكتروني",
+    "googleCancelled": "تم إلغاء تسجيل الدخول باستخدام Google.",
+    "googleUnverified": "البريد الإلكتروني لحسابك في Google غير مُوثَّق. وثِّقه لدى Google أو سجّل الدخول بالبريد الإلكتروني.",
+    "googleMismatch": "هذا البريد الإلكتروني مرتبط بالفعل بحساب Google آخر.",
+    "googleFailed": "لم يكتمل تسجيل الدخول باستخدام Google. يُرجى المحاولة مرة أخرى."
   },
   "chat": {
     "sendMessage": "إرسال رسالة",
@@ -170,6 +176,7 @@
       "contact": "جهة اتصال"
     },
     "mediaNotDownloaded": "لم يتم تنزيل الوسائط بعد",
+    "mediaUnavailableOnWhatsApp": "لم تعد متاحة على واتساب",
     "downloadingMedia": "جارٍ التنزيل…",
     "downloadFailed": "فشل التنزيل",
     "retryDownload": "إعادة المحاولة",
@@ -578,7 +585,10 @@
     "failedCount": "{{count}} فشلت",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "غير متصل",
-    "whatsappAccountAria": "حساب WhatsApp: {{title}}"
+    "whatsappAccountAria": "حساب WhatsApp: {{title}}",
+    "leftConversation": "هذا الحساب لم يعد ضمن هذه المحادثة، لذلك لا يمكن إرسال الرسائل هنا.",
+    "awaitingAcceptance": "لم يقبل {{name}} بعد. يمكنك الكتابة إليه بعد أن يقبل.",
+    "waitingForOlder": "جارٍ تحميل الرسائل الأقدم…"
   },
   "settings": {
     "title": "الإعدادات",
@@ -685,11 +695,16 @@
     "workspaceLeaveFailed": "تعذرت مغادرة مساحة العمل",
     "themePanel": {
       "title": "السمة",
-      "description": "بدّل بين الفاتح والداكن وتفضيل النظام.",
+      "description": "اختر مظهر WATeamInbox. يتبع خيار النظام جهازك بين الفاتح والداكن.",
       "changed": "تم تغيير السمة إلى {{theme}}",
       "system": "النظام ({{resolved}})",
       "light": "فاتح",
-      "dark": "داكن"
+      "dark": "داكن",
+      "whatsapp": "واتساب",
+      "systemLabel": "النظام",
+      "lightLabel": "فاتح",
+      "darkLabel": "داكن",
+      "whatsappLabel": "واتساب"
     },
     "languagePanel": {
       "title": "اللغة",
@@ -710,11 +725,6 @@
       "description": "تتوفر عمليات تصدير مساحة العمل من طرق عرض لوحة المعلومات والتدقيق ذات الصلة."
     },
     "exportsScope": "تتضمن عمليات التصدير بيانات {{name}} فقط.",
-    "themeLight": "فاتح",
-    "themeDark": "داكن",
-    "themeSystem": "اتباع النظام",
-    "themeChanged": "تم تغيير السمة إلى {{theme}}",
-    "themeToggleAria": "السمة الحالية: {{current}}. انقر للتبديل إلى {{next}}",
     "apiTokensPanel": {
       "title": "وكلاء الذكاء الاصطناعي (MCP)",
       "description": "اربط وكلاء الذكاء الاصطناعي بمساحة العمل هذه عبر نقطة نهاية MCP باستخدام رموز شخصية قابلة للإلغاء."
@@ -722,13 +732,15 @@
     "viewShortcuts": "عرض الاختصارات",
     "leftWorkspace": "لقد غادرت {{name}}",
     "languageSaveFailed": "تعذّر حفظ اللغة في حسابك. ستُطبَّق في هذا المتصفح فقط.",
+    "themeSaveFailed": "تعذّر حفظ السمة في حسابك",
     "notificationSounds": {
       "default": "افتراضي",
       "chime": "رنين",
       "bell": "جرس",
       "pop": "نقرة",
       "none": "بدون"
-    }
+    },
+    "themeMenuAria": "السمة: {{current}}"
   },
   "dashboard": {
     "totalMessages": "إجمالي الرسائل",
@@ -1111,7 +1123,7 @@
     "downloadConversation": "تنزيل هذه المحادثة بصيغة CSV أو JSON",
     "noCustomName": "لم يُعيَّن اسم مخصص",
     "customNameVisible": "الاسم المخصص مرئي لجميع أعضاء الفريق",
-    "muteHint": "الكتم يؤثر فقط على تنبيهات سطح المكتب والتنبيهات الفورية.",
+    "muteHint": "الكتم يوقف تنبيهات سطح المكتب والتنبيهات الفورية وصوت التطبيق.",
     "errorsLabel": "الأخطاء",
     "groupInfo": "معلومات المجموعة",
     "contactInfo": "معلومات جهة الاتصال",
@@ -1226,7 +1238,14 @@
     "andMore_two": "وجهتا اتصال أخريان...",
     "andMore_few": "و{{count}} جهات اتصال أخرى...",
     "andMore_many": "و{{count}} جهة اتصال أخرى...",
-    "andMore_other": "و{{count}} جهة اتصال أخرى..."
+    "andMore_other": "و{{count}} جهة اتصال أخرى...",
+    "channelLabel": "القناة",
+    "channelHint": "ابحث عن شخص على {{channel}} لبدء محادثة. لا يُرسل شيء حتى تكتب له.",
+    "lookupBy": "البحث حسب",
+    "lookupHandle": "معرّف {{channel}}",
+    "lookupPhone": "رقم الهاتف",
+    "lookupNotFound": "لا يوجد أحد على {{channel}} يطابق ذلك.",
+    "openConversation": "فتح المحادثة"
   },
   "groups": {
     "participants": "المشاركون",
@@ -1808,7 +1827,14 @@
       "searchAria": "البحث في القنوات",
       "noMatch": "لا توجد قناة تطابق «{{query}}».",
       "connect": "ربط {{name}}",
-      "connectedCount": "{{count}} متصل"
+      "connectedCount": "{{count}} متصل",
+      "comingSoon": "قريبًا",
+      "about": {
+        "whatsapp_linked_device": "اربط هاتفًا برمز QR كما في WhatsApp Web.",
+        "telegram_account": "حسابك الشخصي على Telegram، مرتبط برمز QR، ويشمل مجموعاتك.",
+        "telegram_bot": "بوت أنشأته عبر BotFather. يكتب العملاء إلى البوت.",
+        "line": "حسابك الشخصي على LINE، مرتبط برمز QR."
+      }
     },
     "telegram": {
       "connected": "تم ربط Telegram",
@@ -1828,7 +1854,40 @@
       "openBotFather": "فتح @BotFather",
       "connecting": "جارٍ الربط",
       "connect": "ربط",
-      "groupRestricted": "رسائل المجموعات محدودة: وضع الخصوصية في Telegram مفعّل لهذا البوت، فلا يستقبل في المجموعات إلا الأوامر والردود. أرسل <code>/setprivacy</code> إلى @BotFather، واختر هذا البوت، ثم اختر Disable، ثم أزله وأعد إضافته إلى كل مجموعة. المحادثات المباشرة غير متأثرة."
+      "groupRestricted": "رسائل المجموعات محدودة: وضع الخصوصية في Telegram مفعّل لهذا البوت، فلا يستقبل في المجموعات إلا الأوامر والردود. أرسل <code>/setprivacy</code> إلى @BotFather، واختر هذا البوت، ثم اختر Disable، ثم أزله وأعد إضافته إلى كل مجموعة. المحادثات المباشرة غير متأثرة.",
+      "webhookTakenOver": "لا تصل الرسائل: سجّل تطبيق آخر خطاف ويب خاصًا به باستخدام رمز هذا البوت، لذا يرسل Telegram الرسائل إليه. أنشئ لذلك التطبيق بوتًا خاصًا به، ثم اختر إعادة الاتصال. الرسائل المرسلة في هذه الأثناء لا تصل إلى هنا.",
+      "webhookMissing": "لا تصل الرسائل: أُزيل خطاف الويب الخاص بهذا البوت من Telegram. اختر إعادة الاتصال لتلقي الرسائل مجددًا. الرسائل المرسلة في هذه الأثناء لا تصل إلى هنا."
+    },
+    "gateway": {
+      "linkTitle": "ربط حساب {{name}}",
+      "linkHint": "امسح الرمز باستخدام {{name}} على الهاتف الذي يملك الحساب. ستصل محادثاته بعد ذلك إلى صندوق وارد مساحة العمل هذه.",
+      "preparing": "جارٍ تجهيز الرمز",
+      "scanTitle": "امسح هذا الرمز باستخدام {{name}} على هاتفك",
+      "codeTitle": "أدخل هذا الرمز على هاتفك",
+      "codeHint": "يطلب {{name}} رمز تحقق على هاتفك. اكتب الرمز المعروض هنا.",
+      "finishing": "جارٍ إتمام الربط",
+      "connectedTitle": "تم ربط {{name}}",
+      "connectedBody": "يقوم {{account}} الآن بتسليم الرسائل إلى صندوق وارد مساحة العمل هذه.",
+      "startFailed": "تعذّر تجهيز الرمز.",
+      "expired": "انتهت صلاحية الرمز قبل استخدامه.",
+      "rejected": "تم رفض الربط أو انتهت مهلته على الهاتف.",
+      "failed": "تعذّر ربط الحساب.",
+      "tryAgain": "الحصول على رمز جديد",
+      "noticeSingleSession": "الربط هنا يسجّل خروج هذا الحساب من إضافة المتصفح على سطح المكتب. وتسجيل الدخول هناك مجددًا يقطع اتصاله هنا.",
+      "noticeRecentHistory": "لا يمكن استيراد سوى الرسائل التي ما زالت الشبكة تحتفظ بها، وهي عادةً الأحدث. تظهر المحادثات الأقدم دون سجلّها الذي يبقى على الهاتف. كل ما يصل من الآن فصاعدًا يُحفظ.",
+      "sessionEnded": "تم تسجيل الخروج: أُنهيت جلسة هذا الحساب من جهاز آخر. اربطه مجددًا لإعادة الاتصال. الرسائل المرسلة في هذه الأثناء لا تصل إلى هنا.",
+      "unlinkDescription": "يؤدي هذا إلى تسجيل خروج الحساب هنا ومسح جلسته المحفوظة، لذا تتطلب إعادة الاتصال مسحًا جديدًا. تبقى المحادثات والإسنادات والملاحظات محفوظة.",
+      "scanHintTelegram": "في Telegram على هاتفك، افتح الإعدادات ثم الأجهزة ثم ربط جهاز سطح المكتب، وامسح هذا الرمز.",
+      "passwordTitle": "التحقق بخطوتين",
+      "passwordBody": "حساب {{name}} هذا محمي بكلمة مرور. أدخلها لإتمام الربط. تُستخدم مرة واحدة لتسجيل الدخول هذا ولا تُحفظ.",
+      "passwordLabel": "كلمة مرور الحساب",
+      "passwordHint": "تلميح: {{hint}}",
+      "passwordInvalid": "لم تُقبل كلمة المرور. حاول مرة أخرى.",
+      "passwordLimited": "محاولات كثيرة جدًا. أغلق هذه النافذة وابدأ الربط من جديد.",
+      "passwordSubmit": "متابعة",
+      "importing": "جارٍ استيراد سجل {{name}}",
+      "importingBody": "ما زالت المحادثات السابقة تصل. يمكنك متابعة العمل؛ يختفي هذا الإشعار عند انتهاء الاستيراد.",
+      "importingShort": "جارٍ استيراد الرسائل السابقة…"
     },
     "archived": "مؤرشف",
     "identityRetained": "تم الاحتفاظ بالهوية لسجل صندوق الوارد",

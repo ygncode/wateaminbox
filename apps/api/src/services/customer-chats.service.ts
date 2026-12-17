@@ -182,6 +182,11 @@ export async function listCustomerChats(
       .where("endpoint.contact_id", "in", contactIds)
       .where("conversation.archived_at", "is", null)
       .where("participant.left_at", "is", null)
+      // Personal threads only. A group the customer happens to be in is not
+      // another chat with them: listed here it appeared as a second thread
+      // of one customer, labelled with that member's name. Groups are
+      // reached from the chat list, where they carry their own name.
+      .where("conversation.kind", "=", "direct")
       // A thread whose account was archived cannot be written to: the
       // credentials are gone and the dispatcher will never claim its intents.
       // Offering it in the switcher queues a message that sits pending for

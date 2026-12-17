@@ -2,6 +2,8 @@ import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { sql, type Transaction } from "kysely";
 import { createLogger, formatError } from "../lib/logger.js";
 import { broadcastToUsers } from "../lib/realtime.js";
+import { CHANNEL_POLLERS, registerChannelPoller } from "./channel-poller.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
 import {
   resolveContactViewerIds,
   resolveConversationViewerIds,
@@ -20,14 +22,6 @@ interface ChannelDeliveryJob {
 }
 
 const logger = createLogger("ChannelMessageDelivery");
-const lanes = {
-  realtime: {
-    timer: null as ReturnType<typeof setTimeout> | null,
-    running: false,
-  },
-  push: { timer: null as ReturnType<typeof setTimeout> | null, running: false },
-};
-let stopping = false;
 
 export async function dispatchChannelMessageDelivery(
   kind?: ChannelDeliveryJob["kind"],
@@ -95,6 +89,7 @@ async function deliver(
       "message.timestamp",
       "message.deleted_by_sender",
       "message.sender_name",
+      "message.metadata",
       "conversation.id as conversation_id",
       "conversation.subject",
       "conversation.legacy_contact_id",
@@ -139,9 +134,18 @@ async function deliver(
           status: row.status,
           senderName: row.sender_name,
           createdAt: row.timestamp,
+          // Imported history refreshes open screens like any other message,
+          // but a client must not ring or pop a notification for it.
+          ...((row.metadata as { historySync?: unknown } | null)
+            ?.historySync === true
+            ? { historySync: true }
+            : {}),
         },
         conversation: {
           id: row.conversation_id,
+          // The inbox row that holds this thread when it is bridged to a
+          // customer, so a client can link to `/chat/<row>?thread=<id>`.
+          legacyContactId: row.legacy_contact_id,
           subject: row.subject,
           channel: row.channel,
           provider: row.provider,
@@ -181,41 +185,55 @@ async function deliver(
   if (push.failed > 0) throw new Error("Channel message push delivery failed");
 }
 
-async function poll(kind: ChannelDeliveryJob["kind"]): Promise<void> {
-  const lane = lanes[kind];
-  if (lane.running || stopping) return;
-  lane.running = true;
-  let processed = 0;
-  try {
-    processed = await dispatchChannelMessageDelivery(kind);
-  } catch (error) {
-    logger.warn(
-      { err: formatError(error), kind },
-      "Channel delivery polling failed",
-    );
-  } finally {
-    lane.running = false;
-    if (!stopping)
-      lane.timer = setTimeout(() => poll(kind), processed ? 25 : 1_000);
-  }
+/**
+ * One lane pass. An idle lane costs one non-locking read on the
+ * `(kind, next_attempt_at, created_at)` due index instead of a transaction
+ * with a locking claim; the claim runs only when a row is due, and the read
+ * also tells the poller when the next retry becomes due.
+ */
+export async function runChannelMessageDeliveryLane(
+  kind: ChannelDeliveryJob["kind"],
+): Promise<TickResult> {
+  // Autocommit read, as message-delivery-outbox's tickLane does.
+  const next = (
+    await sql<{ due_in_ms: number | string | null }>`SELECT
+        EXTRACT(EPOCH FROM (min(next_attempt_at) - statement_timestamp())) * 1000
+          AS due_in_ms
+      FROM public.channel_message_delivery_outbox
+      WHERE kind = ${kind}`.execute(db)
+  ).rows[0]?.due_in_ms;
+  if (next === null || next === undefined)
+    return { worked: false, nextDueMs: null };
+  const dueInMs = Number(next);
+  if (dueInMs > 0) return { worked: false, nextDueMs: dueInMs };
+  // A due job held by another replica is retried at the idle cadence.
+  return { worked: (await dispatchChannelMessageDelivery(kind)) > 0 };
 }
 
+const lanes = {
+  realtime: CHANNEL_POLLERS.deliveryRealtime,
+  push: CHANNEL_POLLERS.deliveryPush,
+} as const;
+
+// Independent lanes: a push provider timeout cannot stall realtime.
+const pollers = (["realtime", "push"] as const).map((kind) =>
+  registerChannelPoller(
+    lanes[kind],
+    new DispatchPoller(
+      () => runChannelMessageDeliveryLane(kind),
+      (error) =>
+        logger.warn(
+          { err: formatError(error), kind },
+          "Channel delivery polling failed",
+        ),
+    ),
+  ),
+);
+
 export function initializeChannelMessageDelivery(): void {
-  stopping = false;
-  for (const kind of ["realtime", "push"] as const) {
-    if (!lanes[kind].timer && !lanes[kind].running) {
-      lanes[kind].timer = setTimeout(() => poll(kind), 0);
-    }
-  }
+  for (const poller of pollers) poller.start();
 }
 
 export async function shutdownChannelMessageDelivery(): Promise<void> {
-  stopping = true;
-  for (const lane of Object.values(lanes)) {
-    if (lane.timer) clearTimeout(lane.timer);
-    lane.timer = null;
-  }
-  while (Object.values(lanes).some(({ running }) => running)) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await Promise.all(pollers.map((poller) => poller.stop()));
 }

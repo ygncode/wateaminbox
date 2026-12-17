@@ -128,7 +128,13 @@
     "discoverySource": "Wie haben Sie von uns erfahren?",
     "optional": "(optional)",
     "discoverySourcePlaceholder": "Option auswählen",
-    "discoveryOther": "Wo haben Sie von uns gehört? (optional)"
+    "discoveryOther": "Wo haben Sie von uns gehört? (optional)",
+    "continueWithGoogle": "Weiter mit Google",
+    "orUseEmail": "oder per E-Mail",
+    "googleCancelled": "Die Anmeldung mit Google wurde abgebrochen.",
+    "googleUnverified": "Die E-Mail-Adresse Ihres Google-Kontos ist nicht bestätigt. Bestätigen Sie sie bei Google oder melden Sie sich per E-Mail an.",
+    "googleMismatch": "Diese E-Mail-Adresse ist bereits mit einem anderen Google-Konto verknüpft.",
+    "googleFailed": "Die Anmeldung mit Google wurde nicht abgeschlossen. Bitte versuchen Sie es erneut."
   },
   "chat": {
     "sendMessage": "Nachricht senden",
@@ -170,6 +176,7 @@
       "contact": "Kontakt"
     },
     "mediaNotDownloaded": "Medien noch nicht heruntergeladen",
+    "mediaUnavailableOnWhatsApp": "Auf WhatsApp nicht mehr verfügbar",
     "downloadingMedia": "Wird heruntergeladen…",
     "downloadFailed": "Download fehlgeschlagen",
     "retryDownload": "Erneut versuchen",
@@ -530,7 +537,10 @@
     "failedCount": "{{count}} fehlgeschlagen",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Getrennt",
-    "whatsappAccountAria": "WhatsApp-Konto: {{title}}"
+    "whatsappAccountAria": "WhatsApp-Konto: {{title}}",
+    "leftConversation": "Dieses Konto ist nicht mehr Teil dieser Unterhaltung. Hier können keine Nachrichten gesendet werden.",
+    "awaitingAcceptance": "{{name}} hat noch nicht angenommen. Sie können schreiben, sobald das geschehen ist.",
+    "waitingForOlder": "Ältere Nachrichten werden geladen…"
   },
   "settings": {
     "title": "Einstellungen",
@@ -637,11 +647,16 @@
     "workspaceLeaveFailed": "Der Workspace konnte nicht verlassen werden",
     "themePanel": {
       "title": "Design",
-      "description": "Wechseln Sie zwischen Hell, Dunkel und Ihrer Systemeinstellung.",
+      "description": "Wählen Sie das Erscheinungsbild. System folgt Ihrem Gerät zwischen Hell und Dunkel.",
       "changed": "Design geändert zu {{theme}}",
       "system": "System ({{resolved}})",
       "light": "Hell",
-      "dark": "Dunkel"
+      "dark": "Dunkel",
+      "whatsapp": "WhatsApp",
+      "systemLabel": "System",
+      "lightLabel": "Hell",
+      "darkLabel": "Dunkel",
+      "whatsappLabel": "WhatsApp"
     },
     "languagePanel": {
       "title": "Sprache",
@@ -662,11 +677,6 @@
       "description": "Workspace-Exporte stehen in den jeweiligen Dashboard- und Audit-Ansichten zur Verfügung."
     },
     "exportsScope": "Exporte enthalten nur Daten von {{name}}.",
-    "themeLight": "Hell",
-    "themeDark": "Dunkel",
-    "themeSystem": "System folgen",
-    "themeChanged": "Design auf {{theme}} gewechselt",
-    "themeToggleAria": "Aktuelles Design: {{current}}. Klicken, um zu {{next}} zu wechseln",
     "apiTokensPanel": {
       "title": "KI-Agenten (MCP)",
       "description": "Verbinden Sie KI-Agenten über den MCP-Endpunkt mit diesem Workspace – mit persönlichen, widerrufbaren Tokens."
@@ -674,13 +684,15 @@
     "viewShortcuts": "Tastenkürzel anzeigen",
     "leftWorkspace": "Sie haben {{name}} verlassen",
     "languageSaveFailed": "Die Sprache konnte nicht in Ihrem Konto gespeichert werden. Sie gilt nur in diesem Browser.",
+    "themeSaveFailed": "Design konnte nicht in Ihrem Konto gespeichert werden",
     "notificationSounds": {
       "default": "Standard",
       "chime": "Glockenspiel",
       "bell": "Glocke",
       "pop": "Plopp",
       "none": "Keiner"
-    }
+    },
+    "themeMenuAria": "Design: {{current}}"
   },
   "dashboard": {
     "totalMessages": "Nachrichten gesamt",
@@ -1059,7 +1071,7 @@
     "downloadConversation": "Diese Unterhaltung als CSV oder JSON herunterladen",
     "noCustomName": "Kein eigener Name festgelegt",
     "customNameVisible": "Der eigene Name ist für alle Teammitglieder sichtbar",
-    "muteHint": "Die Stummschaltung betrifft nur Desktop- und Push-Benachrichtigungen.",
+    "muteHint": "Die Stummschaltung unterdrückt Desktop- und Push-Benachrichtigungen sowie den App-Ton.",
     "errorsLabel": "Fehler",
     "groupInfo": "Gruppeninfo",
     "contactInfo": "Kontaktinfo",
@@ -1146,7 +1158,14 @@
     "exists": "Vorhanden",
     "newLabel": "Neu",
     "andMore_one": "Und {{count}} weiterer Kontakt...",
-    "andMore_other": "Und {{count}} weitere Kontakte..."
+    "andMore_other": "Und {{count}} weitere Kontakte...",
+    "channelLabel": "Kanal",
+    "channelHint": "Suchen Sie jemanden auf {{channel}}, um eine Unterhaltung zu beginnen. Es wird nichts gesendet, bis Sie schreiben.",
+    "lookupBy": "Suchen nach",
+    "lookupHandle": "{{channel}}-ID",
+    "lookupPhone": "Telefonnummer",
+    "lookupNotFound": "Niemand auf {{channel}} passt dazu.",
+    "openConversation": "Unterhaltung öffnen"
   },
   "groups": {
     "participants": "Teilnehmer",
@@ -1712,7 +1731,14 @@
       "searchAria": "Kanäle durchsuchen",
       "noMatch": "Kein Kanal passt zu „{{query}}“.",
       "connect": "{{name}} verbinden",
-      "connectedCount": "{{count}} verbunden"
+      "connectedCount": "{{count}} verbunden",
+      "comingSoon": "Demnächst",
+      "about": {
+        "whatsapp_linked_device": "Ein Telefon per QR-Code verknüpfen, wie bei WhatsApp Web.",
+        "telegram_account": "Ihr eigenes Telegram-Konto, per QR-Code verknüpft. Mit Ihren Gruppen.",
+        "telegram_bot": "Ein Bot, den Sie mit BotFather erstellt haben. Kunden schreiben dem Bot.",
+        "line": "Ihr eigenes LINE-Konto, per QR-Code verknüpft."
+      }
     },
     "telegram": {
       "connected": "Telegram verbunden",
@@ -1732,7 +1758,40 @@
       "openBotFather": "@BotFather öffnen",
       "connecting": "Verbindung wird hergestellt",
       "connect": "Verbinden",
-      "groupRestricted": "Gruppennachrichten sind eingeschränkt: Bei diesem Bot ist der Datenschutzmodus von Telegram aktiviert, daher empfängt er in Gruppen nur Befehle und Antworten. Senden Sie <code>/setprivacy</code> an @BotFather, wählen Sie diesen Bot, wählen Sie Disable und entfernen Sie ihn dann aus jeder Gruppe und fügen Sie ihn erneut hinzu. Direktchats sind nicht betroffen."
+      "groupRestricted": "Gruppennachrichten sind eingeschränkt: Bei diesem Bot ist der Datenschutzmodus von Telegram aktiviert, daher empfängt er in Gruppen nur Befehle und Antworten. Senden Sie <code>/setprivacy</code> an @BotFather, wählen Sie diesen Bot, wählen Sie Disable und entfernen Sie ihn dann aus jeder Gruppe und fügen Sie ihn erneut hinzu. Direktchats sind nicht betroffen.",
+      "webhookTakenOver": "Keine Nachrichten: Eine andere App hat mit dem Token dieses Bots einen eigenen Webhook registriert, daher sendet Telegram die Nachrichten dorthin. Gib dieser App einen eigenen Bot und wähle dann „Erneut verbinden“. In der Zwischenzeit gesendete Nachrichten kommen hier nicht an.",
+      "webhookMissing": "Keine Nachrichten: Der Webhook dieses Bots wurde bei Telegram entfernt. Wähle „Erneut verbinden“, um wieder Nachrichten zu empfangen. In der Zwischenzeit gesendete Nachrichten kommen hier nicht an."
+    },
+    "gateway": {
+      "linkTitle": "{{name}}-Konto verknüpfen",
+      "linkHint": "Scannen Sie den Code mit {{name}} auf dem Telefon, dem das Konto gehört. Die Chats erscheinen dann im Posteingang dieses Workspace.",
+      "preparing": "Code wird vorbereitet",
+      "scanTitle": "Scannen Sie diesen Code mit {{name}} auf Ihrem Telefon",
+      "codeTitle": "Geben Sie diesen Code auf Ihrem Telefon ein",
+      "codeHint": "{{name}} fragt auf Ihrem Telefon nach einem Bestätigungscode. Geben Sie den hier angezeigten Code ein.",
+      "finishing": "Verknüpfung wird abgeschlossen",
+      "connectedTitle": "{{name}} verknüpft",
+      "connectedBody": "{{account}} liefert jetzt Nachrichten in den Posteingang dieses Workspace.",
+      "startFailed": "Es konnte kein Code vorbereitet werden.",
+      "expired": "Der Code ist abgelaufen, bevor er verwendet wurde.",
+      "rejected": "Die Verknüpfung wurde auf dem Telefon abgelehnt oder ist abgelaufen.",
+      "failed": "Das Konto konnte nicht verknüpft werden.",
+      "tryAgain": "Neuen Code anfordern",
+      "noticeSingleSession": "Die Verknüpfung hier meldet dieses Konto von seiner Desktop-Browsererweiterung ab. Eine erneute Anmeldung dort trennt es hier.",
+      "noticeRecentHistory": "Es können nur Nachrichten importiert werden, die das Netzwerk noch gespeichert hat, in der Regel die neueren. Ältere Chats erscheinen ohne Verlauf; dieser bleibt auf dem Telefon. Ab jetzt wird alles aufbewahrt.",
+      "sessionEnded": "Abgemeldet: Die Sitzung dieses Kontos wurde von einem anderen Gerät beendet. Verknüpfen Sie es erneut, um die Verbindung wiederherzustellen. In der Zwischenzeit gesendete Nachrichten werden hier nicht zugestellt.",
+      "unlinkDescription": "Das Konto wird hier abgemeldet und seine gespeicherte Sitzung gelöscht, sodass eine erneute Verbindung einen neuen Scan erfordert. Unterhaltungen, Zuweisungen und Notizen bleiben erhalten.",
+      "scanHintTelegram": "Öffnen Sie in Telegram auf Ihrem Telefon Einstellungen, dann Geräte, dann Desktop-Gerät verbinden, und scannen Sie diesen Code.",
+      "passwordTitle": "Zweistufige Bestätigung",
+      "passwordBody": "Dieses {{name}}-Konto ist durch ein Passwort geschützt. Geben Sie es ein, um die Verknüpfung abzuschließen. Es wird einmal für diese Anmeldung verwendet und nicht gespeichert.",
+      "passwordLabel": "Kontopasswort",
+      "passwordHint": "Hinweis: {{hint}}",
+      "passwordInvalid": "Dieses Passwort wurde nicht akzeptiert. Versuchen Sie es erneut.",
+      "passwordLimited": "Zu viele Versuche. Schließen Sie dieses Fenster und beginnen Sie die Verknüpfung erneut.",
+      "passwordSubmit": "Weiter",
+      "importing": "{{name}}-Verlauf wird importiert",
+      "importingBody": "Frühere Chats treffen noch ein. Sie können weiterarbeiten; dieser Hinweis verschwindet, wenn der Import abgeschlossen ist.",
+      "importingShort": "Frühere Nachrichten werden importiert…"
     },
     "archived": "Archiviert",
     "identityRetained": "Identität für den früheren Posteingang beibehalten",

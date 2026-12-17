@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Check,
-  Inbox,
+  ListFilter,
   Smartphone,
   Tags,
   UserPlus,
@@ -25,15 +25,13 @@ import { useWorkspace } from "../../contexts/workspace-context";
 import { type Tag, useTags } from "../../hooks/contact/useContactTags";
 import { useDebounce } from "../../hooks/ui";
 import { useChannelAccounts } from "../../hooks/useChannelAccounts";
-import { useChannelConversations } from "../../hooks/useChannelConversations";
-import {
-  type AssignmentFilter,
-  type ConversationStatusFilter,
-  useChats,
+import type {
+  AssignmentFilter,
+  ConversationStatusFilter,
 } from "../../hooks/useChats";
+import { inboxKeys, useInbox } from "../../hooks/useInbox";
 import { usePrefetchContact } from "../../hooks/usePrefetch";
 import { useWhatsAppConnections } from "../../hooks/useWhatsAppConnections";
-import { mergeInboxChats } from "../../lib/api/transformers";
 import { workspacePath } from "../../lib/workspace-routes";
 import type { ChatListProps } from "../../types/chat";
 import { BrandMark } from "../brand/BrandMark";
@@ -47,14 +45,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../ui/select";
-import { ChatListItemSkeleton } from "./ChatListItem";
-import { VirtualizedChatRows } from "./VirtualizedChatRows";
-import { queryKeys } from "../../hooks/query-keys";
 import { ChatListSearch } from "./ChatListSearch";
+import { ChatListRowsSkeleton } from "./ChatListSkeleton";
 import { getConnectionLabel } from "./ConnectionIdentity";
 import {
   CONVERSATION_STATUS_OPTIONS,
-  chatMatchesAccount,
   dedupeInboxAccounts,
   readChatListFilters,
   writeChatListFilters,
@@ -63,10 +58,29 @@ import {
   observeChatListEnd,
   shouldLoadNewerChats,
 } from "./chat-list-pagination";
-import { chatMatchesSearch } from "./chat-search";
 import { resolveInboxConnectionState } from "./inbox-connection-state";
+import { VirtualizedChatRows } from "./VirtualizedChatRows";
 
 const MAX_TAG_FILTERS = 50;
+
+const ASSIGNMENT_OPTIONS = [
+  {
+    value: "all",
+    labelKey: "chat.allConversations",
+    label: "All conversations",
+  },
+  { value: "unread", labelKey: "chat.unread", label: "Unread" },
+  {
+    value: "assignedToMe",
+    labelKey: "chat.assignedToMe",
+    label: "Assigned to me",
+  },
+  { value: "unassigned", labelKey: "chat.unassigned", label: "Unassigned" },
+] as const satisfies ReadonlyArray<{
+  value: AssignmentFilter;
+  labelKey: string;
+  label: string;
+}>;
 
 /**
  * Main chat list sidebar component
@@ -103,6 +117,19 @@ export const ChatList = memo(function ChatList({
     limit: 100,
   });
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // The virtualized rows read the scroll element during their own layout
+  // effect. When the list remounts with cached chats (switching back from the
+  // Groups tab), the rows mount in the same commit as this container and their
+  // effect runs before the ancestor's ref is attached, so the virtualizer saw
+  // no scroll element and rendered nothing until something else re-rendered
+  // it. Keeping the element in state re-renders the rows once it exists.
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const attachScrollContainer = useCallback((node: HTMLDivElement | null) => {
+    scrollContainerRef.current = node;
+    setScrollElement(node);
+  }, []);
   const paginationFooterRef = useRef<HTMLDivElement>(null);
   const scrollPositionRef = useRef(0);
   const {
@@ -133,105 +160,52 @@ export const ChatList = memo(function ChatList({
     });
   }, [conversationStatusFilter, assignmentFilter]);
 
+  // One server-ordered list for every channel (GET /api/inbox). Filters and
+  // search are applied on the server for WhatsApp customers and channel
+  // threads alike, so the list is never merged or filtered here.
   const {
     data: chats,
-    isLoading: areChatsLoading,
+    isLoading,
     isError: chatsFailed,
     error,
-    hasNextPage: hasMoreChats,
-    hasPreviousPage: hasPreviousChats,
-    fetchPreviousPage: loadPreviousChats,
-    isFetchPreviousPageError: previousChatPageFailed,
-    isFetching: fetchingChats,
-    isFetchNextPageError: chatPageFailed,
-    fetchNextPage: loadMoreChats,
+    hasNextPage = false,
+    hasPreviousPage = false,
+    fetchPreviousPage,
+    isFetchPreviousPageError: previousPageFailed,
+    isFetching,
+    isFetchNextPageError: nextPageFailed,
+    fetchNextPage,
     refetch: refetchChats,
-  } = useChats(
-    searchQuery,
-    true,
+  } = useInbox({
+    search: searchQuery,
+    includeGroups: true,
     assignmentFilter,
-    accountFilter !== "all" &&
-      connections.some((connection) => connection.id === accountFilter)
-      ? accountFilter
-      : undefined,
-    conversationStatusFilter,
-    selectedTagIds,
-    // Non-WhatsApp accounts can own a surviving contact or a merged-away
-    // thread. Scope contacts on the server too; hiding them only below keeps
-    // the footer visible and drains every unrelated contact page.
-    accountFilter !== "all" &&
-      !connections.some((connection) => connection.id === accountFilter)
-      ? accountFilter
-      : undefined,
-  );
-  // The channel list has to narrow by the same tags as the contact list, or a
-  // selected tag filters only the WhatsApp side of the merged inbox.
-  const {
-    data: channelConversations = [],
-    isLoading: areChannelsLoading,
-    isError: channelsFailed,
-    hasNextPage: hasMoreChannels,
-    hasPreviousPage: hasPreviousChannels,
-    fetchPreviousPage: loadPreviousChannels,
-    isFetchPreviousPageError: previousChannelPageFailed,
-    isFetching: fetchingChannels,
-    isFetchNextPageError: channelPageFailed,
-    fetchNextPage: loadMoreChannels,
-    refetch: refetchChannels,
-  } = useChannelConversations(100, selectedTagIds, {
-    searchQuery,
-    assignmentFilter,
-    accountFilter,
-    conversationStatusFilter,
+    accountId: accountFilter !== "all" ? accountFilter : undefined,
+    conversationStatus: conversationStatusFilter,
+    tagIds: selectedTagIds,
   });
-  const isLoading = areChatsLoading || areChannelsLoading;
   // A later-page failure must not replace the already-loaded list with an error.
   const isError = chatsFailed && !chats;
-  const paginationError = chatsFailed || channelsFailed;
-  const hasNextPage = hasMoreChats || hasMoreChannels;
-  const hasPreviousPage = hasPreviousChats || hasPreviousChannels;
-  const isFetching = fetchingChats || fetchingChannels;
+  const paginationError = chatsFailed;
 
   const loadMore = useCallback(() => {
     // Avoid cancelling a realtime refetch or repeatedly retrying a failed page.
     if (isFetching || paginationError) return;
-    if (hasMoreChats) void loadMoreChats({ cancelRefetch: false });
-    if (hasMoreChannels) void loadMoreChannels({ cancelRefetch: false });
-  }, [
-    isFetching,
-    paginationError,
-    hasMoreChats,
-    hasMoreChannels,
-    loadMoreChats,
-    loadMoreChannels,
-  ]);
+    if (hasNextPage) void fetchNextPage({ cancelRefetch: false });
+  }, [isFetching, paginationError, hasNextPage, fetchNextPage]);
 
   const loadPrevious = useCallback(() => {
     if (isFetching || paginationError) return;
-    if (hasPreviousChats) void loadPreviousChats({ cancelRefetch: false });
-    if (hasPreviousChannels)
-      void loadPreviousChannels({ cancelRefetch: false });
-  }, [
-    isFetching,
-    paginationError,
-    hasPreviousChats,
-    hasPreviousChannels,
-    loadPreviousChats,
-    loadPreviousChannels,
-  ]);
+    if (hasPreviousPage) void fetchPreviousPage({ cancelRefetch: false });
+  }, [isFetching, paginationError, hasPreviousPage, fetchPreviousPage]);
 
   const backToLatest = useCallback(() => {
     scrollPositionRef.current = 0;
     if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
-    for (const key of [
-      queryKeys.chats.lists(),
-      queryKeys.channelConversations.lists(),
-    ]) {
-      void queryClient.resetQueries({
-        queryKey: [...key, "infinite"],
-        type: "active",
-      });
-    }
+    void queryClient.resetQueries({
+      queryKey: inboxKeys.all(),
+      type: "active",
+    });
   }, [queryClient]);
 
   const listScope = JSON.stringify([
@@ -245,20 +219,22 @@ export const ChatList = memo(function ChatList({
   useEffect(() => {
     scrollPositionRef.current = 0;
     if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
-    // Returning to a cached filter should start at its latest page, not at an
-    // old window reached on a previous visit. Do not cancel a fresh page-0 load.
-    for (const key of [
-      queryKeys.chats.lists(),
-      queryKeys.channelConversations.lists(),
-    ]) {
-      void queryClient.resetQueries({
-        queryKey: [...key, "infinite"],
-        type: "active",
-        predicate: (query) =>
-          ((query.state.data as { pageParams?: number[] } | undefined)
-            ?.pageParams?.[0] ?? 0) > 0,
-      });
-    }
+    // Returning to a cached filter should start at the top of the inbox, not
+    // at an old window reached on a previous visit. A window that already
+    // starts at the top (no cursor) is left alone so a fresh load is not
+    // cancelled.
+    void queryClient.resetQueries({
+      queryKey: inboxKeys.all(),
+      type: "active",
+      predicate: (query) => {
+        const first = (
+          query.state.data as
+            | { pageParams?: Array<{ cursor?: string; before?: string }> }
+            | undefined
+        )?.pageParams?.[0];
+        return Boolean(first?.cursor || first?.before);
+      },
+    });
   }, [listScope, queryClient]);
 
   useEffect(() => {
@@ -340,40 +316,12 @@ export const ChatList = memo(function ChatList({
     ];
   }, [channelAccounts, connections]);
 
-  // Filter archived chats for main view
-  const visibleChats = useMemo(() => {
-    return mergeInboxChats(chats ?? [], channelConversations).filter((chat) => {
-      if (chat.isArchived) return false;
-      // Contacts already arrived filtered by the API; this also narrows the
-      // channel conversations merged in beside them, which the API never
-      // searched. See chat-search.ts for why the display name alone is not
-      // enough for a phone-number search.
-      if (!chatMatchesSearch(chat, searchQuery)) {
-        return false;
-      }
-      if (assignmentFilter === "unread" && chat.unreadCount <= 0) return false;
-      if (
-        accountFilter !== "all" &&
-        !chatMatchesAccount(chat, accountFilter, channelConversations)
-      ) {
-        return false;
-      }
-      if (
-        conversationStatusFilter !== "all" &&
-        chat.conversationStatus !== conversationStatusFilter
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [
-    accountFilter,
-    assignmentFilter,
-    channelConversations,
-    chats,
-    conversationStatusFilter,
-    searchQuery,
-  ]);
+  // The server already ordered and filtered every row; only archived rows are
+  // hidden here.
+  const visibleChats = useMemo(
+    () => (chats ?? []).filter((chat) => !chat.isArchived),
+    [chats],
+  );
   const connectionState = resolveInboxConnectionState({
     connections,
     channelAccounts,
@@ -387,41 +335,40 @@ export const ChatList = memo(function ChatList({
     !hasPreviousPage &&
     visibleChats.length === 0;
   const isFirstRun = connectionState === "no-connections" && isEmpty;
+  const activeFilterCount =
+    (assignmentFilter !== "all" ? 1 : 0) + selectedTags.length;
+  // Name the account on each row only when there is more than one to tell
+  // apart and the list is not already scoped to one.
+  const showRowAccount = inboxAccounts.length > 1 && accountFilter === "all";
 
   return (
     <div
-      className={`flex flex-col h-full bg-white dark:bg-dark-secondary border-e border-gray-200 dark:border-dark-border ${className}`}
+      data-sk="list-pane"
+      className={`flex flex-col h-full bg-panel border-e border-line ${className}`}
       role="navigation"
       aria-label={t("chat.chatListAria", "Chat list")}
     >
-      {/* Search */}
+      {/* Search, the account scope (multi-account inboxes only) and new
+          contact share one row, so the first conversation sits high. */}
       <div
+        data-sk="list-search"
         className={
           isFirstRun
             ? "hidden"
-            : "border-b border-gray-200 bg-white px-3 py-2 dark:border-dark-border dark:bg-dark-secondary"
+            : "flex items-center gap-2 bg-panel px-3 pt-3 pb-2"
         }
       >
-        <ChatListSearch
-          value={searchQuery}
-          onChange={handleSearchChange}
-          onClear={handleSearchClear}
-        />
-      </div>
-
-      {/* Account scope makes the destination number explicit in multi-account inboxes. */}
-      {inboxAccounts.length > 1 && (
-        <div className="flex items-center gap-2 border-b border-gray-200 bg-white px-3 py-2 dark:border-dark-border dark:bg-dark-secondary">
-          <Inbox
-            className="h-4 w-4 shrink-0 text-gray-400 dark:text-dark-text-tertiary"
-            aria-hidden="true"
+        <div className="min-w-0 flex-1">
+          <ChatListSearch
+            value={searchQuery}
+            onChange={handleSearchChange}
+            onClear={handleSearchClear}
           />
-          <span className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-dark-text-secondary">
-            {t("chat.inbox", "Inbox")}
-          </span>
+        </div>
+        {inboxAccounts.length > 1 && (
           <Select value={accountFilter} onValueChange={setAccountFilter}>
             <SelectTrigger
-              className="ms-auto h-8 min-w-0 max-w-[190px] text-xs"
+              className="h-9 w-auto max-w-[10.5rem] text-xs"
               aria-label={t("chat.filterByAccount", "Filter by account")}
             >
               <SelectValue
@@ -459,65 +406,83 @@ export const ChatList = memo(function ChatList({
               ))}
             </SelectContent>
           </Select>
-        </div>
-      )}
+        )}
+        {connectionState !== "no-connections" && (
+          <button
+            type="button"
+            onClick={() => setIsAddContactOpen(true)}
+            className="grid size-9 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            aria-label={t("contacts.addNew", "Add new contact")}
+            title={t("contacts.addNew", "Add new contact")}
+            data-testid="add-contact-button"
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
 
-      {/* Conversation lifecycle filters - All leads and is where a first-time
-          user starts, then the lifecycle narrows through Open/Pending/Resolved
-          (see chat-list-filters.ts). Resolved chats stay browsable. */}
+      {/* Lifecycle as one quiet segmented control; assignment and tags live
+          behind a single Filter menu (see chat-list-filters.ts). */}
       <div
+        data-sk="list-filters"
         className={
           isFirstRun
             ? "hidden"
-            : "flex items-center border-b border-gray-200 bg-gray-50 dark:border-dark-border dark:bg-dark-secondary"
+            : "flex items-center gap-2 border-b border-line bg-panel px-3 pb-2.5"
         }
       >
         <div
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5 [scrollbar-width:thin]"
+          role="radiogroup"
           aria-label={t("chat.statusFilters", "Conversation status filters")}
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto rounded-lg bg-chip p-0.5 [scrollbar-width:none]"
           onWheel={handleFilterWheel}
         >
-          {CONVERSATION_STATUS_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              onClick={() => setConversationStatusFilter(option.value)}
-              aria-pressed={conversationStatusFilter === option.value}
-              className={`flex-shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                conversationStatusFilter === option.value
-                  ? "bg-whatsapp-teal-green text-white"
-                  : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-dark-border dark:bg-dark-tertiary dark:text-dark-text-secondary dark:hover:bg-dark-border"
-              }`}
-            >
-              {t(option.labelKey, option.label)}
-            </button>
-          ))}
+          {CONVERSATION_STATUS_OPTIONS.map((option) => {
+            const active = conversationStatusFilter === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setConversationStatusFilter(option.value)}
+                className={cn(
+                  "h-7 min-w-0 flex-1 whitespace-nowrap rounded-md px-2 text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  active
+                    ? "bg-chip-on text-on-chip-on shadow-xs"
+                    : "text-fg-muted hover:text-fg",
+                )}
+              >
+                {t(option.labelKey, option.label)}
+              </button>
+            );
+          })}
         </div>
 
         <Popover onOpenChange={(open) => !open && setTagSearch("")}>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className={`me-1 inline-flex h-8 flex-shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp-green/40 ${
-                selectedTags.length > 0
-                  ? "border-whatsapp-teal-green/40 bg-whatsapp-teal-green/10 text-whatsapp-teal-green hover:bg-whatsapp-teal-green/15 dark:bg-whatsapp-teal-green/15"
-                  : "border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-dark-border dark:bg-dark-tertiary dark:text-dark-text-secondary"
-              }`}
+              className={cn(
+                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                activeFilterCount > 0
+                  ? "bg-chip-on text-on-chip-on shadow-xs ring-1 ring-line"
+                  : "text-fg-muted hover:bg-muted hover:text-fg",
+              )}
               aria-label={
-                selectedTags.length > 0
-                  ? t("chat.filterByTagSelected", {
-                      defaultValue:
-                        "Filter conversations by tag, {{count}} selected",
-                      count: selectedTags.length,
+                activeFilterCount > 0
+                  ? t("chat.filtersActive", {
+                      defaultValue: "Filters, {{count}} active",
+                      count: activeFilterCount,
                     })
-                  : t("chat.filterByTag", "Filter conversations by tag")
+                  : t("chat.filters", "Filters")
               }
             >
-              <Tags className="h-3.5 w-3.5" aria-hidden="true" />
+              <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t("chat.filter", "Filter")}</span>
-              {selectedTags.length > 0 && (
-                <span className="grid min-w-4 place-items-center rounded-full bg-whatsapp-teal-green px-1 text-[10px] leading-4 text-white tabular-nums">
-                  {selectedTags.length}
+              {activeFilterCount > 0 && (
+                <span className="grid min-w-4 place-items-center rounded-full bg-unread px-1 text-[10px] leading-4 text-on-unread tabular-nums">
+                  {activeFilterCount}
                 </span>
               )}
             </button>
@@ -525,17 +490,48 @@ export const ChatList = memo(function ChatList({
           <PopoverContent
             align="end"
             sideOffset={8}
-            className="w-[min(21rem,calc(100vw-1rem))] overflow-hidden rounded-xl border-gray-200 p-0 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.28)] dark:border-dark-border"
+            className="w-[min(21rem,calc(100vw-1rem))] overflow-hidden rounded-xl border-line p-0 shadow-lg"
           >
+            <div className="border-b border-line p-1.5">
+              <p className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-fg-subtle">
+                {t("chat.show", "Show")}
+              </p>
+              {ASSIGNMENT_OPTIONS.map((option) => {
+                const active = assignmentFilter === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    onClick={() => setAssignmentFilter(option.value)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-start text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
+                      active ? "bg-muted text-fg" : "text-fg hover:bg-muted",
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      {t(option.labelKey, option.label)}
+                    </span>
+                    {active && (
+                      <Check
+                        className="h-4 w-4 shrink-0 text-fg"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
             <div className="flex items-center gap-2.5 px-3 pt-3 pb-2.5">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-whatsapp-teal-green/10 text-whatsapp-teal-green dark:bg-whatsapp-teal-green/15">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted text-fg-muted">
                 <Tags className="h-4 w-4" aria-hidden="true" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-gray-900 dark:text-dark-text-primary">
+                <p className="text-sm font-semibold text-fg">
                   {t("chat.filterByTagsTitle", "Filter by tags")}
                 </p>
-                <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                <p className="text-[11px] text-fg-muted">
                   {t(
                     "chat.filterByTagsHint",
                     "Show chats matching any selected tag",
@@ -553,9 +549,9 @@ export const ChatList = memo(function ChatList({
             </div>
 
             {selectedTags.length > 0 && (
-              <div className="border-y border-whatsapp-teal-green/15 bg-whatsapp-teal-green/[0.06] px-3 py-2.5 dark:bg-whatsapp-teal-green/10">
+              <div className="border-y border-accent/15 bg-accent/[0.06] px-3 py-2.5">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-500 dark:text-dark-text-secondary">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-fg-muted">
                     {t("chat.selectedCount", {
                       defaultValue: "Selected · {{count}}",
                       count: selectedTags.length,
@@ -564,7 +560,7 @@ export const ChatList = memo(function ChatList({
                   <button
                     type="button"
                     onClick={clearTagFilters}
-                    className="rounded px-1 py-0.5 text-[11px] font-medium text-whatsapp-teal-green hover:bg-whatsapp-teal-green/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp-green/40"
+                    className="rounded px-1 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     {t("chat.clearAll", "Clear all")}
                   </button>
@@ -575,11 +571,11 @@ export const ChatList = memo(function ChatList({
                       key={tag.id}
                       type="button"
                       onClick={() => toggleTagFilter(tag)}
-                      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-gray-200 bg-white py-1 ps-2 pe-1.5 text-xs text-gray-700 shadow-sm transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp-green/40 dark:border-dark-border dark:bg-dark-elevated dark:text-dark-text-primary dark:hover:border-red-900/60 dark:hover:bg-red-950/30 dark:hover:text-red-300"
+                      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-surface py-1 ps-2 pe-1.5 text-xs text-fg shadow-sm transition-colors hover:border-danger/30 hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       aria-label={`Remove ${tag.name} tag filter`}
                     >
                       <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-gray-300"
+                        className="h-2 w-2 shrink-0 rounded-full bg-fg-subtle"
                         style={
                           tag.color ? { backgroundColor: tag.color } : undefined
                         }
@@ -587,7 +583,7 @@ export const ChatList = memo(function ChatList({
                       />
                       <span className="max-w-44 truncate">{tag.name}</span>
                       <X
-                        className="h-3 w-3 shrink-0 text-gray-400 group-hover:text-current"
+                        className="h-3 w-3 shrink-0 text-fg-subtle group-hover:text-current"
                         aria-hidden="true"
                       />
                     </button>
@@ -602,19 +598,19 @@ export const ChatList = memo(function ChatList({
               aria-label={t("chat.availableTags", "Available tags")}
             >
               {isFetchingTags && tagResults.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 px-3 py-8 text-xs text-gray-500 dark:text-dark-text-secondary">
-                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-gray-200 border-t-whatsapp-teal-green dark:border-dark-border dark:border-t-whatsapp-teal-green" />
+                <div className="flex items-center justify-center gap-2 px-3 py-8 text-xs text-fg-muted">
+                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-line border-t-primary" />
                   {t("chat.searchingTags", "Searching tags…")}
                 </div>
               ) : tagResults.length === 0 ? (
                 <div className="px-4 py-8 text-center">
-                  <Tags className="mx-auto mb-2 h-5 w-5 text-gray-300 dark:text-dark-text-tertiary" />
-                  <p className="text-xs font-medium text-gray-600 dark:text-dark-text-primary">
+                  <Tags className="mx-auto mb-2 h-5 w-5 text-fg-subtle" />
+                  <p className="text-xs font-medium text-fg">
                     {debouncedTagSearch
                       ? t("chat.noMatchingTags", "No matching tags")
                       : t("chat.noTagsYet", "No tags yet")}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-gray-400 dark:text-dark-text-secondary">
+                  <p className="mt-0.5 text-[11px] text-fg-muted">
                     {debouncedTagSearch
                       ? t("chat.tryAnotherTagSearch", {
                           defaultValue: "Try another search for “{{query}}”",
@@ -646,14 +642,14 @@ export const ChatList = memo(function ChatList({
                           ? `You can select up to ${MAX_TAG_FILTERS} tags`
                           : undefined
                       }
-                      className={`mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-start text-sm transition-colors last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-whatsapp-green/40 disabled:cursor-not-allowed disabled:opacity-45 ${
+                      className={`mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-start text-sm transition-colors last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-45 ${
                         selected
-                          ? "bg-whatsapp-teal-green/[0.08] text-gray-900 dark:bg-whatsapp-teal-green/10 dark:text-dark-text-primary"
-                          : "text-gray-700 hover:bg-gray-50 dark:text-dark-text-primary dark:hover:bg-dark-tertiary"
+                          ? "bg-accent/[0.08] text-fg"
+                          : "text-fg hover:bg-muted"
                       }`}
                     >
                       <span
-                        className="h-3 w-3 shrink-0 rounded-full bg-gray-300 ring-2 ring-white dark:ring-dark-elevated"
+                        className="h-3 w-3 shrink-0 rounded-full bg-fg-subtle ring-2 ring-white"
                         style={
                           tag.color ? { backgroundColor: tag.color } : undefined
                         }
@@ -665,8 +661,8 @@ export const ChatList = memo(function ChatList({
                       <span
                         className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-colors ${
                           selected
-                            ? "border-whatsapp-teal-green bg-whatsapp-teal-green text-white"
-                            : "border-gray-200 bg-white text-transparent dark:border-dark-border dark:bg-dark-tertiary"
+                            ? "border-primary bg-primary text-on-primary"
+                            : "border-line bg-raised text-transparent"
                         }`}
                         aria-hidden="true"
                       >
@@ -681,79 +677,6 @@ export const ChatList = memo(function ChatList({
         </Popover>
       </div>
 
-      {/* Assignment filters remain horizontally reachable at narrow widths. */}
-      <div
-        className={
-          isFirstRun
-            ? "hidden"
-            : "flex items-center border-b border-gray-200 bg-gray-50 dark:border-dark-border dark:bg-dark-secondary"
-        }
-      >
-        <div
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5 [scrollbar-width:thin]"
-          aria-label={t("chat.conversationFilters", "Conversation filters")}
-          onWheel={handleFilterWheel}
-        >
-          <button
-            type="button"
-            onClick={() => setAssignmentFilter("all")}
-            className={`flex-shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              assignmentFilter === "all"
-                ? "bg-whatsapp-teal-green text-white"
-                : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-dark-border dark:bg-dark-tertiary dark:text-dark-text-secondary dark:hover:bg-dark-border"
-            }`}
-          >
-            {t("chat.all", "All")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAssignmentFilter("unread")}
-            className={`flex-shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              assignmentFilter === "unread"
-                ? "bg-whatsapp-teal-green text-white"
-                : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-dark-border dark:bg-dark-tertiary dark:text-dark-text-secondary dark:hover:bg-dark-border"
-            }`}
-          >
-            {t("chat.unread", "Unread")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAssignmentFilter("assignedToMe")}
-            className={`flex-shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              assignmentFilter === "assignedToMe"
-                ? "bg-whatsapp-teal-green text-white"
-                : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-dark-border dark:bg-dark-tertiary dark:text-dark-text-secondary dark:hover:bg-dark-border"
-            }`}
-          >
-            {t("chat.assignedToMe", "Assigned to Me")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAssignmentFilter("unassigned")}
-            className={`flex-shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              assignmentFilter === "unassigned"
-                ? "bg-whatsapp-teal-green text-white"
-                : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-dark-border dark:bg-dark-tertiary dark:text-dark-text-secondary dark:hover:bg-dark-border"
-            }`}
-          >
-            {t("chat.unassigned", "Unassigned")}
-          </button>
-        </div>
-
-        {/* Keep the primary action visible while the filters scroll. */}
-        {connectionState !== "no-connections" && (
-          <button
-            type="button"
-            onClick={() => setIsAddContactOpen(true)}
-            className="me-1 flex-shrink-0 rounded-full p-1.5 text-whatsapp-teal-green transition-colors hover:bg-whatsapp-teal-green/10 dark:hover:bg-whatsapp-teal-green/20"
-            aria-label={t("contacts.addNew", "Add new contact")}
-            data-testid="add-contact-button"
-          >
-            <UserPlus className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-
       {/* Add Contact Dialog */}
       <AddContactDialog
         open={isAddContactOpen}
@@ -761,12 +684,12 @@ export const ChatList = memo(function ChatList({
       />
 
       {hasPreviousPage && (
-        <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-3 py-1 text-xs dark:border-dark-border">
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-3 py-1 text-xs">
           <button
             type="button"
             disabled={isFetching || paginationError}
             onClick={loadPrevious}
-            className="rounded px-2 py-1 text-whatsapp-teal-green hover:underline disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-whatsapp-green/40"
+            className="rounded px-2 py-1 text-accent hover:underline disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             {t("chat.loadNewer", "Load newer chats")}
           </button>
@@ -774,7 +697,7 @@ export const ChatList = memo(function ChatList({
             type="button"
             disabled={isFetching}
             onClick={backToLatest}
-            className="rounded px-2 py-1 text-whatsapp-teal-green hover:underline disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-whatsapp-green/40"
+            className="rounded px-2 py-1 text-accent hover:underline disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             {t("chat.backToLatest", "Back to latest")}
           </button>
@@ -783,7 +706,7 @@ export const ChatList = memo(function ChatList({
 
       {/* Chat List */}
       <div
-        ref={scrollContainerRef}
+        ref={attachScrollContainer}
         className="flex-1 overflow-y-auto [overflow-anchor:none]"
         onScroll={(event) => {
           const root = event.currentTarget;
@@ -803,10 +726,8 @@ export const ChatList = memo(function ChatList({
         {!isError &&
           visibleChats.length === 0 &&
           (isLoading || connectionState === "loading") && (
-            <div className="divide-y divide-gray-100 dark:divide-dark-border">
-              {Array.from({ length: 8 }).map((_, index) => (
-                <ChatListItemSkeleton key={index} />
-              ))}
+            <div aria-hidden="true">
+              <ChatListRowsSkeleton count={8} />
             </div>
           )}
 
@@ -814,7 +735,7 @@ export const ChatList = memo(function ChatList({
         {isError && (
           <div className="flex flex-col items-center justify-center h-full px-4 py-8 text-center">
             <svg
-              className="w-12 h-12 text-red-400 mb-4"
+              className="w-12 h-12 text-danger mb-4"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -826,10 +747,10 @@ export const ChatList = memo(function ChatList({
                 d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
               />
             </svg>
-            <p className="text-gray-600 dark:text-dark-text-primary font-medium">
+            <p className="text-fg font-medium">
               {t("chat.loadFailed", "Failed to load chats")}
             </p>
-            <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1">
+            <p className="text-sm text-fg-muted mt-1">
               {error?.message ||
                 t("errors.tryAgainLater", "Please try again later")}
             </p>
@@ -840,7 +761,7 @@ export const ChatList = memo(function ChatList({
         {isEmpty && searchQuery && (
           <div className="flex flex-col items-center justify-center h-full px-4 py-8 text-center">
             <svg
-              className="w-12 h-12 text-gray-400 dark:text-dark-text-tertiary mb-4"
+              className="w-12 h-12 text-fg-subtle mb-4"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -852,10 +773,10 @@ export const ChatList = memo(function ChatList({
                 d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
               />
             </svg>
-            <p className="text-gray-600 dark:text-dark-text-primary font-medium">
+            <p className="text-fg font-medium">
               {t("chat.noChats", "No chats found")}
             </p>
-            <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1">
+            <p className="text-sm text-fg-muted mt-1">
               {t("chat.noResultsFor", {
                 defaultValue: 'No results for "{{query}}"',
                 query: searchQuery,
@@ -867,11 +788,11 @@ export const ChatList = memo(function ChatList({
         {/* Empty State - No conversations match the selected tags */}
         {isEmpty && !searchQuery && selectedTags.length > 0 && (
           <div className="flex h-full flex-col items-center justify-center px-4 py-8 text-center">
-            <Tags className="mb-4 h-11 w-11 text-gray-300 dark:text-dark-text-tertiary" />
-            <p className="font-medium text-gray-600 dark:text-dark-text-primary">
+            <Tags className="mb-4 h-11 w-11 text-fg-subtle" />
+            <p className="font-medium text-fg">
               {t("chat.noTaggedConversations", "No tagged conversations found")}
             </p>
-            <p className="mt-1 text-sm text-gray-500 dark:text-dark-text-secondary">
+            <p className="mt-1 text-sm text-fg-muted">
               {t(
                 "chat.noTaggedConversationsHint",
                 "Try removing a tag filter or changing the inbox filters",
@@ -880,7 +801,7 @@ export const ChatList = memo(function ChatList({
             <button
               type="button"
               onClick={clearTagFilters}
-              className="mt-3 text-sm font-medium text-whatsapp-teal-green hover:underline"
+              className="mt-3 text-sm font-medium text-accent hover:underline"
             >
               {t("chat.clearTagFilters", "Clear tag filters")}
             </button>
@@ -897,7 +818,7 @@ export const ChatList = memo(function ChatList({
           selectedTags.length === 0 && (
             <div className="flex h-full flex-col px-5 py-7 text-start sm:px-6">
               <div className="flex items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#e5f2ec] text-[#14795e] ring-1 ring-[#d2e5dc] dark:bg-[#00a884]/10 dark:text-[#4dd1af] dark:ring-white/[0.07]">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent ring-1 ring-line-strong">
                   <Smartphone
                     className="size-5"
                     strokeWidth={1.6}
@@ -905,19 +826,19 @@ export const ChatList = memo(function ChatList({
                   />
                 </span>
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#168264] dark:text-[#4dd1af]">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
                     {t("chat.sidebarSetupLabel", "Inbox setup")}
                   </p>
-                  <p className="mt-0.5 text-xs font-medium text-[#73847d] dark:text-dark-text-tertiary">
+                  <p className="mt-0.5 text-xs font-medium text-fg-subtle">
                     {t("chat.oneStepRemaining", "One step remaining")}
                   </p>
                 </div>
               </div>
 
-              <h2 className="mt-7 text-xl font-semibold leading-tight tracking-[-0.025em] text-[#243e35] dark:text-dark-text-primary">
+              <h2 className="mt-7 text-xl font-semibold leading-tight tracking-[-0.025em] text-fg">
                 {t("chat.sidebarSetupTitle", "Your inbox is almost ready")}
               </h2>
-              <p className="mt-2 text-sm leading-6 text-[#6b7b75] dark:text-dark-text-secondary">
+              <p className="mt-2 text-sm leading-6 text-fg-muted">
                 {can("can_manage_connections")
                   ? t(
                       "chat.connectChannelsSidebarHint",
@@ -929,19 +850,19 @@ export const ChatList = memo(function ChatList({
                     )}
               </p>
 
-              <div className="mt-7 rounded-2xl border border-[#dbe6e1] bg-[#f8fbf9] p-4 dark:border-white/[0.08] dark:bg-white/[0.025]">
+              <div className="mt-7 rounded-2xl border border-line bg-subtle p-4">
                 <div className="flex items-start gap-3">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#14795e] text-xs font-bold text-white shadow-sm dark:bg-[#20b68e] dark:text-[#071b16]">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-on-primary shadow-sm">
                     1
                   </span>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#304d43] dark:text-[#d0e1db]">
+                    <p className="text-sm font-semibold text-fg">
                       {t(
                         "chat.sidebarConnectChannelStep",
                         "Connect your first channel",
                       )}
                     </p>
-                    <p className="mt-1 text-xs leading-5 text-[#7a8983] dark:text-dark-text-tertiary">
+                    <p className="mt-1 text-xs leading-5 text-fg-subtle">
                       {t(
                         "chat.sidebarConnectChannelStepHint",
                         "Choose WhatsApp or Telegram to start",
@@ -949,12 +870,12 @@ export const ChatList = memo(function ChatList({
                     </p>
                   </div>
                 </div>
-                <div className="ms-3.5 h-5 border-s border-dashed border-[#bfd2c9] dark:border-white/15" />
+                <div className="ms-3.5 h-5 border-s border-dashed border-line-strong" />
                 <div className="flex items-center gap-3 opacity-55">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#cfdcd6] bg-white text-xs font-semibold text-[#7c8d86] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#91a79f]">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full border border-line bg-raised text-xs font-semibold text-fg-muted">
                     2
                   </span>
-                  <p className="text-xs font-medium text-[#60736b] dark:text-[#9db2aa]">
+                  <p className="text-xs font-medium text-fg-muted">
                     {t(
                       "chat.sidebarReadyStep",
                       "Chats and groups sync automatically",
@@ -970,7 +891,7 @@ export const ChatList = memo(function ChatList({
                     "settings",
                     "connections",
                   )}
-                  className="mt-6 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#14795e] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0f684f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00a884] focus-visible:ring-offset-2 dark:bg-[#20b68e] dark:text-[#071b16] dark:hover:bg-[#35c59e] dark:focus-visible:ring-offset-dark-secondary md:hidden"
+                  className="mt-6 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary shadow-sm transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:hidden"
                 >
                   {t("chat.connectChannels", "Connect channels")}
                   <ArrowRight
@@ -980,7 +901,7 @@ export const ChatList = memo(function ChatList({
                 </Link>
               )}
 
-              <p className="mt-auto hidden border-t border-[#e3eae6] pt-5 text-xs leading-5 text-[#86948f] dark:border-white/[0.07] dark:text-dark-text-tertiary md:block">
+              <p className="mt-auto hidden border-t border-line pt-5 text-xs leading-5 text-fg-subtle md:block">
                 {t(
                   "chat.sidebarContinueHint",
                   "Continue setup in the main panel. It usually takes about a minute.",
@@ -998,7 +919,7 @@ export const ChatList = memo(function ChatList({
           assignmentFilter === "unread" && (
             <div className="flex flex-col items-center justify-center h-full px-4 py-8 text-center">
               <svg
-                className="w-12 h-12 text-whatsapp-green mb-4"
+                className="w-12 h-12 text-accent mb-4"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -1010,10 +931,10 @@ export const ChatList = memo(function ChatList({
                   d="M5 13l4 4L19 7"
                 />
               </svg>
-              <p className="text-gray-600 dark:text-dark-text-primary font-medium">
+              <p className="text-fg font-medium">
                 {t("chat.allCaughtUp", "All caught up!")}
               </p>
-              <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1">
+              <p className="text-sm text-fg-muted mt-1">
                 {t("chat.noUnreadMessages", "You have no unread messages")}
               </p>
             </div>
@@ -1028,7 +949,7 @@ export const ChatList = memo(function ChatList({
           assignmentFilter !== "unread" && (
             <div className="flex flex-col items-center justify-center h-full px-4 py-8 text-center">
               <svg
-                className="w-12 h-12 text-gray-400 dark:text-dark-text-tertiary mb-4"
+                className="w-12 h-12 text-fg-subtle mb-4"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -1040,10 +961,10 @@ export const ChatList = memo(function ChatList({
                   d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
                 />
               </svg>
-              <p className="text-gray-600 dark:text-dark-text-primary font-medium">
+              <p className="text-fg font-medium">
                 {t("chat.noConversationsYet", "No conversations yet")}
               </p>
-              <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1">
+              <p className="text-sm text-fg-muted mt-1">
                 {t(
                   "chat.startNewChatHint",
                   "Start a new chat to begin messaging",
@@ -1058,17 +979,19 @@ export const ChatList = memo(function ChatList({
             key={listScope}
             chats={visibleChats}
             scrollContainerRef={scrollContainerRef}
+            scrollElement={scrollElement}
             scrollPositionRef={scrollPositionRef}
             selectedChatId={selectedChatId}
             onChatSelect={handleChatClick}
             onPrefetch={prefetchContact}
             hasPreviousPage={hasPreviousPage}
+            showAccount={showRowAccount}
           />
         )}
 
         <div ref={paginationFooterRef}>
           {(hasNextPage || paginationError) && (
-            <div className="flex min-h-12 flex-col items-center justify-center gap-1 px-4 py-3 text-xs text-gray-500 dark:text-dark-text-secondary">
+            <div className="flex min-h-12 flex-col items-center justify-center gap-1 px-4 py-3 text-xs text-fg-muted">
               {paginationError && (
                 <p role="status">
                   {t("chat.loadMoreFailed", "Could not load more chats")}
@@ -1081,23 +1004,14 @@ export const ChatList = memo(function ChatList({
               ) : (
                 <button
                   type="button"
-                  className="rounded px-3 py-1 font-medium text-whatsapp-teal-green hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp-green/40"
+                  className="rounded px-3 py-1 font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   onClick={() => {
                     if (!paginationError) return loadMore();
-                    if (chatsFailed) {
-                      void (chatPageFailed
-                        ? loadMoreChats({ cancelRefetch: false })
-                        : previousChatPageFailed
-                          ? loadPreviousChats({ cancelRefetch: false })
-                          : refetchChats());
-                    }
-                    if (channelsFailed) {
-                      void (channelPageFailed
-                        ? loadMoreChannels({ cancelRefetch: false })
-                        : previousChannelPageFailed
-                          ? loadPreviousChannels({ cancelRefetch: false })
-                          : refetchChannels());
-                    }
+                    void (nextPageFailed
+                      ? fetchNextPage({ cancelRefetch: false })
+                      : previousPageFailed
+                        ? fetchPreviousPage({ cancelRefetch: false })
+                        : refetchChats());
                   }}
                 >
                   {paginationError

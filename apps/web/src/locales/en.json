@@ -128,7 +128,13 @@
     "discoverySource": "How did you hear about us?",
     "optional": "(optional)",
     "discoverySourcePlaceholder": "Select an option",
-    "discoveryOther": "Where did you hear about us? (optional)"
+    "discoveryOther": "Where did you hear about us? (optional)",
+    "continueWithGoogle": "Continue with Google",
+    "orUseEmail": "or use email",
+    "googleCancelled": "Google sign-in was cancelled.",
+    "googleUnverified": "Your Google account email is not verified. Verify it with Google or sign in with email.",
+    "googleMismatch": "This email is already linked to a different Google account.",
+    "googleFailed": "Google sign-in did not complete. Please try again."
   },
   "chat": {
     "sendMessage": "Send Message",
@@ -170,6 +176,7 @@
       "contact": "Contact"
     },
     "mediaNotDownloaded": "Media not yet downloaded",
+    "mediaUnavailableOnWhatsApp": "No longer available on WhatsApp",
     "downloadingMedia": "Downloading…",
     "downloadFailed": "Download failed",
     "retryDownload": "Retry",
@@ -530,7 +537,10 @@
     "failedCount": "{{count}} failed",
     "connectionBadgeTitle": "{{identity}} · {{status}}",
     "accountDisconnected": "Disconnected",
-    "whatsappAccountAria": "WhatsApp account: {{title}}"
+    "whatsappAccountAria": "WhatsApp account: {{title}}",
+    "leftConversation": "This account is no longer in this conversation, so messages can't be sent here.",
+    "awaitingAcceptance": "{{name}} has not accepted yet. You can write to them once they do.",
+    "waitingForOlder": "Loading older messages…"
   },
   "settings": {
     "title": "Settings",
@@ -637,11 +647,16 @@
     "workspaceLeaveFailed": "Could not leave workspace",
     "themePanel": {
       "title": "Theme",
-      "description": "Cycle between light, dark, and your system preference.",
+      "description": "Choose how WATeamInbox looks. System follows your device between Light and Dark.",
       "changed": "Theme changed to {{theme}}",
       "system": "System ({{resolved}})",
       "light": "Light",
-      "dark": "Dark"
+      "dark": "Dark",
+      "whatsapp": "WhatsApp",
+      "systemLabel": "System",
+      "lightLabel": "Light",
+      "darkLabel": "Dark",
+      "whatsappLabel": "WhatsApp"
     },
     "languagePanel": {
       "title": "Language",
@@ -662,11 +677,6 @@
       "description": "Workspace exports are available from the relevant Dashboard and Audit views."
     },
     "exportsScope": "Exports contain data from {{name}} only.",
-    "themeLight": "Light",
-    "themeDark": "Dark",
-    "themeSystem": "Follow System",
-    "themeChanged": "Theme changed to {{theme}}",
-    "themeToggleAria": "Current theme: {{current}}. Click to switch to {{next}}",
     "apiTokensPanel": {
       "title": "AI agents (MCP)",
       "description": "Connect AI agents to this workspace through the MCP endpoint with personal, revocable tokens."
@@ -674,13 +684,15 @@
     "viewShortcuts": "View shortcuts",
     "leftWorkspace": "You left {{name}}",
     "languageSaveFailed": "Couldn’t save your language to your account. It will apply in this browser only.",
+    "themeSaveFailed": "Couldn't save your theme to your account",
     "notificationSounds": {
       "default": "Default",
       "chime": "Chime",
       "bell": "Bell",
       "pop": "Pop",
       "none": "None"
-    }
+    },
+    "themeMenuAria": "Theme: {{current}}"
   },
   "dashboard": {
     "totalMessages": "Total Messages",
@@ -1059,7 +1071,7 @@
     "downloadConversation": "Download this conversation as CSV or JSON",
     "noCustomName": "No custom name set",
     "customNameVisible": "Custom name is visible to all team members",
-    "muteHint": "Muting affects desktop and push alerts only.",
+    "muteHint": "Muting silences desktop and push alerts and the in-app sound.",
     "errorsLabel": "Errors",
     "groupInfo": "Group Info",
     "contactInfo": "Contact Info",
@@ -1146,7 +1158,14 @@
     "exists": "Exists",
     "newLabel": "New",
     "andMore_one": "And {{count}} more contact...",
-    "andMore_other": "And {{count}} more contacts..."
+    "andMore_other": "And {{count}} more contacts...",
+    "channelLabel": "Channel",
+    "channelHint": "Find someone on {{channel}} to start a conversation. Nothing is sent until you write to them.",
+    "lookupBy": "Find by",
+    "lookupHandle": "{{channel}} ID",
+    "lookupPhone": "Phone number",
+    "lookupNotFound": "No one on {{channel}} matches that.",
+    "openConversation": "Open conversation"
   },
   "groups": {
     "participants": "Participants",
@@ -1712,7 +1731,14 @@
       "searchAria": "Search channels",
       "noMatch": "No channel matches “{{query}}”.",
       "connect": "Connect {{name}}",
-      "connectedCount": "{{count}} connected"
+      "connectedCount": "{{count}} connected",
+      "comingSoon": "Coming soon",
+      "about": {
+        "whatsapp_linked_device": "Link a phone by QR code, the way WhatsApp Web does.",
+        "telegram_account": "Your own Telegram account, linked by QR code. Includes your groups.",
+        "telegram_bot": "A bot you created with BotFather. Customers write to the bot.",
+        "line": "Your own LINE account, linked by QR code."
+      }
     },
     "telegram": {
       "connected": "Telegram connected",
@@ -1732,7 +1758,40 @@
       "openBotFather": "Open @BotFather",
       "connecting": "Connecting",
       "connect": "Connect",
-      "groupRestricted": "Group messages are limited: this bot has Telegram's privacy mode on, so it only receives commands and replies in groups. Send <code>/setprivacy</code> to @BotFather, choose this bot, select Disable, then remove and re-add it to each group. Direct chats are unaffected."
+      "groupRestricted": "Group messages are limited: this bot has Telegram's privacy mode on, so it only receives commands and replies in groups. Send <code>/setprivacy</code> to @BotFather, choose this bot, select Disable, then remove and re-add it to each group. Direct chats are unaffected.",
+      "webhookTakenOver": "Not receiving messages: another app registered its own webhook with this bot's token, so Telegram sends the messages there. Give that app its own bot, then choose Reconnect. Messages sent in the meantime are not delivered here.",
+      "webhookMissing": "Not receiving messages: this bot's webhook was removed from Telegram. Choose Reconnect to receive messages again. Messages sent in the meantime are not delivered here."
+    },
+    "gateway": {
+      "linkTitle": "Link a {{name}} account",
+      "linkHint": "Scan the code with {{name}} on the phone that owns the account. Its chats then arrive in this workspace inbox.",
+      "preparing": "Preparing a code",
+      "scanTitle": "Scan this code with {{name}} on your phone",
+      "codeTitle": "Enter this code on your phone",
+      "codeHint": "{{name}} is asking for a verification code on your phone. Type the code shown here.",
+      "finishing": "Finishing the link",
+      "connectedTitle": "{{name}} linked",
+      "connectedBody": "{{account}} is now delivering messages into this workspace inbox.",
+      "startFailed": "A code could not be prepared.",
+      "expired": "The code expired before it was used.",
+      "rejected": "The link was declined or timed out on the phone.",
+      "failed": "The account could not be linked.",
+      "tryAgain": "Get a new code",
+      "noticeSingleSession": "Linking here signs this account out of its desktop browser extension. Signing in there again disconnects it here.",
+      "noticeRecentHistory": "Only messages the network still holds can be imported, which is usually the recent ones. Older chats appear without their history; that stays on the phone. Everything from now on is kept.",
+      "sessionEnded": "Signed out: this account's session was ended from another device. Link it again to reconnect. Messages sent in the meantime are not delivered here.",
+      "unlinkDescription": "This signs the account out here and erases its stored session, so reconnecting needs a new scan. Conversations, assignments, and notes are retained.",
+      "scanHintTelegram": "In Telegram on your phone, open Settings, then Devices, then Link Desktop Device, and scan this code.",
+      "passwordTitle": "Two-step verification",
+      "passwordBody": "This {{name}} account is protected by a password. Enter it to finish linking. It is used once for this sign-in and is not stored.",
+      "passwordLabel": "Account password",
+      "passwordHint": "Hint: {{hint}}",
+      "passwordInvalid": "That password was not accepted. Try again.",
+      "passwordLimited": "Too many attempts. Close this and start linking again.",
+      "passwordSubmit": "Continue",
+      "importing": "Importing {{name}} history",
+      "importingBody": "Earlier chats are still arriving. You can keep working; this goes away when the import is done.",
+      "importingShort": "Importing earlier messages…"
     },
     "archived": "Archived",
     "identityRetained": "Identity retained for historical inbox",

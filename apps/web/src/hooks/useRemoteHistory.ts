@@ -17,8 +17,15 @@ import { fetchMessagesPage, infiniteMessageKeys } from "./useInfiniteMessages";
 export function oldestLoadedMessageId(
   data: InfiniteData<PaginatedMessages, string | undefined> | undefined,
 ): string | undefined {
-  const oldestPage = data?.pages[data.pages.length - 1];
-  return oldestPage?.messages[oldestPage.messages.length - 1]?.id;
+  // The last page can be empty: a thread whose length is an exact multiple
+  // of the page size ends with a page that only says "no more". The oldest
+  // message is then on the page before it.
+  for (let index = (data?.pages.length ?? 0) - 1; index >= 0; index--) {
+    const messages = data?.pages[index]?.messages ?? [];
+    const oldest = messages[messages.length - 1];
+    if (oldest) return oldest.id;
+  }
+  return undefined;
 }
 
 export function withRemoteStatus(
@@ -65,7 +72,11 @@ export function appendRemoteHistoryPage(
   };
 }
 
-export function useRemoteHistory(conversationId: string | undefined) {
+export function useRemoteHistory(
+  conversationId: string | undefined,
+  /** Older messages come from a channel's servers, not a linked phone. */
+  fromChannel = false,
+) {
   const queryClient = useQueryClient();
   const { subscribe } = useRealtimeContext();
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +126,9 @@ export function useRemoteHistory(conversationId: string | undefined) {
     onSuccess: () => {
       timeoutRef.current = setTimeout(() => {
         setError(
-          "WhatsApp has not returned this history page yet. Your phone may still be online; try again in a moment.",
+          fromChannel
+            ? "The older messages have not arrived yet. Try again in a moment."
+            : "WhatsApp has not returned this history page yet. Your phone may still be online; try again in a moment.",
         );
         setCachedStatus("failed");
       }, REMOTE_HISTORY_RESPONSE_TIMEOUT_MS);

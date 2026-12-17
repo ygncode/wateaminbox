@@ -7,7 +7,8 @@ import {
 } from "@/components/ui/select";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Check, Loader2, UserPlus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useQueries } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -22,13 +23,24 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { channelDisplayName } from "@/components/connections/channel-catalog";
+import { queryKeys } from "@/hooks/query-keys";
+import { useChannelAccounts } from "@/hooks/useChannelAccounts";
 import { useCreateContact } from "@/hooks/useContact";
 import { useWhatsAppConnections } from "@/hooks/useWhatsAppConnections";
 import {
   type AddContactFormData,
   addContactSchema,
 } from "@/lib/schemas/contact";
+import {
+  type ContactLookupKind,
+  getChannelAccountCapabilities,
+} from "@/lib/api/channel-accounts";
 import { formatPhoneLikeText } from "@/lib/utils";
+import {
+  ChannelContactForm,
+  type ChannelContactTarget,
+} from "./ChannelContactForm";
 import { useTranslation } from "react-i18next";
 
 export interface AddContactDialogProps {
@@ -36,8 +48,17 @@ export interface AddContactDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** The target that means "a WhatsApp number", as opposed to a channel account. */
+const WHATSAPP_TARGET = "whatsapp";
+const LOOKUP_KINDS: readonly ContactLookupKind[] = ["handle", "phone"];
+
 /**
- * Dialog component for adding a new contact by phone number
+ * Add a contact on any connected channel.
+ *
+ * WhatsApp takes a phone number. Every other channel says for itself whether
+ * a conversation with someone new can be started and how that person is
+ * found, so the dialog offers whichever accounts can do it and shows the
+ * fields that account's channel asks for.
  */
 export function AddContactDialog({
   open,
@@ -56,6 +77,56 @@ export function AddContactDialog({
   );
   const soleConnectionId =
     activeConnections.length === 1 ? activeConnections[0].id : undefined;
+
+  // Channel accounts that can start a conversation with someone new. Asked of
+  // each account's own capabilities rather than assumed from its channel.
+  const { data: channelAccounts = [] } = useChannelAccounts();
+  const candidates = useMemo(
+    () =>
+      channelAccounts.filter(
+        (account) => account.status === "connected" && !account.archivedAt,
+      ),
+    [channelAccounts],
+  );
+  const capabilityQueries = useQueries({
+    queries: candidates.map((account) => ({
+      queryKey: queryKeys.channelAccountCapabilities.detail(account.id),
+      queryFn: () => getChannelAccountCapabilities(account.id),
+      enabled: open,
+      staleTime: 30_000,
+    })),
+  });
+  const channelTargets = candidates.flatMap((account, index) => {
+    const capabilities = capabilityQueries[index]?.data;
+    const offered = capabilities?.constraints?.contactLookup;
+    const lookupKinds = LOOKUP_KINDS.filter(
+      (kind) => Array.isArray(offered) && offered.includes(kind),
+    );
+    if (!capabilities?.outboundInitiation || lookupKinds.length === 0) {
+      return [];
+    }
+    const channelName = channelDisplayName(account.channel);
+    return [
+      {
+        accountId: account.id,
+        channelName,
+        lookupKinds,
+        label: account.displayName?.trim()
+          ? `${channelName} · ${account.displayName.trim()}`
+          : channelName,
+      } satisfies ChannelContactTarget & { label: string },
+    ];
+  });
+  const hasWhatsApp = activeConnections.length > 0;
+  const [chosenTarget, setChosenTarget] = useState<string | null>(null);
+  // With no WhatsApp number the first capable channel is the only choice.
+  const targetId =
+    chosenTarget ??
+    (hasWhatsApp ? WHATSAPP_TARGET : (channelTargets[0]?.accountId ?? null));
+  const channelTarget = channelTargets.find(
+    (target) => target.accountId === targetId,
+  );
+  const targetCount = channelTargets.length + (hasWhatsApp ? 1 : 0);
 
   const {
     register,
@@ -86,6 +157,7 @@ export function AddContactDialog({
 
   const handleClose = () => {
     resetForm();
+    setChosenTarget(null);
     onOpenChange(false);
   };
 
@@ -131,34 +203,80 @@ export function AddContactDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5 text-whatsapp-teal-green" />
+            <UserPlus className="h-5 w-5 text-accent" />
             {t("contacts.addNewTitle", "Add New Contact")}
           </DialogTitle>
           <DialogDescription>
-            {t(
-              "contacts.addNewHint",
-              "Enter a phone number to add a new contact. Include the country code (e.g., +1 for US).",
-            )}
+            {channelTarget
+              ? t("contacts.channelHint", {
+                  channel: channelTarget.channelName,
+                })
+              : t(
+                  "contacts.addNewHint",
+                  "Enter a phone number to add a new contact. Include the country code (e.g., +1 for US).",
+                )}
           </DialogDescription>
         </DialogHeader>
 
+        {!success && targetCount > 1 && (
+          <div className="space-y-2 pt-2">
+            <Label htmlFor="add-contact-channel">
+              {t("contacts.channelLabel")}
+            </Label>
+            <Select
+              value={targetId ?? ""}
+              onValueChange={(next) => {
+                setServerError(null);
+                setChosenTarget(next);
+              }}
+            >
+              <SelectTrigger id="add-contact-channel">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {hasWhatsApp && (
+                  <SelectItem value={WHATSAPP_TARGET}>WhatsApp</SelectItem>
+                )}
+                {channelTargets.map((target) => (
+                  <SelectItem key={target.accountId} value={target.accountId}>
+                    {target.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
         {success ? (
           <div className="flex flex-col items-center justify-center py-8">
-            <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center mb-4">
-              <Check className="h-8 w-8 text-green-600 dark:text-green-400" />
+            <div className="w-16 h-16 rounded-full bg-accent-soft flex items-center justify-center mb-4">
+              <Check className="h-8 w-8 text-accent" />
             </div>
-            <p className="text-lg font-medium text-gray-900 dark:text-dark-text-primary">
+            <p className="text-lg font-medium text-fg">
               {t("contacts.created", "Contact Created!")}
             </p>
-            <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1">
+            <p className="text-sm text-fg-muted mt-1">
               {t("contacts.redirecting", "Redirecting to conversation...")}
             </p>
           </div>
+        ) : channelTarget ? (
+          <ChannelContactForm
+            key={channelTarget.accountId}
+            target={channelTarget}
+            onCancel={handleClose}
+            onAdded={(conversationId) => {
+              setSuccess(true);
+              setTimeout(() => {
+                handleClose();
+                navigate(`/chat/${conversationId}`);
+              }, 1000);
+            }}
+          />
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 py-4">
             {/* Server error message */}
             {serverError && (
-              <div className="flex items-center gap-2 p-3 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-lg">
+              <div className="flex items-center gap-2 p-3 text-sm text-danger bg-danger-soft rounded-lg">
                 <AlertCircle className="h-4 w-4 flex-shrink-0" />
                 <span>{serverError}</span>
               </div>
@@ -168,7 +286,7 @@ export function AddContactDialog({
               <div className="space-y-2">
                 <Label htmlFor="connectionId">
                   {t("contacts.whatsappAccount")}{" "}
-                  <span className="text-red-500">*</span>
+                  <span className="text-danger">*</span>
                 </Label>
                 <Controller
                   name="connectionId"
@@ -214,7 +332,7 @@ export function AddContactDialog({
             <div className="space-y-2">
               <Label htmlFor="phoneNumber">
                 {t("contacts.phoneNumber")}{" "}
-                <span className="text-red-500">*</span>
+                <span className="text-danger">*</span>
               </Label>
               <Input
                 id="phoneNumber"
@@ -234,16 +352,13 @@ export function AddContactDialog({
               {errors.phoneNumber ? (
                 <p
                   id="phoneNumber-error"
-                  className="text-xs text-red-500 dark:text-red-400"
+                  className="text-xs text-danger"
                   role="alert"
                 >
                   {errors.phoneNumber.message}
                 </p>
               ) : (
-                <p
-                  id="phoneNumber-hint"
-                  className="text-xs text-gray-500 dark:text-dark-text-tertiary"
-                >
+                <p id="phoneNumber-hint" className="text-xs text-fg-subtle">
                   {t(
                     "contacts.countryCodeHint",
                     "Include country code (e.g., +1 for US, +44 for UK, +95 for Myanmar)",
@@ -272,7 +387,7 @@ export function AddContactDialog({
               {errors.customName && (
                 <p
                   id="customName-error"
-                  className="text-xs text-red-500 dark:text-red-400"
+                  className="text-xs text-danger"
                   role="alert"
                 >
                   {errors.customName.message}
@@ -301,16 +416,13 @@ export function AddContactDialog({
               {errors.notes ? (
                 <p
                   id="notes-error"
-                  className="text-xs text-red-500 dark:text-red-400"
+                  className="text-xs text-danger"
                   role="alert"
                 >
                   {errors.notes.message}
                 </p>
               ) : (
-                <p
-                  id="notes-hint"
-                  className="text-xs text-gray-500 dark:text-dark-text-tertiary"
-                >
+                <p id="notes-hint" className="text-xs text-fg-subtle">
                   {t(
                     "contacts.notesVisibleHint",
                     "These notes will be visible to all team members",
@@ -334,7 +446,7 @@ export function AddContactDialog({
                 disabled={
                   createContact.isPending || activeConnections.length === 0
                 }
-                className="bg-whatsapp-teal-green hover:bg-whatsapp-dark-green"
+                className="bg-primary hover:bg-primary-hover"
                 data-testid="add-contact-submit"
               >
                 {createContact.isPending ? (

@@ -36,6 +36,20 @@ const requiredSuffixes = [
  * did not: every tenant schema holds an index of the same bare name, so the
  * rows fanned out across all of them, and another workspace's index could
  * have answered for this one.
+ *
+ * The namespace is resolved once with `to_regnamespace()` (NULL for a missing
+ * schema, so a missing schema is simply "not ready") and matched by OID. That
+ * lets every lookup use `pg_class_relname_nsp_index` on both keys instead of
+ * seq-scanning `pg_namespace` and fanning out over the same bare index name in
+ * every tenant schema - in production this one query was more than half of all
+ * tuples PostgreSQL returned while idle.
+ *
+ * The answer is not cached. Idle polling passes never reach this check (the
+ * due probe skips workspaces with nothing to do), so a cache would save no idle
+ * work, and it could outlive an index dropped or left invalid out of band - or
+ * a schema recreated by another replica. Some writes rely on these unique
+ * indexes through plain INSERTs (a duplicate raises 23505), not ON CONFLICT, so
+ * a stale "ready" could let duplicates through silently.
  */
 export async function isChannelSpineTenantReady(
   tenantDb: Kysely<TenantDatabase> | Transaction<TenantDatabase>,
@@ -48,11 +62,9 @@ export async function isChannelSpineTenantReady(
         COALESCE((
           SELECT index_record.indisvalid
           FROM pg_class AS relation
-          JOIN pg_namespace AS namespace
-            ON namespace.oid = relation.relnamespace
           JOIN pg_index AS index_record
             ON index_record.indexrelid = relation.oid
-          WHERE namespace.nspname = ${schemaName}
+          WHERE relation.relnamespace = to_regnamespace(${schemaName})
             AND relation.relname = suffixes.suffix
         ), false) AS valid
       FROM unnest(${requiredSuffixes}::text[]) AS suffixes(suffix)

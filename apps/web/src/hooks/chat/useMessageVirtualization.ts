@@ -301,6 +301,37 @@ export function useMessageVirtualization({
     reconcileBottomPin();
   }, [totalSize, reconcileBottomPin]);
 
+  // The scroll container itself changes height: the bar above the composer
+  // appears once a case opens (a first send does that), the composer grows
+  // with a long draft, the window is resized. None of that is a scroll event
+  // or a measurement change, so without this a pinned thread was left short
+  // of its newest message by exactly the height that was taken away.
+  //
+  // The container is not always mounted when the first messages are (the
+  // thread shows a placeholder until its header data is in), so the element
+  // is looked at after every commit and observed whenever it is a new one.
+  const observedContainerRef = useRef<HTMLDivElement | null>(null);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (container === observedContainerRef.current) return;
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    observedContainerRef.current = container;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => reconcileBottomPin());
+    observer.observe(container);
+    resizeObserverRef.current = observer;
+  });
+  useEffect(
+    () => () => {
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
+      observedContainerRef.current = null;
+    },
+    [],
+  );
+
   // Scroll to bottom when new messages arrive (if already at bottom)
   useEffect(() => {
     // Only auto-scroll for new messages if initial scroll is done and user is at bottom

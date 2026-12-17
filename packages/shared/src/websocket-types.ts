@@ -191,6 +191,44 @@ export interface WorkerConnectionStatusPayload {
 export interface NewMessagePayload {
   message: Message;
   conversationId: string;
+  /**
+   * WhatsApp JID of the chat itself (the group, or the direct counterpart).
+   * Mutes are stored against it, so clients need it to silence a muted group.
+   */
+  contactJid?: string | null;
+}
+
+/**
+ * `channel_message:new` - a message on a channel-spine conversation (Telegram
+ * today). Delivered on each authorized viewer's user channel. Carries only a
+ * preview: clients refetch the thread for the full message.
+ */
+export interface ChannelMessageNewPayload {
+  message: {
+    id: string;
+    conversationId: string;
+    channelAccountId: string;
+    externalMessageId?: string | null;
+    direction: "inbound" | "outbound" | "system";
+    messageType?: string | null;
+    textContent?: string | null;
+    status?: string | null;
+    senderName?: string | null;
+    createdAt?: string;
+    /**
+     * Imported history: the message predates the account being connected.
+     * Clients show it but must not alert for it.
+     */
+    historySync?: boolean;
+  };
+  conversation: {
+    id: string;
+    legacyContactId?: string | null;
+    subject?: string | null;
+    channel?: string;
+    provider?: string;
+    accountName?: string | null;
+  };
 }
 
 export interface MessageStatusPayload {

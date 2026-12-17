@@ -5,13 +5,19 @@ import {
   removeTelegramWebhook,
 } from "@wateaminbox/adapter-telegram";
 import { db, type TenantDatabase } from "@wateaminbox/database";
-import { isChannel, isChannelProvider } from "@wateaminbox/shared";
-import { Hono } from "hono";
-import type { Transaction } from "kysely";
+import {
+  type Channel,
+  type ChannelProvider,
+  isChannel,
+  isChannelProvider,
+} from "@wateaminbox/shared";
+import { type Context, Hono } from "hono";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { resolveAdapterCapabilities } from "../channel-spine/application/adapter-registry.js";
+import { channelGateways } from "../channel-spine/providers/external-gateway/gateways.js";
 import { channelAdapterRegistry } from "../channel-spine/registry.js";
-import { env } from "../lib/env.js";
+import { channelIngressBaseUrl } from "../lib/channel-ingress-url.js";
 import { conflict, forbidden, notFound } from "../lib/errors.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import { successData } from "../lib/response.js";
@@ -31,6 +37,14 @@ import {
   storeChannelCredential,
 } from "../services/channel-credential.service.js";
 import {
+  addGatewayContact,
+  ChannelGatewayError,
+  gatewayUnavailable,
+  pauseGatewayAccount,
+  removeGatewayAccount,
+  resumeGatewayAccount,
+} from "../services/channel-gateway.service.js";
+import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "../services/channel-spine-authority.service.js";
@@ -40,17 +54,18 @@ import { getMaxConnections } from "../services/whatsapp/connection.js";
 
 const logger = createLogger("ChannelAccounts");
 
-/**
- * The base a provider calls back on.
- *
- * Separate from `APP_URL` because the two answer different questions: a
- * webhook needs a publicly routable HTTPS address, while `APP_URL` is where a
- * person opens the app - in local development a tunnel and localhost
- * respectively. Sending invite or OAuth links to the tunnel would be wrong,
- * and pointing a webhook at localhost simply never arrives.
- */
-function channelIngressBaseUrl(): string {
-  return (env.CHANNEL_INGRESS_PUBLIC_URL || env.APP_URL).replace(/\/$/, "");
+function gatewayError(c: Context, error: unknown): Response {
+  if (error instanceof ChannelGatewayError) {
+    return c.json(
+      {
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...error.details,
+      },
+      error.status,
+    );
+  }
+  throw error;
 }
 
 export const channelAccountRoutes = new Hono();
@@ -147,18 +162,23 @@ channelAccountRoutes.get("/providers", async (c) => {
   // A provider that keeps a secret cannot be connected by a process that
   // cannot encrypt one, however the workspace is flagged.
   const canStoreSecrets = canStoreChannelCredentials();
-  const providers = [
+  const providers: {
+    channel: Channel;
+    provider: ChannelProvider;
+    available: boolean;
+    unavailableReason: string | null;
+  }[] = [
     {
-      channel: "whatsapp" as const,
-      provider: "whatsapp_linked_device" as const,
+      channel: "whatsapp",
+      provider: "whatsapp_linked_device",
       // Linked device predates the spine and is connected through its own
       // QR pairing flow, which does not depend on any channel-spine flag.
       available: true,
-      unavailableReason: null as string | null,
+      unavailableReason: null,
     },
     {
-      channel: "telegram" as const,
-      provider: "telegram_bot" as const,
+      channel: "telegram",
+      provider: "telegram_bot",
       available:
         neutralWrites &&
         isChannelProviderEnabled(authority, "telegram_bot") &&
@@ -175,6 +195,19 @@ channelAccountRoutes.get("/providers", async (c) => {
               : null,
     },
   ];
+  // One entry per gateway this deployment runs. A deployment that runs none
+  // lists none, so the picker never offers a channel nothing can serve.
+  if (channelGateways.size > 0) {
+    const unavailable = await gatewayUnavailable(tenantDb, companyId);
+    for (const gateway of channelGateways.values()) {
+      providers.push({
+        channel: gateway.config.channel,
+        provider: "external_gateway",
+        available: unavailable === null,
+        unavailableReason: unavailable?.message ?? null,
+      });
+    }
+  }
   return successData(c, providers);
 });
 
@@ -231,26 +264,6 @@ channelAccountRoutes.post(
       return c.json({ error: "Telegram bot is already connected" }, 409);
     }
 
-    // The plan sells connection slots, not WhatsApp slots. Reusing the same
-    // ceiling here keeps a workspace from adding channel accounts outside the
-    // plan it pays for. Reconnecting an account that already exists does not
-    // consume a new slot, so only a genuinely new account is counted.
-    if (!existingAccount) {
-      const maxConnections = await getMaxConnections(companyId);
-      const used = await countUsedConnectionSlots(tenantDb);
-      if (used >= maxConnections) {
-        return c.json(
-          {
-            error: "Connection limit reached for this plan",
-            code: "MAX_CONNECTIONS_EXCEEDED",
-            used,
-            max: maxConnections,
-          },
-          402,
-        );
-      }
-    }
-
     const company = await db
       .selectFrom("companies")
       .select("schema_name")
@@ -263,10 +276,27 @@ channelAccountRoutes.post(
       "SHA-256",
       new TextEncoder().encode(routeKey),
     );
-    await db.transaction().execute(async (trx) => {
+    const limitReached = await db.transaction().execute(async (trx) => {
       const tenant = trx.withSchema(
         company.schema_name,
       ) as unknown as Transaction<TenantDatabase>;
+      // The plan sells connection slots, not WhatsApp slots. Reusing the same
+      // ceiling here keeps a workspace from adding channel accounts outside
+      // the plan it pays for. Reconnecting an account that already exists does
+      // not consume a new slot, so only a genuinely new account is counted.
+      //
+      // The count and the insert must be one step: checked outside this
+      // transaction, two concurrent connects both saw the same count and both
+      // inserted (#379). spawnConnection takes this same company-scoped lock,
+      // so a Telegram connect also serializes against a WhatsApp spawn.
+      if (!existingAccount) {
+        await sql`SELECT pg_advisory_xact_lock(hashtextextended(${companyId}, 0))`.execute(
+          trx,
+        );
+        const max = await getMaxConnections(companyId);
+        const used = await countUsedConnectionSlots(tenant);
+        if (used >= max) return { used, max };
+      }
       if (existingAccount) {
         await trx
           .updateTable("channel_ingress_routes")
@@ -347,7 +377,22 @@ channelAccountRoutes.post(
           revoked_at: null,
         })
         .execute();
+      return null;
     });
+    // Returned rather than thrown so the transaction commits nothing; it
+    // keeps the route's established 402 contract, which the generic
+    // MaxConnectionsExceededError (a 429) would not.
+    if (limitReached) {
+      return c.json(
+        {
+          error: "Connection limit reached for this plan",
+          code: "MAX_CONNECTIONS_EXCEEDED",
+          used: limitReached.used,
+          max: limitReached.max,
+        },
+        402,
+      );
+    }
 
     const webhookUrl = `${channelIngressBaseUrl()}/api/channel-ingress/telegram_bot/${routeKey}`;
     try {
@@ -419,14 +464,28 @@ channelAccountRoutes.post(
  * leaving a row that claims to be paused while updates still arrive.
  */
 channelAccountRoutes.post("/:id/disconnect", async (c) => {
-  const { tenantDb, companyId, role } = getRouteContext(c);
+  const { tenantDb, companyId, role, user } = getRouteContext(c);
   if (role === "member") return forbidden(c);
   const account = await tenantDb
     .selectFrom("channel_accounts")
-    .select(["id", "provider", "status", "archived_at"])
+    .select(["id", "channel", "provider", "status", "archived_at"])
     .where("id", "=", c.req.param("id"))
     .executeTakeFirst();
   if (!account || account.archived_at) return notFound(c, "Channel account");
+  if (account.provider === "external_gateway") {
+    if (account.status === "disabled") {
+      return conflict(c, "Channel account is already disconnected");
+    }
+    try {
+      await pauseGatewayAccount(
+        { tenantDb, companyId, userId: user.id },
+        account,
+      );
+    } catch (error) {
+      return gatewayError(c, error);
+    }
+    return c.json({ success: true });
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific disconnect flow" }, 400);
   }
@@ -504,14 +563,28 @@ channelAccountRoutes.post("/:id/disconnect", async (c) => {
  * account was paused never becomes live again.
  */
 channelAccountRoutes.post("/:id/resume", async (c) => {
-  const { tenantDb, companyId, role } = getRouteContext(c);
+  const { tenantDb, companyId, role, user } = getRouteContext(c);
   if (role === "member") return forbidden(c);
   const account = await tenantDb
     .selectFrom("channel_accounts")
-    .select(["id", "provider", "status", "archived_at"])
+    .select(["id", "channel", "provider", "status", "archived_at"])
     .where("id", "=", c.req.param("id"))
     .executeTakeFirst();
   if (!account || account.archived_at) return notFound(c, "Channel account");
+  if (account.provider === "external_gateway") {
+    if (account.status === "connected") {
+      return conflict(c, "Channel account is already connected");
+    }
+    try {
+      await resumeGatewayAccount(
+        { tenantDb, companyId, userId: user.id },
+        account,
+      );
+    } catch (error) {
+      return gatewayError(c, error);
+    }
+    return c.json({ success: true });
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific connect flow" }, 400);
   }
@@ -712,14 +785,24 @@ channelAccountRoutes.patch(
 );
 
 channelAccountRoutes.delete("/:id", async (c) => {
-  const { tenantDb, companyId, role } = getRouteContext(c);
+  const { tenantDb, companyId, role, user } = getRouteContext(c);
   if (role === "member") return forbidden(c);
   const account = await tenantDb
     .selectFrom("channel_accounts")
-    .select(["id", "provider", "archived_at"])
+    .select(["id", "channel", "provider", "status", "archived_at"])
     .where("id", "=", c.req.param("id"))
     .executeTakeFirst();
   if (!account || account.archived_at) return notFound(c, "Channel account");
+  if (account.provider === "external_gateway") {
+    const { unlinked } = await removeGatewayAccount(
+      { tenantDb, companyId, userId: user.id },
+      account,
+    );
+    // Reported under the same name the Telegram path uses, so the client
+    // has one field to check: false means the account is gone here but the
+    // remote side was not told, and the operator should sign it out there.
+    return c.json({ success: true, webhookRemoved: unlinked });
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific disconnect flow" }, 400);
   }
@@ -806,6 +889,53 @@ channelAccountRoutes.delete("/:id", async (c) => {
     webhookRemoved,
   });
 });
+
+const addChannelContactSchema = z.object({
+  kind: z.enum(["handle", "phone"]),
+  value: z.string().trim().min(1).max(64),
+});
+
+/**
+ * POST /channel-accounts/:id/contacts - start a conversation with someone
+ * this account has not talked to yet.
+ *
+ * The channel-neutral counterpart of adding a WhatsApp contact by phone
+ * number. What "finding someone" means belongs to the channel: its
+ * capabilities say whether a conversation can be started at all and by what
+ * kind of lookup. Nothing is sent here; the conversation is opened so the
+ * operator can write the first message.
+ */
+channelAccountRoutes.post(
+  "/:id/contacts",
+  zValidator("json", addChannelContactSchema),
+  async (c) => {
+    const { tenantDb, companyId, user, permissions } = getRouteContext(c);
+    // Opening a conversation is the first half of sending into it.
+    if (!permissions.can_send_messages) return forbidden(c);
+    const account = await tenantDb
+      .selectFrom("channel_accounts")
+      .select(["id", "channel", "provider", "status", "archived_at"])
+      .where("id", "=", c.req.param("id"))
+      .executeTakeFirst();
+    if (!account || account.archived_at) return notFound(c, "Channel account");
+    if (account.provider !== "external_gateway") {
+      return c.json(
+        { error: "This channel cannot start a conversation that way" },
+        400,
+      );
+    }
+    try {
+      const contact = await addGatewayContact(
+        { tenantDb, companyId, userId: user.id },
+        account,
+        c.req.valid("json"),
+      );
+      return successData(c, contact, 201);
+    } catch (error) {
+      return gatewayError(c, error);
+    }
+  },
+);
 
 channelAccountRoutes.post("/:id/purge", async (c) => {
   const { tenantDb, role, companyId, user } = getRouteContext(c);

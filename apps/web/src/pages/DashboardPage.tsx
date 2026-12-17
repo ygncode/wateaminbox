@@ -7,7 +7,7 @@ export function DashboardPage() {
   if (!activeWorkspace) return null;
 
   return (
-    <div className="h-full w-full overflow-hidden bg-white dark:bg-dark-primary">
+    <div className="h-full w-full overflow-hidden bg-page">
       <Dashboard
         companyId={activeWorkspace.id}
         workspaceName={activeWorkspace.name}

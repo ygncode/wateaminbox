@@ -10,12 +10,28 @@ import {
 } from "@wateaminbox/shared";
 import type { Kysely, Transaction } from "kysely";
 import { sql } from "kysely";
+import {
+  wakeChannelAttachmentFetch,
+  wakeChannelEventRetry,
+  wakeChannelMessageDelivery,
+} from "../../services/channel-poller.js";
 import { openOrReopenCaseForInboundConversation } from "../../services/conversation-case.service.js";
+import {
+  isSuppressionEnforced,
+  recordSuppressedInbound,
+  resolveInboundPolicy,
+} from "./contact-policy.js";
 
 export interface AppliedChannelEvent {
   outcome: "applied" | "duplicate" | "transient";
   conversationId?: string;
   messageId?: string;
+  /**
+   * The event was accepted but deliberately not stored: its sender is a
+   * blocked customer. The inbox row is marked applied, so a provider retry or
+   * replay stays a no-op.
+   */
+  suppressed?: true;
 }
 
 export class ChannelEventIdentityCollisionError extends Error {}
@@ -30,6 +46,57 @@ export async function applyNormalizedChannelEvent(
   tenantDb: Kysely<TenantDatabase>,
   event: NormalizedChannelEvent,
 ): Promise<AppliedChannelEvent> {
+  const wakes = new Set<QueuedWake>();
+  let result: AppliedChannelEvent;
+  try {
+    result = await applyChannelEventOnce(tenantDb, event, wakes);
+  } catch (error) {
+    // A recorded failure is already rescheduled at least 5 s ahead (or
+    // quarantined), so the retry poller finds it on its normal cadence;
+    // waking it would only spend a burst of empty probes. Only an event whose
+    // failure could not be recorded may still be due now.
+    if (wakes.has("eventRetry")) wakeChannelEventRetry();
+    throw error;
+  }
+  // Committed: wake only the queues that actually received a row, so they
+  // pick it up now rather than on their next idle tick. Wakes are only an
+  // optimisation; the pollers find these rows without them.
+  if (result.outcome === "applied") fireQueuedWakes(wakes);
+  return result;
+}
+
+/** A queue that received a row while an event was applied. */
+type QueuedWake =
+  | "deliveryRealtime"
+  | "deliveryPush"
+  | "attachmentFetch"
+  | "eventRetry";
+
+/**
+ * Wakes collected by the transaction that queued the rows, fired only after
+ * it commits. Keyed by the transaction object every helper receives.
+ */
+const queuedWakes = new WeakMap<object, Set<QueuedWake>>();
+
+function queueWake(trx: Transaction<TenantDatabase>, wake: QueuedWake): void {
+  queuedWakes.get(trx)?.add(wake);
+}
+
+/** Exported for tests: fire the wakes collected for one applied event. */
+export function fireQueuedWakes(wakes: ReadonlySet<QueuedWake>): void {
+  const realtime = wakes.has("deliveryRealtime");
+  const push = wakes.has("deliveryPush");
+  if (realtime && push) wakeChannelMessageDelivery();
+  else if (realtime) wakeChannelMessageDelivery("realtime");
+  else if (push) wakeChannelMessageDelivery("push");
+  if (wakes.has("attachmentFetch")) wakeChannelAttachmentFetch();
+}
+
+async function applyChannelEventOnce(
+  tenantDb: Kysely<TenantDatabase>,
+  event: NormalizedChannelEvent,
+  wakes: Set<QueuedWake>,
+): Promise<AppliedChannelEvent> {
   assertNormalizedChannelEvent(event);
   if (!isDurableChannelEvent(event)) return { outcome: "transient" };
 
@@ -39,6 +106,9 @@ export async function applyNormalizedChannelEvent(
 
   try {
     return await tenantDb.transaction().execute(async (trx) => {
+      // Collect into a per-attempt set: a rolled-back attempt queued nothing.
+      const attempt = new Set<QueuedWake>();
+      queuedWakes.set(trx, attempt);
       const inbox = await trx
         .selectFrom("channel_event_inbox")
         .select(["status", "payload_digest"])
@@ -71,10 +141,17 @@ export async function applyNormalizedChannelEvent(
         .where("external_event_scope", "=", event.provider)
         .where("external_event_id", "=", event.eventId)
         .execute();
+      for (const wake of attempt) wakes.add(wake);
       return { outcome: "applied", ...applied };
     });
   } catch (error) {
-    await recordApplicationFailure(tenantDb, event, error);
+    try {
+      await recordApplicationFailure(tenantDb, event, error);
+    } catch (recordError) {
+      // The inbox row keeps its reservation time and may be due now.
+      wakes.add("eventRetry");
+      throw recordError;
+    }
     throw error;
   }
 }
@@ -150,7 +227,11 @@ async function requireMatchingAccount(
 async function applyDurableEvent(
   trx: Transaction<TenantDatabase>,
   event: NormalizedChannelEvent,
-): Promise<{ conversationId?: string; messageId?: string }> {
+): Promise<{
+  conversationId?: string;
+  messageId?: string;
+  suppressed?: true;
+}> {
   switch (event.kind) {
     case "account.status":
       await trx
@@ -195,6 +276,9 @@ async function applyDurableEvent(
       return applyAttachmentEvent(trx, event);
     case "sync.checkpoint":
       return applySyncCheckpoint(trx, event);
+    case "endpoint.state":
+      await applyEndpointState(trx, event);
+      return {};
     default:
       throw new Error(`unsupported_durable_event:${event.kind}`);
   }
@@ -206,7 +290,10 @@ async function applyParticipantMutation(
     NormalizedChannelEvent,
     { kind: "participant.upsert" | "participant.remove" }
   >,
-): Promise<{ conversationId: string }> {
+): Promise<{ conversationId?: string }> {
+  if (event.kind === "participant.remove" && event.payload.isSelf === true) {
+    return applyAccountLeft(trx, event);
+  }
   const conversationId = await ensureConversation(
     trx,
     event,
@@ -279,13 +366,82 @@ async function applyParticipantMutation(
       })
       .execute();
   }
+  if (event.payload.isSelf && event.payload.participantKind === "account") {
+    // The account is in the conversation: one it had left is back.
+    await trx
+      .updateTable("conversations")
+      .set({ archived_at: null, updated_at: new Date() })
+      .where("id", "=", conversationId)
+      .where("archived_at", "is not", null)
+      .execute();
+  }
   return { conversationId };
+}
+
+/**
+ * The account itself left a conversation. Recorded on the account's own
+ * participant row, which is created here if the channel never reported one,
+ * and the conversation is archived.
+ *
+ * A conversation the inbox does not hold is left alone: leaving a group
+ * nobody ever saw here is not a reason to start showing it.
+ */
+async function applyAccountLeft(
+  trx: Transaction<TenantDatabase>,
+  event: Extract<NormalizedChannelEvent, { kind: "participant.remove" }>,
+): Promise<{ conversationId?: string }> {
+  if (!event.payload.endpoint) throw new Error("participant_identity_missing");
+  const conversation = await trx
+    .selectFrom("conversations")
+    .select("id")
+    .where("channel_account_id", "=", event.channelAccountId)
+    .where("client_thread_key", "=", event.payload.conversation.clientThreadKey)
+    .executeTakeFirst();
+  if (!conversation) return {};
+  const endpointId = await ensureEndpoint(trx, event, event.payload.endpoint);
+  const leftAt = new Date(
+    event.payload.leftAt ?? event.providerOccurredAt ?? event.receivedAt,
+  );
+  const updated = await trx
+    .updateTable("conversation_participants")
+    .set({ left_at: leftAt, is_self: true, updated_at: new Date() })
+    .where("conversation_id", "=", conversation.id)
+    .where("contact_endpoint_id", "=", endpointId)
+    .executeTakeFirst();
+  if (Number(updated.numUpdatedRows ?? 0) === 0) {
+    await trx
+      .insertInto("conversation_participants")
+      .values({
+        conversation_id: conversation.id,
+        contact_endpoint_id: endpointId,
+        workspace_user_id: null,
+        participant_kind: "account",
+        role: "member",
+        is_self: true,
+        joined_at: null,
+        left_at: leftAt,
+        provider_metadata: {},
+      })
+      .execute();
+  }
+  // Nobody can answer there any more, so it leaves the inbox. Its messages
+  // are kept, and it comes back if the account does.
+  await trx
+    .updateTable("conversations")
+    .set({ archived_at: leftAt, updated_at: new Date() })
+    .where("id", "=", conversation.id)
+    .where("archived_at", "is", null)
+    .execute();
+  return { conversationId: conversation.id };
 }
 
 async function applyMessageUpsert(
   trx: Transaction<TenantDatabase>,
   event: Extract<NormalizedChannelEvent, { kind: "message.upsert" }>,
-): Promise<{ conversationId: string; messageId: string }> {
+): Promise<
+  | { conversationId: string; messageId: string }
+  | { conversationId: string; suppressed: true }
+> {
   const payload = event.payload;
   const conversationId = await ensureConversation(
     trx,
@@ -304,20 +460,76 @@ async function applyMessageUpsert(
     conversationId,
     payload.direction === "inbound" ? senderEndpointId : null,
   );
+  // Someone who writes has, on any network, accepted being written to. So a
+  // message from a person still marked as pending ends the wait, whether or
+  // not the channel ever reports the acceptance on its own.
+  if (payload.direction === "inbound" && senderEndpointId) {
+    await trx
+      .updateTable("endpoint_account_states")
+      .set({ provider_status: "reachable", updated_at: new Date() })
+      .where("channel_account_id", "=", event.channelAccountId)
+      .where("contact_endpoint_id", "=", senderEndpointId)
+      .where("provider_status", "=", "pending")
+      .execute();
+  }
   const occurredAt = new Date(event.providerOccurredAt ?? event.receivedAt);
   const existing = await trx
     .selectFrom("messages")
-    .select(["id", "provider_occurred_at"])
+    .select(["id", "provider_occurred_at", "conversation_id"])
     .where("channel_account_id", "=", event.channelAccountId)
     .where("external_identity_scope", "=", payload.externalIdentityScope)
     .where("external_message_id", "=", payload.externalMessageId)
     .executeTakeFirst();
+
+  // The channel says where a message is. When it reports a stored message
+  // in another thread, the message follows: a channel that starts dividing
+  // one group into several threads would otherwise leave everything said
+  // before in the thread it began in. Both threads' summaries follow too.
+  if (existing && existing.conversation_id !== conversationId) {
+    await moveMessage(trx, existing, conversationId, contactId);
+  }
 
   if (
     existing?.provider_occurred_at &&
     occurredAt.getTime() < existing.provider_occurred_at.getTime()
   ) {
     return { conversationId, messageId: existing.id };
+  }
+
+  // Customer suppression gate (contact blocking, phase 2). Only a new inbound
+  // message is gated: one already stored predates the block and keeps
+  // receiving its own edits. Everything above is identity bookkeeping (the
+  // conversation, endpoint and customer link) and is kept, so the block stays
+  // attached to the right person; nothing that would surface the message is.
+  let silenced = false;
+  if (
+    !existing &&
+    payload.direction === "inbound" &&
+    (await isSuppressionEnforced(trx))
+  ) {
+    const conversationKind = (
+      await trx
+        .selectFrom("conversations")
+        .select("kind")
+        .where("id", "=", conversationId)
+        .executeTakeFirstOrThrow()
+    ).kind;
+    const policy = await resolveInboundPolicy(trx, {
+      channelAccountId: event.channelAccountId,
+      senderEndpointId,
+      conversationKind,
+      now: occurredAt,
+    });
+    if (policy.action === "drop") {
+      if (policy.contactId) {
+        await recordSuppressedInbound(trx, {
+          contactId: policy.contactId,
+          channel: event.channel,
+        });
+      }
+      return { conversationId, suppressed: true };
+    }
+    silenced = policy.action === "silence";
   }
 
   const values = {
@@ -346,7 +558,9 @@ async function applyMessageUpsert(
       payload.direction === "outbound"
         ? ("sent" as const)
         : ("delivered" as const),
-    metadata: {},
+    // Kept on the row so that everything announcing this message later (the
+    // realtime fanout runs after this transaction) can tell it is history.
+    metadata: payload.historySync === true ? { historySync: true } : {},
     timestamp: occurredAt,
     case_id: null,
     channel_account_id: event.channelAccountId,
@@ -383,7 +597,13 @@ async function applyMessageUpsert(
         message_type: legacyMessageType(payload.normalizedType),
         content: payload.textContent ?? payload.sanitizedHtmlContent ?? "",
         quoted_message_id: payload.replyToExternalMessageId ?? null,
-        sent_by_user_id: payload.sentByUserId ?? null,
+        // Who in the workspace sent a message is known only to the
+        // application. A provider reporting the same message again (an echo,
+        // a history import) names no one, and must not erase it: the reply
+        // would turn into one "sent from the phone".
+        ...(payload.sentByUserId
+          ? { sent_by_user_id: payload.sentByUserId }
+          : {}),
         timestamp: occurredAt,
         direction: payload.direction,
         provider_occurred_at: occurredAt,
@@ -425,7 +645,29 @@ async function applyMessageUpsert(
       )
       .execute();
   }
-  if (!existing && payload.direction === "inbound") {
+  // Imported history is not news: it is what the account already held before
+  // it was connected. It is stored and shown in its conversation, but it
+  // raises no unread count, opens no case and wakes nobody. Without this,
+  // connecting an account with a year of messages would page the team about
+  // all of it at once.
+  const historySync = payload.historySync === true;
+  if (!existing && historySync) {
+    // The conversation row still says what was last said. Left blank, the
+    // inbox list looks broken rather than caught up.
+    await touchConversationPreview(
+      trx,
+      conversationId,
+      contactId,
+      occurredAt,
+      messagePreview(payload.textContent, payload.normalizedType),
+    );
+  }
+  if (
+    !existing &&
+    payload.direction === "inbound" &&
+    !silenced &&
+    !historySync
+  ) {
     const conversation = await trx
       .selectFrom("conversations")
       .select("kind")
@@ -441,7 +683,7 @@ async function applyMessageUpsert(
         message: { id: messageId, timestamp: occurredAt },
       },
     );
-    const preview = (payload.textContent ?? "").slice(0, 100) || null;
+    const preview = messagePreview(payload.textContent, payload.normalizedType);
     const unreadUpdate = await trx
       .updateTable("conversation_states")
       .set((eb) => ({
@@ -482,6 +724,9 @@ async function applyMessageUpsert(
     event.channelAccountId,
     conversationId,
     messageId,
+    // A muted person's message still refreshes open screens, but raises no
+    // push notification.
+    silenced || historySync ? ["realtime"] : ["realtime", "push"],
   );
   return { conversationId, messageId };
 }
@@ -558,6 +803,7 @@ async function applyReactionMutation(
       .where("external_event_scope", "=", eventScope)
       .where("external_reaction_id", "=", reactionId)
       .execute();
+    await announceMessageChange(trx, event, message.id);
     return { messageId: message.id };
   }
   const existing = await trx
@@ -596,7 +842,33 @@ async function applyReactionMutation(
       })
       .execute();
   }
+  await announceMessageChange(trx, event, message.id);
   return { messageId: message.id };
+}
+
+/**
+ * Tell open screens that a stored message changed (a reaction arrived or was
+ * taken back). Without it the change only appeared on the next reload.
+ */
+async function announceMessageChange(
+  trx: Transaction<TenantDatabase>,
+  event: NormalizedChannelEvent,
+  messageId: string,
+): Promise<void> {
+  const row = await trx
+    .selectFrom("messages")
+    .select(["conversation_id"])
+    .where("id", "=", messageId)
+    .executeTakeFirst();
+  if (!row?.conversation_id) return;
+  await enqueueFanout(
+    trx,
+    event.companyId,
+    event.channelAccountId,
+    row.conversation_id,
+    messageId,
+    ["realtime"],
+  );
 }
 
 async function applyAttachmentEvent(
@@ -695,6 +967,23 @@ async function applyDeliveryUpdate(
       })
       .where("id", "=", message.id)
       .execute();
+    // Tell open screens. Without this a tick only changed on the next
+    // reload, so a reply that had been read still looked merely sent.
+    const row = await trx
+      .selectFrom("messages")
+      .select(["conversation_id"])
+      .where("id", "=", message.id)
+      .executeTakeFirst();
+    if (row?.conversation_id) {
+      await enqueueFanout(
+        trx,
+        event.companyId,
+        event.channelAccountId,
+        row.conversation_id,
+        message.id,
+        ["realtime"],
+      );
+    }
   }
   return { messageId: message.id };
 }
@@ -917,7 +1206,11 @@ async function ensureConversation(
       .set({
         external_thread_id: reference.externalThreadId ?? null,
         kind: reference.kind,
-        subject: reference.subject ?? null,
+        // A provider does not always know a thread's name when it reports
+        // on it (a message can arrive without the group's details). Saying
+        // nothing must not erase the name already known: the group would
+        // fall back to being called after one of its members.
+        ...(reference.subject?.trim() ? { subject: reference.subject } : {}),
         provider_status: providerStatus ?? null,
         provider_metadata: providerMetadata ?? {},
         updated_at: new Date(),
@@ -946,6 +1239,45 @@ async function ensureConversation(
   return inserted.id;
 }
 
+/**
+ * Record what the provider says about one endpoint on this account.
+ *
+ * Deliberately limited to `endpoint_account_states`: a provider block or an
+ * unsubscribe is a provider fact, and turning it into a customer suppression
+ * would let one channel silently decide do-not-contact for every channel.
+ * Fields the event leaves out keep their stored value.
+ */
+async function applyEndpointState(
+  trx: Transaction<TenantDatabase>,
+  event: Extract<NormalizedChannelEvent, { kind: "endpoint.state" }>,
+): Promise<void> {
+  const { providerBlockState, reachability } = event.payload;
+  if (!providerBlockState && !reachability) return;
+  const endpointId = await ensureEndpoint(trx, event, event.payload.endpoint);
+  const now = new Date();
+  await trx
+    .insertInto("endpoint_account_states")
+    .values({
+      channel_account_id: event.channelAccountId,
+      contact_endpoint_id: endpointId,
+      provider_block_state: providerBlockState ?? "unknown",
+      provider_status: reachability ?? null,
+      updated_at: now,
+    })
+    .onConflict((conflict) =>
+      conflict
+        .columns(["channel_account_id", "contact_endpoint_id"])
+        .doUpdateSet({
+          ...(providerBlockState
+            ? { provider_block_state: providerBlockState }
+            : {}),
+          ...(reachability ? { provider_status: reachability } : {}),
+          updated_at: now,
+        }),
+    )
+    .execute();
+}
+
 async function ensureEndpoint(
   trx: Transaction<TenantDatabase>,
   event: NormalizedChannelEvent,
@@ -967,7 +1299,11 @@ async function ensureEndpoint(
         endpoint_kind: endpoint.endpointKind,
         normalized_address: endpoint.normalizedAddress ?? null,
         address_display: endpoint.addressDisplay ?? null,
-        display_name: endpoint.displayName ?? null,
+        // As with a thread's name: a sighting that carries no name does not
+        // mean the person has none.
+        ...(endpoint.displayName?.trim()
+          ? { display_name: endpoint.displayName }
+          : {}),
         last_seen_at: new Date(),
         updated_at: new Date(),
       })
@@ -1034,7 +1370,31 @@ async function replaceAttachments(
   payload: MessageUpsertEventPayload,
 ): Promise<void> {
   for (const attachment of payload.attachments ?? []) {
-    await trx
+    const incomingProviderId = attachment.providerAttachmentId ?? null;
+    const incomingByteSize = attachment.byteSize?.toString() ?? null;
+    // An attachment without a provider id (WhatsApp linked device) is never
+    // fetched by the queue; its file arrives through an on-demand download.
+    // Once that stored the object, a re-upsert that is not itself `available`
+    // (history replay, a deferred reference recorded as failed) must not hide
+    // it again - the same preserve-available rule as the legacy shadow mirror.
+    // A row with a provider id (Telegram/LINE fetch queue) keeps exactly the
+    // previous expressions below.
+    const keepAvailable = sql<boolean>`(
+      message_attachments.provider_attachment_id IS NULL
+      AND ${incomingProviderId}::text IS NULL
+      AND message_attachments.status = 'available'
+      AND ${attachment.status}::text <> 'available'
+    )`;
+    // The same no-provider-id row becoming `available` (an on-demand download
+    // or a re-delivery with the stored object) drops the error a failed or
+    // never-fetched state left behind, as the shadow mirror does. Provider-id
+    // rows keep the previous COALESCE below.
+    const clearsError = sql<boolean>`(
+      message_attachments.provider_attachment_id IS NULL
+      AND ${incomingProviderId}::text IS NULL
+      AND ${attachment.status}::text = 'available'
+    )`;
+    const stored = await trx
       .insertInto("message_attachments")
       .values({
         message_id: messageId,
@@ -1056,25 +1416,49 @@ async function replaceAttachments(
         oc.columns(["message_id", "ordinal"]).doUpdateSet({
           kind: attachment.kind,
           provider_attachment_id: attachment.providerAttachmentId ?? null,
-          file_name: attachment.fileName ?? null,
-          content_type: attachment.contentType ?? null,
-          byte_size: attachment.byteSize?.toString() ?? null,
-          storage_uri: attachment.storageUri
-            ? attachment.storageUri
-            : sql`message_attachments.storage_uri`,
-          status: sql`CASE
-            WHEN message_attachments.status = 'available' AND ${attachment.status} = 'pending'
-              THEN message_attachments.status
-            ELSE ${attachment.status}
+          file_name: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN COALESCE(${attachment.fileName || null}::text, message_attachments.file_name)
+            ELSE ${attachment.fileName ?? null}::text
           END`,
-          error_code: attachment.errorCode
-            ? attachment.errorCode
-            : sql`message_attachments.error_code`,
+          content_type: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN COALESCE(${attachment.contentType || null}::text, message_attachments.content_type)
+            ELSE ${attachment.contentType ?? null}::text
+          END`,
+          byte_size: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN COALESCE(${incomingByteSize}::bigint, message_attachments.byte_size)
+            ELSE ${incomingByteSize}::bigint
+          END`,
+          storage_uri: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN message_attachments.storage_uri
+            ELSE COALESCE(${attachment.storageUri || null}::text, message_attachments.storage_uri)
+          END`,
+          status: sql<"pending" | "available" | "failed" | "deleted">`CASE
+            WHEN ${keepAvailable}
+              THEN message_attachments.status
+            WHEN message_attachments.status = 'available' AND ${attachment.status}::text = 'pending'
+              THEN message_attachments.status
+            ELSE ${attachment.status}::text
+          END`,
+          error_code: sql<string | null>`CASE
+            WHEN ${keepAvailable}
+              THEN message_attachments.error_code
+            WHEN ${clearsError}
+              THEN ${attachment.errorCode || null}::text
+            ELSE COALESCE(${attachment.errorCode || null}::text, message_attachments.error_code)
+          END`,
           provider_metadata: attachment.providerMetadata ?? {},
           updated_at: new Date(),
         }),
       )
-      .execute();
+      .returning(["status", "provider_attachment_id"])
+      .executeTakeFirst();
+    // Only a pending attachment with a provider id is ever fetched.
+    if (stored?.status === "pending" && stored.provider_attachment_id)
+      queueWake(trx, "attachmentFetch");
   }
 }
 
@@ -1099,13 +1483,19 @@ async function enqueueFanout(
   channelAccountId: string,
   conversationId: string,
   messageId: string,
+  kinds: ReadonlyArray<"realtime" | "push"> = ["realtime", "push"],
 ): Promise<void> {
-  await sql`INSERT INTO public.channel_message_delivery_outbox
-      (company_id, channel_account_id, conversation_id, message_id, kind, case_event)
-    VALUES
-      (${companyId}::uuid, ${channelAccountId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, 'realtime', NULL),
-      (${companyId}::uuid, ${channelAccountId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, 'push', NULL)
-    ON CONFLICT DO NOTHING`.execute(trx);
+  for (const kind of kinds) {
+    const inserted =
+      await sql`INSERT INTO public.channel_message_delivery_outbox
+        (company_id, channel_account_id, conversation_id, message_id, kind, case_event)
+      VALUES
+        (${companyId}::uuid, ${channelAccountId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, ${kind}, NULL)
+      ON CONFLICT DO NOTHING`.execute(trx);
+    // Woken after commit, and only for a row this event actually queued.
+    if ((inserted.numAffectedRows ?? 0n) > 0n)
+      queueWake(trx, kind === "realtime" ? "deliveryRealtime" : "deliveryPush");
+  }
 }
 
 async function recordApplicationFailure(
@@ -1143,6 +1533,135 @@ type LegacyMessageType =
   | "contact"
   | "reaction"
   | "template";
+
+/**
+ * The first hundred characters of a message, for the inbox list.
+ *
+ * Cut by code point, not by UTF-16 unit. A cut that lands inside an emoji
+ * leaves half a surrogate pair, which is not valid UTF-8, and PostgreSQL
+ * rejects the whole message with "invalid byte sequence".
+ */
+function messagePreview(
+  text: string | undefined,
+  normalizedType?: string,
+): string | null {
+  if (text) return Array.from(text).slice(0, 100).join("") || null;
+  // A photo or a sticker has no text, and a row with no preview reads as
+  // "No messages yet" on a conversation that has plenty.
+  return (normalizedType && MEDIA_PREVIEW[normalizedType]) ?? null;
+}
+
+const MEDIA_PREVIEW: Readonly<Record<string, string>> = {
+  image: "Photo",
+  video: "Video",
+  audio: "Audio",
+  voice: "Voice message",
+  document: "File",
+  sticker: "Sticker",
+  location: "Location",
+  contact: "Contact",
+};
+
+/**
+ * Record what was last said in a conversation, without counting it.
+ *
+ * Used for imported history. An import does not arrive newest-last across
+ * conversations, and a live message can land while it runs, so the preview
+ * only ever moves forward in time.
+ */
+/**
+ * Moves a stored message to another conversation, and leaves both
+ * conversations saying what was last said in them.
+ */
+async function moveMessage(
+  trx: Transaction<TenantDatabase>,
+  message: { id: string; conversation_id: string | null },
+  conversationId: string,
+  contactId: string | null,
+): Promise<void> {
+  await trx
+    .updateTable("messages")
+    .set({ conversation_id: conversationId })
+    .where("id", "=", message.id)
+    .execute();
+  const latestIn = (id: string) =>
+    trx
+      .selectFrom("messages")
+      .select(["timestamp", "text_content", "normalized_type"])
+      .where("conversation_id", "=", id)
+      .orderBy("timestamp", "desc")
+      .limit(1)
+      .executeTakeFirst();
+  const arrived = await latestIn(conversationId);
+  if (arrived) {
+    await touchConversationPreview(
+      trx,
+      conversationId,
+      contactId,
+      arrived.timestamp,
+      messagePreview(
+        arrived.text_content ?? undefined,
+        arrived.normalized_type ?? undefined,
+      ),
+    );
+  }
+  if (!message.conversation_id) return;
+  // The conversation it left may have been showing it as the last message.
+  const left = await latestIn(message.conversation_id);
+  await trx
+    .updateTable("conversation_states")
+    .set({
+      last_message_at: left?.timestamp ?? null,
+      last_message_preview: left
+        ? messagePreview(
+            left.text_content ?? undefined,
+            left.normalized_type ?? undefined,
+          )
+        : null,
+      updated_at: new Date(),
+    })
+    .where("conversation_id", "=", message.conversation_id)
+    .execute();
+}
+
+async function touchConversationPreview(
+  trx: Transaction<TenantDatabase>,
+  conversationId: string,
+  contactId: string | null,
+  occurredAt: Date,
+  preview: string | null,
+): Promise<void> {
+  const state = await trx
+    .selectFrom("conversation_states")
+    .select("last_message_at")
+    .where("conversation_id", "=", conversationId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!state) {
+    await trx
+      .insertInto("conversation_states")
+      .values({
+        contact_id: contactId,
+        conversation_id: conversationId,
+        unread_count: 0,
+        last_message_at: occurredAt,
+        last_message_preview: preview,
+        status: "open",
+      })
+      .execute();
+    return;
+  }
+  if (state.last_message_at && state.last_message_at >= occurredAt) return;
+  await trx
+    .updateTable("conversation_states")
+    .set({
+      last_message_at: occurredAt,
+      last_message_preview: preview,
+      updated_at: new Date(),
+    })
+    .where("conversation_id", "=", conversationId)
+    .execute();
+}
 
 function legacyMessageType(value: string): LegacyMessageType {
   const supported = new Set([

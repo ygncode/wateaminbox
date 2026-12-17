@@ -1,6 +1,8 @@
 import { downloadTelegramFile } from "@wateaminbox/adapter-telegram";
-import { db } from "@wateaminbox/database";
+import type { ChannelProvider } from "@wateaminbox/shared";
 import { sql } from "kysely";
+import { GatewayRequestError } from "../channel-spine/providers/external-gateway/client.js";
+import { channelGatewayFor } from "../channel-spine/providers/external-gateway/gateways.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import { deleteMedia, uploadMedia } from "../lib/storage.js";
 import { readChannelCredential } from "./channel-credential.service.js";
@@ -8,20 +10,39 @@ import {
   getChannelSpineWorkspaceAuthority,
   isChannelProviderEnabled,
 } from "./channel-spine-authority.service.js";
+import {
+  CHANNEL_POLLERS,
+  registerChannelPoller,
+  wakeChannelMessageDelivery,
+} from "./channel-poller.js";
+import { DispatchPoller, type TickResult } from "./dispatch-poller.js";
+import {
+  type ChannelPollingCompany,
+  dueChannelPollingCompanies,
+  providerArray,
+  tenantTable,
+} from "./channel-polling-companies.js";
 import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("ChannelAttachmentFetch");
 const LEASE_MS = 60_000;
 const MAX_ATTEMPTS = 6;
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-let stopping = false;
+/**
+ * Providers whose inbound attachments are fetched after the message arrives.
+ * Each has a branch in `downloadAttachment`.
+ */
+const FETCHING_PROVIDERS: readonly ChannelProvider[] = [
+  "telegram_bot",
+  "external_gateway",
+];
 
 interface AttachmentClaim {
   companyId: string;
   attachmentId: string;
   messageId: string;
   channelAccountId: string;
+  channel: string;
+  provider: string;
   providerAttachmentId: string;
   fileName: string | null;
   contentType: string | null;
@@ -30,100 +51,142 @@ interface AttachmentClaim {
 }
 
 export async function dispatchNextChannelAttachmentFetch(): Promise<number> {
-  const companies = await db
-    .selectFrom("companies")
-    .select("id")
-    .where("status", "=", "active")
-    .orderBy("id")
-    .execute();
+  return (await runChannelAttachmentFetchPass()).worked ? 1 : 0;
+}
+
+function fetchingProviders(authority: ChannelPollingCompany["authority"]) {
+  return FETCHING_PROVIDERS.filter((provider) =>
+    isChannelProviderEnabled(authority, provider),
+  );
+}
+
+/**
+ * When each workspace next has an attachment to fetch: the claim's own
+ * conditions, with a held lease counted as becoming claimable when it expires.
+ * Answered from the partial `ma_fetch_due_idx`.
+ */
+export const attachmentDue = (schema: string, company: ChannelPollingCompany) =>
+  sql`SELECT min(GREATEST(attachment.next_fetch_at,
+      CASE WHEN attachment.fetch_lease_token IS NULL THEN '-infinity'::timestamptz
+        ELSE attachment.fetch_lease_expires_at END))
+    FROM ${tenantTable(schema, "message_attachments")} AS attachment
+    JOIN ${tenantTable(schema, "messages")} AS message ON message.id = attachment.message_id
+    JOIN ${tenantTable(schema, "channel_accounts")} AS account
+      ON account.id = message.channel_account_id
+    WHERE attachment.status = 'pending'
+      AND attachment.provider_attachment_id IS NOT NULL
+      AND account.archived_at IS NULL
+      AND account.provider = ANY(${providerArray(fetchingProviders(company.authority))})`;
+
+async function runChannelAttachmentFetchPass(): Promise<TickResult> {
+  // Workspaces without a fetching provider were skipped before any query;
+  // the rest are probed together and only those with a fetch due are visited.
+  const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
+    (company) =>
+      company.authority.writeAuthority === "neutral" &&
+      fetchingProviders(company.authority).length > 0,
+    attachmentDue,
+    new Date(),
+  );
   for (const company of companies) {
-    const authority = await getChannelSpineWorkspaceAuthority(company.id);
-    if (
-      authority.writeAuthority !== "neutral" ||
-      !isChannelProviderEnabled(authority, "telegram_bot")
-    ) {
+    // Isolated per workspace, as in the outbound poller: the
+    // loop walks workspaces in id order, so one that throws (a missing or
+    // half-built schema reported due by a failed probe) would otherwise starve
+    // every workspace after it on every tick, with nothing logged against them.
+    let claim: AttachmentClaim | null;
+    try {
+      // Read fresh: the candidate list is not an authorization gate.
+      const authority = await getChannelSpineWorkspaceAuthority(company.id);
+      if (authority.writeAuthority !== "neutral") continue;
+      const providers = FETCHING_PROVIDERS.filter((provider) =>
+        isChannelProviderEnabled(authority, provider),
+      );
+      if (providers.length === 0) continue;
+      const tenantDb = await getTenantConnection(company.id);
+      claim = await tenantDb.transaction().execute(async (trx) => {
+        const row = await trx
+          .selectFrom("message_attachments as attachment")
+          .innerJoin(
+            "messages as message",
+            "message.id",
+            "attachment.message_id",
+          )
+          .innerJoin(
+            "channel_accounts as account",
+            "account.id",
+            "message.channel_account_id",
+          )
+          .select([
+            "attachment.id",
+            "attachment.message_id",
+            "attachment.provider_attachment_id",
+            "attachment.file_name",
+            "attachment.content_type",
+            "attachment.fetch_attempts",
+            "account.id as channel_account_id",
+            "account.channel as channel",
+            "account.provider as provider",
+          ])
+          .where("attachment.status", "=", "pending")
+          .where("attachment.provider_attachment_id", "is not", null)
+          .where("attachment.next_fetch_at", "<=", new Date())
+          .where((eb) =>
+            eb.or([
+              eb("attachment.fetch_lease_token", "is", null),
+              eb("attachment.fetch_lease_expires_at", "<", new Date()),
+            ]),
+          )
+          .where("account.provider", "in", providers)
+          .where("account.archived_at", "is", null)
+          .orderBy("attachment.next_fetch_at")
+          .orderBy("attachment.created_at")
+          .forUpdate("attachment")
+          .skipLocked()
+          .executeTakeFirst();
+        if (!row?.provider_attachment_id) return null;
+        const leaseToken = crypto.randomUUID();
+        await trx
+          .updateTable("message_attachments")
+          .set({
+            fetch_attempts: sql`fetch_attempts + 1`,
+            fetch_lease_token: leaseToken,
+            fetch_lease_expires_at: new Date(Date.now() + LEASE_MS),
+            updated_at: new Date(),
+          })
+          .where("id", "=", row.id)
+          .execute();
+        return {
+          companyId: company.id,
+          attachmentId: row.id,
+          messageId: row.message_id,
+          channelAccountId: row.channel_account_id,
+          channel: row.channel,
+          provider: row.provider,
+          providerAttachmentId: row.provider_attachment_id,
+          fileName: row.file_name,
+          contentType: row.content_type,
+          attempts: row.fetch_attempts + 1,
+          leaseToken,
+        } satisfies AttachmentClaim;
+      });
+    } catch (error) {
+      logger.warn(
+        { err: formatError(error), companyId: company.id },
+        "Channel attachment fetch skipped a workspace",
+      );
       continue;
     }
-    const tenantDb = await getTenantConnection(company.id);
-    const claim = await tenantDb.transaction().execute(async (trx) => {
-      const row = await trx
-        .selectFrom("message_attachments as attachment")
-        .innerJoin("messages as message", "message.id", "attachment.message_id")
-        .innerJoin(
-          "channel_accounts as account",
-          "account.id",
-          "message.channel_account_id",
-        )
-        .select([
-          "attachment.id",
-          "attachment.message_id",
-          "attachment.provider_attachment_id",
-          "attachment.file_name",
-          "attachment.content_type",
-          "attachment.fetch_attempts",
-          "account.id as channel_account_id",
-        ])
-        .where("attachment.status", "=", "pending")
-        .where("attachment.provider_attachment_id", "is not", null)
-        .where("attachment.next_fetch_at", "<=", new Date())
-        .where((eb) =>
-          eb.or([
-            eb("attachment.fetch_lease_token", "is", null),
-            eb("attachment.fetch_lease_expires_at", "<", new Date()),
-          ]),
-        )
-        .where("account.provider", "=", "telegram_bot")
-        .where("account.archived_at", "is", null)
-        .orderBy("attachment.next_fetch_at")
-        .orderBy("attachment.created_at")
-        .forUpdate("attachment")
-        .skipLocked()
-        .executeTakeFirst();
-      if (!row?.provider_attachment_id) return null;
-      const leaseToken = crypto.randomUUID();
-      await trx
-        .updateTable("message_attachments")
-        .set({
-          fetch_attempts: sql`fetch_attempts + 1`,
-          fetch_lease_token: leaseToken,
-          fetch_lease_expires_at: new Date(Date.now() + LEASE_MS),
-          updated_at: new Date(),
-        })
-        .where("id", "=", row.id)
-        .execute();
-      return {
-        companyId: company.id,
-        attachmentId: row.id,
-        messageId: row.message_id,
-        channelAccountId: row.channel_account_id,
-        providerAttachmentId: row.provider_attachment_id,
-        fileName: row.file_name,
-        contentType: row.content_type,
-        attempts: row.fetch_attempts + 1,
-        leaseToken,
-      } satisfies AttachmentClaim;
-    });
     if (!claim) continue;
     await fetchClaim(claim);
-    return 1;
+    return { worked: true };
   }
-  return 0;
+  return { worked: false, nextDueMs: nextDueInMs };
 }
 
 async function fetchClaim(claim: AttachmentClaim): Promise<void> {
   const tenantDb = await getTenantConnection(claim.companyId);
   try {
-    const token = await readChannelCredential(
-      tenantDb,
-      claim.companyId,
-      claim.channelAccountId,
-      "telegram_bot_token",
-    );
-    if (!token) throw new Error("telegram_credential_unavailable");
-    const downloaded = await downloadTelegramFile(
-      token,
-      claim.providerAttachmentId,
-    );
+    const downloaded = await downloadAttachment(claim);
     const contentType = storedContentType(
       downloaded.contentType,
       claim.contentType,
@@ -132,9 +195,11 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
       downloaded.data,
       contentType,
       claim.companyId,
-      claim.fileName ?? undefined,
+      claim.fileName ?? downloaded.fileName ?? undefined,
     );
+    let queued = false;
     const stored = await tenantDb.transaction().execute(async (trx) => {
+      queued = false;
       const attachment = await trx
         .updateTable("message_attachments")
         .set({
@@ -174,15 +239,22 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
           VALUES (${claim.companyId}::uuid, ${message.channel_account_id}::uuid,
             ${message.conversation_id}::uuid, ${claim.messageId}::uuid, 'realtime', NULL)
           ON CONFLICT DO NOTHING`.execute(trx);
+        queued = true;
       }
       return true;
     });
     if (!stored) await deleteMedia(uploaded.key);
+    // After commit, and only when a delivery row was queued.
+    else if (queued) wakeChannelMessageDelivery("realtime");
   } catch (error) {
     const permanent =
-      error instanceof Error &&
-      (error.message.includes("exceeds the download limit") ||
-        error.message.includes("invalid file"));
+      // A gateway answers 410 for a file that can never be fetched and 413
+      // for one over the limit; neither improves with another attempt.
+      (error instanceof GatewayRequestError &&
+        (error.status === 410 || error.status === 413)) ||
+      (error instanceof Error &&
+        (error.message.includes("exceeds the download limit") ||
+          error.message.includes("invalid file")));
     await tenantDb
       .updateTable("message_attachments")
       .set({
@@ -213,22 +285,41 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
   }
 }
 
-async function poll(): Promise<void> {
-  if (running || stopping) return;
-  running = true;
-  let processed = 0;
-  try {
-    processed = await dispatchNextChannelAttachmentFetch();
-  } catch (error) {
+/** Fetch one attachment's bytes from the provider that holds them. */
+async function downloadAttachment(claim: AttachmentClaim): Promise<{
+  data: Uint8Array;
+  contentType?: string;
+  fileName?: string;
+}> {
+  if (claim.provider === "external_gateway") {
+    const gateway = channelGatewayFor(claim.channel);
+    if (!gateway) throw new Error("channel_gateway_not_configured");
+    return gateway.client.fetchAttachment(
+      claim.channelAccountId,
+      claim.companyId,
+      claim.providerAttachmentId,
+    );
+  }
+  const tenantDb = await getTenantConnection(claim.companyId);
+  const token = await readChannelCredential(
+    tenantDb,
+    claim.companyId,
+    claim.channelAccountId,
+    "telegram_bot_token",
+  );
+  if (!token) throw new Error("telegram_credential_unavailable");
+  return downloadTelegramFile(token, claim.providerAttachmentId);
+}
+
+const poller = registerChannelPoller(
+  CHANNEL_POLLERS.attachmentFetch,
+  new DispatchPoller(runChannelAttachmentFetchPass, (error) =>
     logger.warn(
       { err: formatError(error) },
       "Channel attachment polling failed",
-    );
-  } finally {
-    running = false;
-    if (!stopping) timer = setTimeout(poll, processed ? 25 : 1_000);
-  }
-}
+    ),
+  ),
+);
 
 /** Persist only inert media types. Provider-declared HTML/SVG/script types are ignored. */
 export function storedContentType(
@@ -262,13 +353,9 @@ export function storedContentType(
 }
 
 export function initializeChannelAttachmentFetch(): void {
-  stopping = false;
-  if (!timer && !running) timer = setTimeout(poll, 0);
+  poller.start();
 }
 
 export async function shutdownChannelAttachmentFetch(): Promise<void> {
-  stopping = true;
-  if (timer) clearTimeout(timer);
-  timer = null;
-  while (running) await new Promise((resolve) => setTimeout(resolve, 25));
+  await poller.stop();
 }

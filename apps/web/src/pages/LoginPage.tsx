@@ -11,6 +11,7 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { AuthPageShell } from "../components/auth/AuthPageShell";
+import { GoogleSignInButton } from "../components/auth/GoogleSignInButton";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { useAuth } from "../contexts/auth-context";
@@ -38,6 +39,8 @@ export function LoginPage() {
     getAuthRedirectFromState(location.state);
   const invitationToken = getInvitationTokenFromRedirect(redirectTo);
   const suggestedEmail = searchParams.get("email") ?? "";
+  const googleResult = searchParams.get("google");
+  const googleError = searchParams.get("googleError");
   const { login, isLoading, error, clearError, isAuthenticated } = useAuth();
   const {
     activeWorkspaceId,
@@ -65,6 +68,38 @@ export function LoginPage() {
     },
   });
   const currentEmail = watch("email");
+
+  // Returning from Google is a full page load: the API already set the refresh
+  // cookie, and AuthProvider restores the session from it on boot exactly as on
+  // any reload. The effect above then routes the user onward. Only record the
+  // analytics event here, once the session has actually been restored.
+  const googleTracked = React.useRef(false);
+  React.useEffect(() => {
+    if (!googleResult || googleTracked.current || !isAuthenticated) return;
+    googleTracked.current = true;
+    productAnalytics.track(googleResult === "signup" ? "sign_up" : "login", {
+      method: "google",
+    });
+  }, [googleResult, isAuthenticated]);
+
+  const googleErrorMessage = googleError
+    ? googleError === "cancelled"
+      ? t("auth.googleCancelled", "Google sign-in was cancelled.")
+      : googleError === "unverified"
+        ? t(
+            "auth.googleUnverified",
+            "Your Google account email is not verified. Verify it with Google or sign in with email.",
+          )
+        : googleError === "mismatch"
+          ? t(
+              "auth.googleMismatch",
+              "This email is already linked to a different Google account.",
+            )
+          : t(
+              "auth.googleFailed",
+              "Google sign-in did not complete. Please try again.",
+            )
+    : null;
 
   // Return users to the invitation (or other protected destination) after
   // login. An invitation can be accepted before the user has any company.
@@ -141,30 +176,45 @@ export function LoginPage() {
   return (
     <AuthPageShell variant="login">
       <div className="mx-auto w-full max-w-[30rem]">
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#0a7c43] dark:text-[#52df83]">
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-accent">
           {t("auth.welcomeBack", "Welcome back")}
         </p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-slate-950 text-balance sm:text-4xl dark:text-dark-text-primary">
+        <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-fg text-balance sm:text-4xl">
           {t("auth.loginTitle", "Sign in to your team inbox")}
         </h1>
-        <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-dark-text-secondary">
+        <p className="mt-3 text-sm leading-6 text-fg-muted">
           {t(
             "auth.loginSubtitle",
             "Continue managing conversations, assignments, and customer context with your team.",
           )}
         </p>
 
+        {googleErrorMessage && (
+          <div
+            role="alert"
+            className="mt-6 flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
+          >
+            <CircleAlert
+              aria-hidden="true"
+              className="mt-0.5 h-4 w-4 shrink-0"
+            />
+            <p>{googleErrorMessage}</p>
+          </div>
+        )}
+
+        <GoogleSignInButton redirect={redirectTo} />
+
         <form
           onSubmit={handleSubmit(onSubmit)}
           onChange={clearLoginFeedback}
-          className="mt-8 space-y-5 [&_input]:h-11 [&_input]:rounded-xl [&_input]:border-slate-300 [&_input]:bg-white [&_input]:px-3.5 dark:[&_input]:border-dark-border dark:[&_input]:bg-dark-tertiary"
+          className="mt-6 space-y-5 [&_input]:h-11 [&_input]:rounded-xl [&_input]:border-line-strong [&_input]:bg-raised [&_input]:px-3.5"
           aria-busy={isLoading}
           noValidate
         >
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-5 text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+              className="flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm leading-5 text-danger"
             >
               <CircleAlert
                 aria-hidden="true"
@@ -177,7 +227,7 @@ export function LoginPage() {
                     type="button"
                     onClick={resendVerificationEmail}
                     disabled={isResending || Boolean(resendMessage)}
-                    className="mt-2 inline-flex items-center gap-1.5 rounded-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isResending ? (
                       <LoaderCircle
@@ -196,7 +246,7 @@ export function LoginPage() {
                   </button>
                 )}
                 {resendMessage && (
-                  <p className="mt-2 font-medium text-emerald-700 dark:text-emerald-300">
+                  <p className="mt-2 font-medium text-accent">
                     {resendMessage}
                   </p>
                 )}
@@ -230,7 +280,7 @@ export function LoginPage() {
             <div className="mt-2 flex justify-end">
               <Link
                 to={buildAuthUrl("/forgot-password", redirectTo, currentEmail)}
-                className="rounded-sm text-sm font-semibold text-[#0a7c43] underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] focus-visible:ring-offset-2 dark:text-[#52df83] dark:focus-visible:ring-offset-dark-elevated"
+                className="rounded-sm text-sm font-semibold text-accent underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 {t("auth.forgotPasswordLink", "Forgot password?")}
               </Link>
@@ -240,7 +290,7 @@ export function LoginPage() {
           <Button
             type="submit"
             size="lg"
-            className="h-12 w-full rounded-xl bg-[#075e54] text-white shadow-lg shadow-[#075e54]/15 hover:bg-[#064b43] dark:bg-whatsapp-green-a11y-button dark:hover:bg-whatsapp-green-a11y-button/90"
+            className="h-12 w-full rounded-xl bg-primary text-on-primary shadow-lg hover:bg-primary-hover"
             disabled={isLoading}
           >
             {isLoading ? (
@@ -257,12 +307,12 @@ export function LoginPage() {
           </Button>
         </form>
 
-        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-dark-border dark:bg-dark-tertiary/50">
+        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-line bg-subtle/80 p-4">
           <ShieldCheck
             aria-hidden="true"
-            className="mt-0.5 h-5 w-5 shrink-0 text-[#0a7c43] dark:text-[#52df83]"
+            className="mt-0.5 h-5 w-5 shrink-0 text-accent"
           />
-          <p className="text-xs leading-5 text-slate-500 dark:text-dark-text-secondary">
+          <p className="text-xs leading-5 text-fg-muted">
             {t(
               "auth.loginPrivacyNote",
               "Your sign-in is protected, and workspace access stays private to approved team members.",
@@ -270,11 +320,11 @@ export function LoginPage() {
           </p>
         </div>
 
-        <p className="mt-6 text-center text-sm text-slate-600 dark:text-dark-text-secondary">
+        <p className="mt-6 text-center text-sm text-fg-muted">
           {t("auth.newToApp", "New to WATeamInbox?")}{" "}
           <Link
             to={buildAuthUrl("/register", redirectTo, currentEmail)}
-            className="rounded-sm font-semibold text-[#0a7c43] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] focus-visible:ring-offset-2 dark:text-[#52df83] dark:focus-visible:ring-offset-dark-elevated"
+            className="rounded-sm font-semibold text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
             {t("auth.createAccountLink", "Create an account")}
           </Link>

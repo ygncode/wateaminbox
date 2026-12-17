@@ -7,6 +7,7 @@ import { authRoutes } from "./auth/index.js";
 import { bulkJobRoutes } from "./bulk-jobs.js";
 import { catalogRoutes } from "./catalogs.js";
 import { channelAccountRoutes } from "./channel-accounts.js";
+import { channelGatewayRoutes } from "./channel-gateway.js";
 import { channelIngressRoutes } from "./channel-ingress.js";
 import { companyRoutes, invitationRoutes } from "./companies.js";
 import { contactRoutes } from "./contacts/index.js";
@@ -16,6 +17,7 @@ import { exportRoutes } from "./export.js";
 import { feedbackRoutes } from "./feedback.js";
 import { groupRoutes } from "./groups/index.js";
 import { healthRoutes } from "./health.js";
+import { inboxRoutes } from "./inbox/index.js";
 import { labelRoutes } from "./labels.js";
 import { mcpRoutes } from "./mcp/index.js";
 import { mediaRoutes } from "./media.js";
@@ -47,6 +49,8 @@ routes.route("/invitations", invitationRoutes);
 
 // WhatsApp compatibility and channel-neutral account routes
 routes.route("/whatsapp", whatsappRoutes);
+// Registered first: the more specific prefix must win over `/:id` below.
+routes.route("/channel-accounts/gateway", channelGatewayRoutes);
 routes.route("/channel-accounts", channelAccountRoutes);
 
 // Contact routes
@@ -60,6 +64,9 @@ routes.route("/bulk-jobs", bulkJobRoutes);
 
 // Conversation routes (alternative to /messages for RESTful access)
 routes.route("/conversations", conversationRoutes);
+
+// Unified inbox: every channel in one server-ordered, cursor-paged list
+routes.route("/inbox", inboxRoutes);
 
 // Tag routes
 routes.route("/tags", tagRoutes);

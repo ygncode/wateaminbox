@@ -18,6 +18,10 @@ import {
 } from "@wateaminbox/shared";
 import { Hono } from "hono";
 import {
+  applySuppression,
+  revokeSuppression,
+} from "../../channel-spine/application/contact-policy.js";
+import {
   getContactPhoneNumber,
   type RawContactFromDb,
   transformContacts,
@@ -30,7 +34,11 @@ import {
   listContactsQuerySchema,
   updateContactSchema,
 } from "../../lib/schemas/index.js";
-import { getAuthorizedAvatarUrlOrNull } from "../../lib/storage.js";
+import {
+  getAuthorizedAvatarUrlOrNull,
+  getAuthorizedMediaUrlOrNull,
+} from "../../lib/storage.js";
+import { resolveContactChannelAvatars } from "../../services/conversation-display-name.service.js";
 import { zValidator } from "../../lib/validator.js";
 import { authMiddleware } from "../../middleware/auth.js";
 import { getRouteContext } from "../../middleware/context.js";
@@ -300,10 +308,7 @@ contactRoutes.get("/:id", async (c) => {
     isBlocked: contact.is_blocked,
     isOnline: contact.is_online,
     lastSeen: contact.last_seen,
-    profilePictureUrl: await getAuthorizedAvatarUrlOrNull(
-      contact.profile_picture_url,
-      companyId,
-    ),
+    profilePictureUrl: await contactPictureUrl(tenantDb, companyId, contact),
     notesShared: contact.notes_shared,
     createdAt: contact.created_at,
     updatedAt: contact.updated_at,
@@ -478,6 +483,27 @@ contactRoutes.patch(
         ])
         .executeTakeFirst();
 
+      if (blockStatusChanged) {
+        // Dual-write the channel-neutral customer suppression (phase 1 of the
+        // contact-blocking plan). Nothing enforces it yet beyond what
+        // is_blocked already does; it exists so enforcement can switch over
+        // without a second backfill.
+        if (body.isBlocked) {
+          await applySuppression(trx, {
+            contactId,
+            scope: "block",
+            reason: "manual",
+            actorUserId: user.id,
+          });
+        } else {
+          await revokeSuppression(trx, {
+            contactId,
+            scope: "block",
+            actorUserId: user.id,
+          });
+        }
+      }
+
       if (blockStatusChanged && blockConnectionId && existingContact.jid) {
         await enqueueConnectionCommand(
           trx,
@@ -534,3 +560,25 @@ contactRoutes.patch(
     });
   },
 );
+
+/**
+ * A customer's picture: their own, or failing that the one they have on a
+ * channel they talk to this workspace on.
+ */
+async function contactPictureUrl(
+  tenantDb: Parameters<typeof resolveContactChannelAvatars>[0],
+  companyId: string,
+  contact: {
+    id: string;
+    is_group: boolean | null;
+    profile_picture_url: string | null;
+  },
+): Promise<string | null> {
+  if (!contact.profile_picture_url && !contact.is_group) {
+    const fallback = (
+      await resolveContactChannelAvatars(tenantDb, [contact.id])
+    ).get(contact.id);
+    if (fallback) return getAuthorizedMediaUrlOrNull(fallback, companyId);
+  }
+  return getAuthorizedAvatarUrlOrNull(contact.profile_picture_url, companyId);
+}

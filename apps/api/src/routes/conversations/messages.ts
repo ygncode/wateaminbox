@@ -1,3 +1,7 @@
+import {
+  wakeChannelMessageDelivery,
+  wakeChannelOutbound,
+} from "../../services/channel-poller.js";
 import { createHash } from "node:crypto";
 import {
   isChannel,
@@ -10,7 +14,9 @@ import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import { resolveAdapterCapabilities } from "../../channel-spine/application/adapter-registry.js";
 import { channelAdapterRegistry } from "../../channel-spine/registry.js";
+import { loadAlbumQuoteRows, pickAlbumQuote } from "../../lib/album-quotes.js";
 import { badRequest, conflict, notFound } from "../../lib/errors.js";
+import { hydrateGroupSenderAvatars } from "../../lib/group-sender-avatars.js";
 import {
   authorizeMessageMedia,
   buildOutboundMediaColumns,
@@ -25,6 +31,10 @@ import {
   buildSendMessageCommand,
   MEDIA_MESSAGE_TYPES,
 } from "../../lib/nats/index.js";
+import {
+  buildSnapshotQuote,
+  loadSnapshotSenders,
+} from "../../lib/quoted-snapshots.js";
 import { successData, successWithMessage } from "../../lib/response.js";
 import {
   listConversationMessagesQuerySchema,
@@ -56,6 +66,19 @@ import {
   enqueueCommand,
   enqueueSessionCommand,
 } from "../../services/command-outbox.service.js";
+import {
+  ensureActiveCaseWithin,
+  hasCaseHistory,
+  reopenAsNewCaseForConversation,
+} from "../../services/conversation-case.service.js";
+import {
+  ChannelGatewayError,
+  requestGatewayHistory,
+} from "../../services/channel-gateway.service.js";
+import {
+  hasLeftConversation,
+  isAwaitingAcceptance,
+} from "../../services/conversation-acceptance.service.js";
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
 import { resolveThreadProvenance } from "../../services/message-provenance.service.js";
@@ -240,15 +263,36 @@ messageRoutes.get(
             .filter((id): id is string => Boolean(id)),
         ),
       ];
-      const quoted =
-        connectionIds.length > 0
+      // A channel message belongs to a channel account, not a WhatsApp
+      // connection. Its quote is looked up within that account: provider
+      // message ids are only unique there.
+      const channelAccountIds = [
+        ...new Set(
+          messages
+            .filter((message) => !message.whatsapp_connection_id)
+            .map((message) => message.channel_account_id)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const quoted = [
+        ...(connectionIds.length > 0
           ? await tenantDb
               .selectFrom("messages")
               .selectAll()
               .where("message_id", "in", quotedIds)
               .where("whatsapp_connection_id", "in", connectionIds)
               .execute()
-          : [];
+          : []),
+        ...(channelAccountIds.length > 0
+          ? await tenantDb
+              .selectFrom("messages")
+              .selectAll()
+              .where("message_id", "in", quotedIds)
+              .where("whatsapp_connection_id", "is", null)
+              .where("channel_account_id", "in", channelAccountIds)
+              .execute()
+          : []),
+      ];
 
       const quotedUserNames = await getUserNames(
         quoted
@@ -265,6 +309,39 @@ messageRoutes.get(
             buildQuotedMessageData(q as MessageDbRow, userNames),
           ]),
       );
+
+      // A reply to a photo album quotes the album's parent id, which is never
+      // stored as a row; resolve it to the album's first item instead.
+      const albumRows = await loadAlbumQuoteRows(
+        tenantDb,
+        messages as MessageDbRow[],
+        new Set(quotedMessagesMap.keys()),
+      );
+      for (const message of messages as MessageDbRow[]) {
+        const key = message.quoted_message_id;
+        if (!key || quotedMessagesMap.has(key)) continue;
+        const album = pickAlbumQuote(albumRows, message);
+        if (album) {
+          quotedMessagesMap.set(key, buildQuotedMessageData(album, userNames));
+        }
+      }
+
+      // Last resort: WhatsApp's own copy of the quote, carried on the reply.
+      const snapshotReplies = (messages as MessageDbRow[]).filter(
+        (message) =>
+          message.quoted_message_id &&
+          !quotedMessagesMap.has(message.quoted_message_id),
+      );
+      const snapshotSenders = await loadSnapshotSenders(
+        tenantDb,
+        snapshotReplies,
+      );
+      for (const message of snapshotReplies) {
+        const snapshot = buildSnapshotQuote(message, snapshotSenders);
+        if (snapshot && message.quoted_message_id) {
+          quotedMessagesMap.set(message.quoted_message_id, snapshot);
+        }
+      }
     }
 
     // Channel-neutral replies reference the quoted row by its own id, not by
@@ -309,7 +386,7 @@ messageRoutes.get(
 
     // Map to frontend format using shared formatter
     const authorizedMessages = await authorizeMessageMedia(
-      messages as MessageDbRow[],
+      await hydrateGroupSenderAvatars(tenantDb, messages as MessageDbRow[]),
       companyId,
     );
     // Which thread each message arrived on. One query for the page: a merged
@@ -344,8 +421,33 @@ messageRoutes.get(
  * the primary WhatsApp device after local database pages are exhausted.
  */
 messageRoutes.post("/:id/history", async (c) => {
-  const { tenantDb, companyId } = getRouteContext(c);
+  const { tenantDb, companyId, user } = getRouteContext(c);
   const contactId = c.req.param("id");
+  // A thread on a channel gateway asks the gateway. Anything else is a
+  // WhatsApp contact and asks the primary phone, below.
+  try {
+    // A workspace still on the legacy path has no channel conversations to
+    // look in.
+    const queued = (await getChannelSpineWorkspaceAuthority(companyId))
+      .neutralReadsEnabled
+      ? await requestGatewayHistory(
+          { tenantDb, companyId, userId: user.id },
+          contactId,
+        )
+      : null;
+    if (queued) {
+      return successData(
+        c,
+        { ...queued, remoteHistoryStatus: "requesting" as const },
+        202,
+      );
+    }
+  } catch (error) {
+    if (error instanceof ChannelGatewayError) {
+      return c.json({ error: error.message }, error.status);
+    }
+    throw error;
+  }
   const now = toDbDate();
   const staleRequestBefore = new Date(
     now.getTime() - REMOTE_HISTORY_RESPONSE_TIMEOUT_MS,
@@ -496,6 +598,7 @@ messageRoutes.post(
       )
       .select([
         "conversation.id",
+        "conversation.kind",
         "conversation.channel_account_id",
         "conversation.legacy_contact_id",
         "conversation.external_thread_id",
@@ -517,7 +620,16 @@ messageRoutes.post(
       if (
         !isChannel(neutralConversation.channel) ||
         !isChannelProvider(neutralConversation.provider) ||
-        !["telegram_bot", "whatsapp_linked_device"].includes(
+        ![
+          "telegram_bot",
+          "whatsapp_linked_device",
+          "external_gateway",
+        ].includes(neutralConversation.provider) ||
+        // A gateway account outlives the configuration that served it. With
+        // no adapter registered for its channel there is nothing to send
+        // through, and saying so now beats an intent that can never leave.
+        !channelAdapterRegistry.has(
+          neutralConversation.channel,
           neutralConversation.provider,
         )
       ) {
@@ -528,6 +640,28 @@ messageRoutes.post(
       }
       if (!(await isChannelSpineTenantReady(tenantDb, companyId))) {
         return c.json({ error: "Channel storage indexes are not ready" }, 503);
+      }
+      // Refused before anything is stored or queued. On a network that
+      // requires acceptance first, a message to someone who has not accepted
+      // is not merely undelivered: it can cost the workspace its account.
+      if (await isAwaitingAcceptance(tenantDb, neutralConversation.id)) {
+        return c.json(
+          {
+            error:
+              "This person has not accepted yet. You can write once they do.",
+            code: "RECIPIENT_PENDING",
+          },
+          409,
+        );
+      }
+      if (await hasLeftConversation(tenantDb, neutralConversation.id)) {
+        return c.json(
+          {
+            error: "This account is no longer in this conversation.",
+            code: "CONVERSATION_LEFT",
+          },
+          409,
+        );
       }
       // The legacy path refuses a send to an inactive connection outright. The
       // neutral path would instead accept it and retry the intent every
@@ -658,8 +792,44 @@ messageRoutes.post(
       }
       const messageId = crypto.randomUUID();
       let neutralAutoAssigned = false;
+      // A conversation that came in with imported history has no case: the
+      // import opens none, because a case for messages from three weeks ago
+      // starts an SLA clock that is already breached. The lifecycle has to
+      // start somewhere, so the first reply starts it - only when the
+      // conversation has never had a case at all. A thread whose last case
+      // was resolved still refuses the send: reopening is an explicit,
+      // audited action.
+      //
+      // A group has no customer row, so its cases are keyed by the
+      // conversation and opened through the conversation's own path.
+      if (
+        !neutralConversation.legacy_contact_id &&
+        !(await hasCaseHistory(tenantDb, neutralConversation.id))
+      ) {
+        await reopenAsNewCaseForConversation(
+          tenantDb,
+          {
+            id: neutralConversation.id,
+            isGroup: neutralConversation.kind !== "direct",
+          },
+          { companyId, openedBy: user.id, expectedMode: "open" },
+        );
+      }
       await tenantDb.transaction().execute(async (trx) => {
         await reserveMediaReferences(trx, companyId, [storedMediaReference]);
+        if (
+          neutralConversation.legacy_contact_id &&
+          !(await hasCaseHistory(trx, neutralConversation.legacy_contact_id))
+        ) {
+          await ensureActiveCaseWithin(
+            trx,
+            {
+              id: neutralConversation.legacy_contact_id,
+              isGroup: neutralConversation.kind !== "direct",
+            },
+            { companyId, openedBy: user.id, reason: "" },
+          );
+        }
         const access = await requireConversationSendAccess(
           trx,
           neutralConversation.id,
@@ -746,6 +916,9 @@ messageRoutes.post(
           })
           .execute();
       });
+      // Committed: dispatch now instead of on the pollers' next idle tick.
+      wakeChannelOutbound();
+      wakeChannelMessageDelivery("realtime");
       // Sending claims an unassigned conversation. Without telling the rest of
       // the team, their chat lists kept showing it unassigned until a reload,
       // which is how two people end up answering the same customer.

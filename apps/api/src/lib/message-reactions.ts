@@ -1,3 +1,4 @@
+import { db } from "@wateaminbox/database";
 import { type Kysely, sql } from "kysely";
 import type { TenantDatabase } from "../services/tenant.service.js";
 import type { MessageDbRow, ReactionData } from "./message-formatters.js";
@@ -5,6 +6,11 @@ import type { MessageDbRow, ReactionData } from "./message-formatters.js";
 type ReactionMessage = Pick<MessageDbRow, "id" | "whatsapp_connection_id"> & {
   contact_id: string | null;
 };
+
+/** How a reaction made by a workspace user in the inbox names its reactor. */
+const WORKSPACE_USER_PREFIX = "user:";
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface ReactorIdentity {
   name: string | null;
@@ -46,7 +52,14 @@ export async function loadMessageReactions(
 
   const reactions = await tenantDb
     .selectFrom("message_reactions")
-    .select(["message_id", "emoji", "reactor_jid", "created_at"])
+    .select([
+      "message_id",
+      "emoji",
+      "reactor_jid",
+      "created_at",
+      "reactor_endpoint_id",
+      "channel_account_id",
+    ])
     .where(
       "message_id",
       "in",
@@ -282,6 +295,69 @@ export async function loadMessageReactions(
     messages.map((message) => [message.id, message]),
   );
 
+  // Reactions on channel accounts name their reactor by endpoint, not by a
+  // WhatsApp JID, so none of the lookups above know them. Without these the
+  // list showed the provider's raw account ID where a person's name belongs.
+  const endpointIds = [
+    ...new Set(
+      reactions
+        .map((reaction) => reaction.reactor_endpoint_id)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  const endpointNames = new Map(
+    endpointIds.length > 0
+      ? (
+          await tenantDb
+            .selectFrom("contact_endpoints")
+            .select(["id", "display_name", "address_display", "avatar_url"])
+            .where("id", "in", endpointIds)
+            .execute()
+        ).map((endpoint) => [endpoint.id, endpoint] as const)
+      : [],
+  );
+  // The account's own identity on its network: a reaction it made there (on
+  // the owner's phone, say) is the workspace's own.
+  const accountIds = [
+    ...new Set(
+      reactions
+        .map((reaction) => reaction.channel_account_id)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  const accountExternalIds = new Map(
+    accountIds.length > 0
+      ? (
+          await tenantDb
+            .selectFrom("channel_accounts")
+            .select(["id", "external_account_id"])
+            .where("id", "in", accountIds)
+            .execute()
+        ).map((account) => [account.id, account.external_account_id] as const)
+      : [],
+  );
+  // A reaction made in the inbox is stored under the workspace user.
+  const userIds = [
+    ...new Set(
+      reactions
+        .map((reaction) => reaction.reactor_jid)
+        .filter((jid) => jid.startsWith(WORKSPACE_USER_PREFIX))
+        .map((jid) => jid.slice(WORKSPACE_USER_PREFIX.length))
+        .filter((id) => UUID_PATTERN.test(id)),
+    ),
+  ];
+  const userNames = new Map(
+    userIds.length > 0
+      ? (
+          await db
+            .selectFrom("users")
+            .select(["id", "name"])
+            .where("id", "in", userIds)
+            .execute()
+        ).map((user) => [user.id, user.name] as const)
+      : [],
+  );
+
   for (const reaction of reactions) {
     const message = messagesById.get(reaction.message_id);
     const ownJid = message?.whatsapp_connection_id
@@ -302,14 +378,33 @@ export async function loadMessageReactions(
         ),
       );
     const existing = reactionsMap.get(reaction.message_id) || [];
+    const endpoint = reaction.reactor_endpoint_id
+      ? endpointNames.get(reaction.reactor_endpoint_id)
+      : undefined;
+    const isWorkspaceUser = reaction.reactor_jid.startsWith(
+      WORKSPACE_USER_PREFIX,
+    );
+    const workspaceUserName = isWorkspaceUser
+      ? userNames.get(reaction.reactor_jid.slice(WORKSPACE_USER_PREFIX.length))
+      : undefined;
 
     existing.push({
       emoji: reaction.emoji,
       reactorJid: reaction.reactor_jid,
       reactorPhoneNumber: formatCanonicalJid(canonicalReactorJid),
-      reactorName: identity?.name || null,
-      reactorAvatarUrl: identity?.avatarUrl || null,
-      isOwn: ownJid === canonicalReactorJid,
+      reactorName:
+        identity?.name ||
+        endpoint?.display_name ||
+        endpoint?.address_display ||
+        workspaceUserName ||
+        null,
+      reactorAvatarUrl: identity?.avatarUrl || endpoint?.avatar_url || null,
+      isOwn:
+        ownJid === canonicalReactorJid ||
+        isWorkspaceUser ||
+        (reaction.channel_account_id !== null &&
+          accountExternalIds.get(reaction.channel_account_id) ===
+            reaction.reactor_jid),
       createdAt: reaction.created_at,
     });
     reactionsMap.set(reaction.message_id, existing);

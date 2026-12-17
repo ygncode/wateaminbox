@@ -114,6 +114,16 @@ export const env = {
     3600,
   ),
 
+  // Optional "Sign in with Google". Enabled only when both are set; the
+  // OAuth client's authorized redirect URI must be
+  // `${APP_URL}/api/auth/google/callback`.
+  GOOGLE_CLIENT_ID: getEnv("GOOGLE_CLIENT_ID", "").trim(),
+  GOOGLE_CLIENT_SECRET: getEnv("GOOGLE_CLIENT_SECRET", "").trim(),
+  // Only needed when the API is not served under APP_URL/api (local
+  // development runs it on its own port), e.g.
+  // http://localhost:4445/api/auth/google/callback
+  GOOGLE_REDIRECT_URI: getEnv("GOOGLE_REDIRECT_URI", "").trim(),
+
   // Email. Only the selected provider's credentials are required, so a
   // deployment on one provider never has to invent values for the other.
   MAIL_DRIVER: getEnv("MAIL_DRIVER", isProduction ? "resend" : "log"),
@@ -150,6 +160,15 @@ export const env = {
   // local development means a tunnel; `APP_URL` stays pointed at the app so
   // email, OAuth consent, and invite links keep working.
   CHANNEL_INGRESS_PUBLIC_URL: getEnv("CHANNEL_INGRESS_PUBLIC_URL", ""),
+  // Channel gateways this deployment talks to, as comma-separated
+  // `channel=baseUrl` pairs (for example `line=http://line-gateway:8790`).
+  // Empty means none. See docs/channel-gateway-protocol.md.
+  CHANNEL_GATEWAYS: getEnv("CHANNEL_GATEWAYS", ""),
+  // Shared secret that signs requests to every configured gateway.
+  CHANNEL_GATEWAY_SECRET: getEnv("CHANNEL_GATEWAY_SECRET", ""),
+  // Where a gateway reaches this API to deliver events. A gateway usually
+  // sits on the private network, so this is rarely the public URL.
+  CHANNEL_GATEWAY_INGRESS_URL: getEnv("CHANNEL_GATEWAY_INGRESS_URL", ""),
   CHANNEL_CREDENTIAL_ENCRYPTION_KEYS: getEnv(
     "CHANNEL_CREDENTIAL_ENCRYPTION_KEYS",
     "",
@@ -240,6 +259,22 @@ export const env = {
 
   // Database pooling
   TENANT_DB_POOL_MAX: getEnvSafePositiveInteger("TENANT_DB_POOL_MAX", 20, 50),
+  // Connection recycling for the public and tenant pools. A fresh PostgreSQL
+  // backend rebuilds its catalog caches for every tenant table it touches, so
+  // idle connections are kept for 5 minutes (node-postgres defaults to 10 s)
+  // and every connection is retired after at most an hour. Idle timeout 0
+  // keeps idle connections open; lifetime 0 removes the cap. The public pool
+  // in @wateaminbox/database reads the same variables with the same bounds.
+  DB_POOL_IDLE_TIMEOUT_MS: getEnvSafeNonNegativeInteger(
+    "DB_POOL_IDLE_TIMEOUT_MS",
+    300_000,
+    3_600_000,
+  ),
+  DB_POOL_MAX_LIFETIME_SECONDS: getEnvSafeNonNegativeInteger(
+    "DB_POOL_MAX_LIFETIME_SECONDS",
+    3_600,
+    86_400,
+  ),
 
   // Realtime fan-out. Workspace membership is cached between conversation
   // events and invalidated on every company_members write, so a revocation
@@ -630,6 +665,16 @@ export function validateProductionEnv(config: Env = env): void {
   validateTrustedProxies(config);
 
   validateMailCredentials(config);
+  if (
+    Boolean(config.GOOGLE_CLIENT_ID) !== Boolean(config.GOOGLE_CLIENT_SECRET)
+  ) {
+    throw new Error(
+      "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be set to enable Google sign-in, or both omitted",
+    );
+  }
+  if (config.GOOGLE_CLIENT_SECRET) {
+    assertCredentialIsSafe("GOOGLE_CLIENT_SECRET", config.GOOGLE_CLIENT_SECRET);
+  }
   const fromAddress = config.EMAIL_FROM.trim().match(
     /(?:^|<)([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>?$/,
   )?.[1];
@@ -727,6 +772,16 @@ export function validateProductionEnv(config: Env = env): void {
     throw new Error(
       "API database pool limits must be integers between 1 and 50",
     );
+  }
+  if (
+    !Number.isSafeInteger(config.DB_POOL_IDLE_TIMEOUT_MS) ||
+    config.DB_POOL_IDLE_TIMEOUT_MS < 0 ||
+    config.DB_POOL_IDLE_TIMEOUT_MS > 3_600_000 ||
+    !Number.isSafeInteger(config.DB_POOL_MAX_LIFETIME_SECONDS) ||
+    config.DB_POOL_MAX_LIFETIME_SECONDS < 0 ||
+    config.DB_POOL_MAX_LIFETIME_SECONDS > 86_400
+  ) {
+    throw new Error("API database pool recycling settings are out of bounds");
   }
   if (
     !Number.isSafeInteger(config.RATE_LIMIT_MEMORY_MAX_ITEMS) ||
