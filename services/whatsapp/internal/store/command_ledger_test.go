@@ -127,3 +127,27 @@ func TestPruneSeparatesTheTwoRetentionClassesInSQL(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// The JSON command result is bound as text, never []byte. With
+// binary_parameters=yes (required behind a transaction pooler) lib/pq sends
+// []byte in binary format, which PostgreSQL rejects for jsonb ("unsupported
+// jsonb version number"). Text keeps both the direct and the pooled route
+// working for jsonb and json columns alike.
+func TestCommandLedgerBindsJSONResultsAsText(t *testing.T) {
+	container, mock := ledgerContainer(t)
+	intent := []byte(`{"in_flight":true}`)
+	result := []byte(`{"ok":true}`)
+	mock.ExpectExec("INSERT INTO processed_commands").
+		WithArgs(container.connectionID, "cmd-1", "text", string(intent)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO processed_commands").
+		WithArgs(container.connectionID, "cmd-1", "text", string(result)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if _, err := container.BeginSendCommand(context.Background(), "cmd-1", "text", intent); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := container.SaveProcessedCommand(context.Background(), "cmd-1", "text", result); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+}
