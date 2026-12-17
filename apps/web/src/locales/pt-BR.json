@@ -176,6 +176,7 @@
       "contact": "Contato"
     },
     "mediaNotDownloaded": "Mídia ainda não baixada",
+    "mediaUnavailableOnWhatsApp": "Não está mais disponível no WhatsApp",
     "downloadingMedia": "Baixando…",
     "downloadFailed": "Falha no download",
     "retryDownload": "Tentar novamente",

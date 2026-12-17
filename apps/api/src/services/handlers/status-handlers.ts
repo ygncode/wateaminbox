@@ -3,7 +3,12 @@
  */
 
 import { toDbDate } from "@wateaminbox/shared";
-import { sql } from "kysely";
+import type { TenantDatabase } from "@wateaminbox/database";
+import { sql, type Transaction } from "kysely";
+import {
+  journalLinkedDeviceDownloadMirrorFailure,
+  mirrorLinkedDeviceDownloadResult,
+} from "../../channel-spine/providers/whatsapp-linked-device/shadow.js";
 import { formatError } from "../../lib/logger.js";
 import type {
   DownloadResponseEvent,
@@ -17,6 +22,32 @@ import { broadcastToContactViewers } from "../message-broadcast.service.js";
 import { getTenantConnection } from "../tenant.service.js";
 import { lockActiveConnectionForEvent } from "./connection-event-guard.js";
 import { handlerLogger as logger } from "./types.js";
+
+/**
+ * Mirror a settled download onto the neutral attachment row. Best-effort: the
+ * legacy row stays authoritative, so the legacy settlement still commits when
+ * the mirror fails. The failure is journalled like every other shadow-write
+ * failure, so the reconciler re-mirrors the message from its settled legacy
+ * row instead of leaving the attachment stale (the unmirrored-message sweep
+ * never revisits it: the message already has a conversation).
+ */
+async function mirrorDownloadResult(
+  trx: Transaction<TenantDatabase>,
+  companyId: string,
+  messageId: string,
+  result: Parameters<typeof mirrorLinkedDeviceDownloadResult>[2],
+): Promise<void> {
+  if (await mirrorLinkedDeviceDownloadResult(trx, messageId, result)) return;
+  const journalled = await journalLinkedDeviceDownloadMirrorFailure(
+    trx,
+    companyId,
+    messageId,
+  );
+  logger.warn(
+    { companyId, messageId, journalled },
+    "Failed to mirror a media download result onto the attachment row",
+  );
+}
 
 /**
  * Handles WhatsApp status updates
@@ -296,7 +327,7 @@ export async function handleDownloadResponseEvent(
           if (!(await lockActiveConnectionForEvent(trx, connectionId))) {
             return undefined;
           }
-          return trx
+          const settled = await trx
             .updateTable("messages")
             .set({
               media_url: payload.mediaUrl,
@@ -315,6 +346,16 @@ export async function handleDownloadResponseEvent(
             )
             .returning(["id", "contact_id"])
             .executeTakeFirst();
+          // Same transaction as the legacy settlement, so the neutral copy
+          // never claims media the legacy row does not have (or vice versa).
+          if (settled) {
+            await mirrorDownloadResult(trx, companyId, settled.id, {
+              success: true,
+              storageUri: payload.mediaUrl!,
+              byteSize: payload.mediaSize,
+            });
+          }
+          return settled;
         });
 
       if (!updatedMessage) {
@@ -389,7 +430,7 @@ export async function handleDownloadResponseEvent(
         if (!(await lockActiveConnectionForEvent(trx, connectionId))) {
           return undefined;
         }
-        return trx
+        const failed = await trx
           .updateTable("messages")
           .set({
             media_download_status: "failed",
@@ -405,6 +446,12 @@ export async function handleDownloadResponseEvent(
           )
           .returning(["id", "contact_id"])
           .executeTakeFirst();
+        if (failed) {
+          await mirrorDownloadResult(trx, companyId, failed.id, {
+            success: false,
+          });
+        }
+        return failed;
       });
 
       if (settled) {

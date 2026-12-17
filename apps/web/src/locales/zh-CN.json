@@ -176,6 +176,7 @@
       "contact": "联系人"
     },
     "mediaNotDownloaded": "媒体尚未下载",
+    "mediaUnavailableOnWhatsApp": "WhatsApp 上已不再提供",
     "downloadingMedia": "下载中…",
     "downloadFailed": "下载失败",
     "retryDownload": "重试",

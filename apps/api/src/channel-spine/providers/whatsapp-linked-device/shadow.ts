@@ -489,6 +489,16 @@ export async function shadowLinkedDeviceMessage(
       message.id,
       "0",
     );
+    // What the mirror row would have been before deferred media got its own
+    // state. Still used for a row that carries a provider attachment id, so a
+    // fetch-queue row keeps exactly its previous behaviour.
+    const queueStatus =
+      message.media_download_status === "failed"
+        ? "failed"
+        : message.media_url
+          ? "available"
+          : "pending";
+    const mirrored = linkedDeviceAttachmentState(message);
     await trx
       .insertInto("message_attachments")
       .values({
@@ -501,28 +511,58 @@ export async function shadowLinkedDeviceMessage(
         byte_size:
           message.media_size === null ? null : String(message.media_size),
         storage_uri: message.media_url,
-        status:
-          message.media_download_status === "failed"
-            ? "failed"
-            : message.media_url
-              ? "available"
-              : "pending",
-        error_code: message.media_download_error,
+        status: mirrored.status,
+        error_code: mirrored.errorCode,
         provider_metadata: {},
       })
       .onConflict((conflict) =>
         conflict.columns(["message_id", "ordinal"]).doUpdateSet({
-          content_type: message.media_mime_type,
-          byte_size:
-            message.media_size === null ? null : String(message.media_size),
-          storage_uri: message.media_url,
-          status:
-            message.media_download_status === "failed"
-              ? "failed"
-              : message.media_url
-                ? "available"
-                : "pending",
-          error_code: message.media_download_error,
+          // A re-upsert (history re-import, reconciler sweep) never takes an
+          // `available` row back: once a download stored the object, a later
+          // copy of the legacy row without a URL must not hide it again -
+          // nor blank the size and type the download recorded with it.
+          content_type: sql<string | null>`CASE
+            WHEN message_attachments.provider_attachment_id IS NULL
+              AND message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN COALESCE(${message.media_mime_type}::text, message_attachments.content_type)
+            ELSE ${message.media_mime_type}::text
+          END`,
+          byte_size: sql<string | null>`CASE
+            WHEN message_attachments.provider_attachment_id IS NULL
+              AND message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN COALESCE(${
+                message.media_size === null ? null : String(message.media_size)
+              }::bigint, message_attachments.byte_size)
+            ELSE ${
+              message.media_size === null ? null : String(message.media_size)
+            }::bigint
+          END`,
+          storage_uri: sql<string | null>`CASE
+            WHEN message_attachments.provider_attachment_id IS NOT NULL
+              THEN ${message.media_url}::text
+            WHEN message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN message_attachments.storage_uri
+            ELSE ${message.media_url}::text
+          END`,
+          status: sql<"pending" | "available" | "failed" | "deleted">`CASE
+            WHEN message_attachments.provider_attachment_id IS NOT NULL
+              THEN ${queueStatus}::text
+            WHEN message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN message_attachments.status
+            ELSE ${mirrored.status}::text
+          END`,
+          error_code: sql<string | null>`CASE
+            WHEN message_attachments.provider_attachment_id IS NOT NULL
+              THEN ${message.media_download_error}::text
+            WHEN message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN message_attachments.error_code
+            ELSE ${mirrored.errorCode}::text
+          END`,
           updated_at: new Date(),
         }),
       )
@@ -557,6 +597,158 @@ export async function shadowLinkedDeviceMessage(
   }
 
   return result;
+}
+
+/**
+ * Error code of a linked-device attachment whose media WhatsApp only offered
+ * as a deferred reference (history sync) and that was never downloaded.
+ *
+ * Nothing queues such a row: the attachment fetcher claims only rows with a
+ * provider attachment id, and WhatsApp media is fetched on demand through
+ * `POST /media/download/:id`. Recording it as `pending` therefore showed a
+ * backlog that nothing would ever process. A successful on-demand download
+ * still upgrades the row to `available` (see `mirrorLinkedDeviceDownloadResult`).
+ */
+export const HISTORY_MEDIA_NOT_FETCHED = "history_media_not_fetched";
+
+/** Error code recorded on the mirror when an on-demand download fails. */
+export const LINKED_DEVICE_DOWNLOAD_FAILED = "media_download_failed";
+
+/**
+ * Mirror state of the single attachment of a legacy linked-device message.
+ * Never `pending`: a linked-device attachment has no provider id, so no queue
+ * would ever pick a pending row up.
+ */
+export function linkedDeviceAttachmentState(message: {
+  media_url: string | null;
+  media_download_status: string | null;
+  media_download_error: string | null;
+}): {
+  status: "available" | "failed";
+  errorCode: string | null;
+} {
+  if (message.media_download_status === "failed") {
+    // A stable code rather than the worker's free-text error, which stays on
+    // the legacy row.
+    return { status: "failed", errorCode: LINKED_DEVICE_DOWNLOAD_FAILED };
+  }
+  if (message.media_url) return { status: "available", errorCode: null };
+  return { status: "failed", errorCode: HISTORY_MEDIA_NOT_FETCHED };
+}
+
+/**
+ * Carry the result of an on-demand WhatsApp media download over to the
+ * channel-neutral attachment row, which the legacy download handler used to
+ * leave untouched. Runs inside the caller's transaction, after the legacy row
+ * was settled; only an existing mirror row is updated (a message that has none
+ * yet is mirrored later from the settled legacy row, which already carries the
+ * result).
+ *
+ * A failure never takes an `available` row back. A row with a provider
+ * attachment id belongs to the fetch queue and is left alone.
+ *
+ * Best-effort like every shadow write: it runs under a savepoint, and on error
+ * it rolls back only its own statement and returns `false`, so the legacy
+ * settlement still commits.
+ */
+export async function mirrorLinkedDeviceDownloadResult(
+  trx: Transaction<TenantDatabase>,
+  messageId: string,
+  result:
+    | { success: true; storageUri: string; byteSize?: number | null }
+    | { success: false },
+): Promise<boolean> {
+  const savepointName = sql.id(
+    `linked_device_download_mirror_${nextSavepointSuffix()}`,
+  );
+  await sql`SAVEPOINT ${savepointName}`.execute(trx);
+  try {
+    if (result.success) {
+      await trx
+        .updateTable("message_attachments")
+        .set({
+          status: "available",
+          storage_uri: result.storageUri,
+          error_code: null,
+          ...(result.byteSize ? { byte_size: String(result.byteSize) } : {}),
+          updated_at: new Date(),
+        })
+        .where("message_id", "=", messageId)
+        .where("ordinal", "=", 0)
+        .where("provider_attachment_id", "is", null)
+        .execute();
+    } else {
+      await trx
+        .updateTable("message_attachments")
+        .set({
+          status: "failed",
+          error_code: LINKED_DEVICE_DOWNLOAD_FAILED,
+          updated_at: new Date(),
+        })
+        .where("message_id", "=", messageId)
+        .where("ordinal", "=", 0)
+        .where("provider_attachment_id", "is", null)
+        .where("status", "!=", "available")
+        .execute();
+    }
+    await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    return true;
+  } catch {
+    try {
+      await sql`ROLLBACK TO SAVEPOINT ${savepointName}`.execute(trx);
+      await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    } catch {
+      // The transaction itself is unusable; report the failure and let the
+      // caller's commit surface it rather than throwing from a best-effort
+      // mirror.
+    }
+    return false;
+  }
+}
+
+/** Journal error code of an on-demand download the mirror could not record. */
+export const DOWNLOAD_MIRROR_FAILED = "download_mirror_failed";
+
+/**
+ * Record a mirror that could not carry a download result over, so the
+ * reconciler re-mirrors the message from its settled legacy row (which holds
+ * the result). Same readiness gate and journal as every other linked-device
+ * shadow write; best-effort under its own savepoint, so even a journal failure
+ * leaves the legacy settlement committable. Returns whether it was journalled.
+ */
+export async function journalLinkedDeviceDownloadMirrorFailure(
+  trx: Transaction<TenantDatabase>,
+  companyId: string,
+  messageId: string,
+): Promise<boolean> {
+  if (!(await isChannelSpineTenantReady(trx, companyId))) return false;
+  const savepointName = sql.id(
+    `linked_device_download_journal_${nextSavepointSuffix()}`,
+  );
+  try {
+    await sql`SAVEPOINT ${savepointName}`.execute(trx);
+  } catch {
+    return false;
+  }
+  try {
+    await journalLinkedDeviceShadowFailure(
+      trx,
+      "message",
+      "messages",
+      messageId,
+      DOWNLOAD_MIRROR_FAILED,
+    );
+    await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    return true;
+  } catch {
+    try {
+      await sql`ROLLBACK TO SAVEPOINT ${savepointName}`.execute(trx);
+      await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    } catch {
+      // Transaction unusable; nothing more to do here.
+    }
+    return false;
+  }
 }
 
 export async function shadowLinkedDeviceWorkflow(
@@ -612,6 +804,11 @@ export async function shadowLinkedDeviceWorkflow(
  */
 let shadowSavepointCounter = 0;
 
+function nextSavepointSuffix(): number {
+  shadowSavepointCounter = (shadowSavepointCounter + 1) % 1_000_000;
+  return shadowSavepointCounter;
+}
+
 export async function shadowLinkedDeviceLegacyMutation(
   trx: Transaction<TenantDatabase>,
   companyId: string,
@@ -622,10 +819,7 @@ export async function shadowLinkedDeviceLegacyMutation(
   let errorCode: string | null = null;
   // Unique per call so a caller that shadows twice in one transaction cannot
   // release an outer savepoint of the same name.
-  shadowSavepointCounter = (shadowSavepointCounter + 1) % 1_000_000;
-  const savepointName = sql.id(
-    `channel_spine_shadow_${shadowSavepointCounter}`,
-  );
+  const savepointName = sql.id(`channel_spine_shadow_${nextSavepointSuffix()}`);
   await sql`SAVEPOINT ${savepointName}`.execute(trx);
   try {
     if (messageId) {
