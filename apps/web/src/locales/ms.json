@@ -176,6 +176,7 @@
       "contact": "Kenalan"
     },
     "mediaNotDownloaded": "Media belum dimuat turun",
+    "mediaUnavailableOnWhatsApp": "Tidak lagi tersedia di WhatsApp",
     "downloadingMedia": "Memuat turun…",
     "downloadFailed": "Muat turun gagal",
     "retryDownload": "Cuba lagi",

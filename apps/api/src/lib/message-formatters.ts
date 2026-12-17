@@ -121,6 +121,8 @@ export interface MessageMetadata {
   fileSize: number | null;
   mediaPending: boolean;
   mediaDownloadStatus: string | null;
+  /** Connection that can fetch pending media on demand; set only while pending. */
+  mediaConnectionId?: string | null;
   mediaAlbumId?: string;
   mediaAlbumIndex?: number;
   mediaAlbumCount?: number;
@@ -299,6 +301,8 @@ function documentDownloadOverrides(
  */
 export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
   const contactCards = normalizeStoredContactCards(msg.metadata?.contactCards);
+  const mediaPending =
+    msg.media_download_status === "pending" && msg.media_direct_path !== null;
   return {
     // The neutral pipeline records provider events as `system`; the legacy
     // enum has no such value, so the flag is what the client can branch on.
@@ -310,9 +314,11 @@ export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
     fileName:
       readStoredFileName(msg.metadata) ?? fileNameFromMediaKey(msg.media_url),
     fileSize: msg.media_size,
-    mediaPending:
-      msg.media_download_status === "pending" && msg.media_direct_path !== null,
+    mediaPending,
     mediaDownloadStatus: msg.media_download_status,
+    // Only pending media needs it: the placeholder reads the connection's live
+    // status to decide whether WhatsApp can still be asked for the file.
+    ...(mediaPending ? { mediaConnectionId: msg.whatsapp_connection_id } : {}),
     mediaAlbumId: optionalAlbumString(msg.metadata, "mediaAlbumId"),
     mediaAlbumIndex: optionalAlbumInteger(msg.metadata, "mediaAlbumIndex"),
     mediaAlbumCount: optionalAlbumInteger(msg.metadata, "mediaAlbumCount"),

@@ -2,6 +2,11 @@ import type { MediaDownloadStatus } from "@wateaminbox/shared";
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useRequestMediaDownload } from "../../hooks/useMessages";
+import { useWhatsAppConnectionsList } from "../../hooks/whatsapp/useWhatsAppConnectionsList";
+import {
+  resolveMediaPlaceholderState,
+  shouldAutoDownload,
+} from "./media-placeholder-state";
 import { MediaTypeIcons } from "./MessageIcons";
 
 interface MediaPendingPlaceholderProps {
@@ -11,10 +16,34 @@ interface MediaPendingPlaceholderProps {
   messageId: string;
   conversationId: string;
   isOwn: boolean;
+  /** When WhatsApp sent the message; media past its retention is gone. */
+  messageDate?: Date | string | null;
+  /** Connection that would download the media (metadata.mediaConnectionId). */
+  connectionId?: string | null;
 }
 
 /**
- * Placeholder component for pending media with auto-download on scroll
+ * Live status of the connection that owns pending media. `undefined` while it
+ * cannot be known (no id, list loading or failed), `null` when the connection
+ * is no longer listed (archived or deleted).
+ */
+function useMediaConnectionStatus(connectionId: string | null | undefined): {
+  status: string | null | undefined;
+  loading: boolean;
+} {
+  const { data, isLoading, isError } = useWhatsAppConnectionsList();
+  if (!connectionId) return { status: undefined, loading: false };
+  if (isLoading) return { status: undefined, loading: true };
+  if (isError || !data) return { status: undefined, loading: false };
+  const connection = data.find((entry) => entry.id === connectionId);
+  return { status: connection ? connection.status : null, loading: false };
+}
+
+/**
+ * Placeholder for media that has not been downloaded yet. Recent media on a
+ * connected connection downloads automatically when scrolled into view; media
+ * WhatsApp can no longer provide (connection not connected, or older than its
+ * retention) says so instead and never asks the server.
  */
 export function MediaPendingPlaceholder({
   type,
@@ -23,24 +52,34 @@ export function MediaPendingPlaceholder({
   messageId,
   conversationId,
   isOwn,
+  messageDate,
+  connectionId,
 }: MediaPendingPlaceholderProps) {
   const { t } = useTranslation();
   const placeholderRef = useRef<HTMLDivElement>(null);
   const hasTriggeredDownload = useRef(false);
   const requestDownload = useRequestMediaDownload();
 
+  const connection = useMediaConnectionStatus(connectionId);
+  const state = resolveMediaPlaceholderState({
+    downloadStatus,
+    requestInFlight: requestDownload.isPending,
+    messageDate,
+    connectionStatus: connection.status,
+  });
+  const autoDownload = shouldAutoDownload(
+    state,
+    downloadStatus,
+    connection.loading,
+  );
+
   // Auto-download when placeholder enters viewport
   useEffect(() => {
     const element = placeholderRef.current;
     if (!element) return;
-    // Don't trigger if already downloading or completed or failed
-    if (
-      downloadStatus === "downloading" ||
-      downloadStatus === "completed" ||
-      downloadStatus === "failed"
-    ) {
-      return;
-    }
+    // Only recent media on a connected connection that has not been
+    // requested, completed or failed yet.
+    if (!autoDownload) return;
     // Don't trigger if we already requested download for this message
     if (hasTriggeredDownload.current) return;
 
@@ -63,11 +102,11 @@ export function MediaPendingPlaceholder({
 
     observer.observe(element);
     return () => observer.disconnect();
-  }, [downloadStatus, requestDownload, messageId, conversationId]);
+  }, [autoDownload, requestDownload, messageId, conversationId]);
 
-  const isDownloading =
-    downloadStatus === "downloading" || requestDownload.isPending;
-  const hasFailed = downloadStatus === "failed";
+  const isDownloading = state === "downloading";
+  const hasFailed = state === "failed";
+  const isUnavailable = state === "unavailable";
 
   const handleRetryDownload = useCallback(() => {
     hasTriggeredDownload.current = true;
@@ -145,6 +184,18 @@ export function MediaPendingPlaceholder({
             >
               {t("chat.retryDownload")}
             </button>
+          </>
+        ) : isUnavailable ? (
+          // WhatsApp can no longer provide this file: nothing to retry.
+          <>
+            <div className={isOwn ? "text-white/60" : "text-fg-subtle"}>
+              {MediaTypeIcons[type]}
+            </div>
+            <span
+              className={`text-xs text-center ${isOwn ? "text-white/60" : "text-fg-muted"}`}
+            >
+              {t("chat.mediaUnavailableOnWhatsApp")}
+            </span>
           </>
         ) : (
           // Pending state

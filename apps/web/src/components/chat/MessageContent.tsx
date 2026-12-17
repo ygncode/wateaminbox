@@ -93,6 +93,8 @@ export function MessageContent({
             messageId={message.id}
             conversationId={message.conversationId}
             isOwn={isOwn}
+            messageDate={message.createdAt}
+            connectionId={message.metadata?.mediaConnectionId}
           />
         );
       }
@@ -168,6 +170,8 @@ export function MessageContent({
             messageId={message.id}
             conversationId={message.conversationId}
             isOwn={isOwn}
+            messageDate={message.createdAt}
+            connectionId={message.metadata?.mediaConnectionId}
           />
         );
       }
@@ -254,6 +258,8 @@ export function MessageContent({
             messageId={message.id}
             conversationId={message.conversationId}
             isOwn={isOwn}
+            messageDate={message.createdAt}
+            connectionId={message.metadata?.mediaConnectionId}
           />
         );
       }
@@ -287,6 +293,8 @@ export function MessageContent({
             messageId={message.id}
             conversationId={message.conversationId}
             isOwn={isOwn}
+            messageDate={message.createdAt}
+            connectionId={message.metadata?.mediaConnectionId}
           />
         );
       }
@@ -414,6 +422,8 @@ export function MessageContent({
             messageId={message.id}
             conversationId={message.conversationId}
             isOwn={isOwn}
+            messageDate={message.createdAt}
+            connectionId={message.metadata?.mediaConnectionId}
           />
         );
       }

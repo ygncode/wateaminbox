@@ -176,6 +176,7 @@
       "contact": "Kontak"
     },
     "mediaNotDownloaded": "Media belum diunduh",
+    "mediaUnavailableOnWhatsApp": "Tidak lagi tersedia di WhatsApp",
     "downloadingMedia": "Mengunduh…",
     "downloadFailed": "Unduhan gagal",
     "retryDownload": "Coba lagi",

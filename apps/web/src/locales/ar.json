@@ -176,6 +176,7 @@
       "contact": "جهة اتصال"
     },
     "mediaNotDownloaded": "لم يتم تنزيل الوسائط بعد",
+    "mediaUnavailableOnWhatsApp": "لم تعد متاحة على واتساب",
     "downloadingMedia": "جارٍ التنزيل…",
     "downloadFailed": "فشل التنزيل",
     "retryDownload": "إعادة المحاولة",
