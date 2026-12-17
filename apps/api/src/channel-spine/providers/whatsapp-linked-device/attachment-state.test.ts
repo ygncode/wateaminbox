@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { linkedDeviceEventDownloadStatus } from "./attachment-state.js";
 import {
   HISTORY_MEDIA_NOT_FETCHED,
   LINKED_DEVICE_DOWNLOAD_FAILED,
@@ -36,5 +37,45 @@ describe("linked-device attachment mirror state", () => {
         media_download_error: "HTTP 404 from mmg.whatsapp.net",
       }),
     ).toEqual({ status: "failed", errorCode: LINKED_DEVICE_DOWNLOAD_FAILED });
+  });
+});
+
+describe("legacy download status of a received linked-device message", () => {
+  test("a stored object is completed, even with a deferred reference", () => {
+    expect(linkedDeviceEventDownloadStatus({ mediaUrl: "s3://m/a" })).toBe(
+      "completed",
+    );
+    expect(
+      linkedDeviceEventDownloadStatus({
+        mediaUrl: "s3://m/a",
+        mediaDirectPath: "/p",
+        mediaKey: "k",
+      }),
+    ).toBe("completed");
+  });
+
+  test("a complete deferred reference without a URL is pending", () => {
+    expect(
+      linkedDeviceEventDownloadStatus({ mediaDirectPath: "/p", mediaKey: "k" }),
+    ).toBe("pending");
+    expect(
+      linkedDeviceEventDownloadStatus({
+        mediaUrl: "",
+        mediaDirectPath: "/p",
+        mediaKey: "k",
+      }),
+    ).toBe("pending");
+  });
+
+  test("an incomplete reference or no media has no status", () => {
+    for (const payload of [
+      {},
+      { mediaUrl: "" },
+      { mediaDirectPath: "/p" },
+      { mediaKey: "k" },
+      { mediaDirectPath: "", mediaKey: "k" },
+    ]) {
+      expect(linkedDeviceEventDownloadStatus(payload)).toBeNull();
+    }
   });
 });

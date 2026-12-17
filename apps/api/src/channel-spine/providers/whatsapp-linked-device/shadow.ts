@@ -2,6 +2,16 @@ import { createHash } from "node:crypto";
 import type { TenantDatabase } from "@wateaminbox/database";
 import { sql, type Transaction } from "kysely";
 import { isChannelSpineTenantReady } from "../../../services/channel-spine-readiness.service.js";
+import {
+  LINKED_DEVICE_DOWNLOAD_FAILED,
+  linkedDeviceAttachmentState,
+} from "./attachment-state.js";
+
+export {
+  HISTORY_MEDIA_NOT_FETCHED,
+  LINKED_DEVICE_DOWNLOAD_FAILED,
+  linkedDeviceAttachmentState,
+} from "./attachment-state.js";
 
 export interface LinkedDeviceBridge {
   channelAccountId: string;
@@ -597,43 +607,6 @@ export async function shadowLinkedDeviceMessage(
   }
 
   return result;
-}
-
-/**
- * Error code of a linked-device attachment whose media WhatsApp only offered
- * as a deferred reference (history sync) and that was never downloaded.
- *
- * Nothing queues such a row: the attachment fetcher claims only rows with a
- * provider attachment id, and WhatsApp media is fetched on demand through
- * `POST /media/download/:id`. Recording it as `pending` therefore showed a
- * backlog that nothing would ever process. A successful on-demand download
- * still upgrades the row to `available` (see `mirrorLinkedDeviceDownloadResult`).
- */
-export const HISTORY_MEDIA_NOT_FETCHED = "history_media_not_fetched";
-
-/** Error code recorded on the mirror when an on-demand download fails. */
-export const LINKED_DEVICE_DOWNLOAD_FAILED = "media_download_failed";
-
-/**
- * Mirror state of the single attachment of a legacy linked-device message.
- * Never `pending`: a linked-device attachment has no provider id, so no queue
- * would ever pick a pending row up.
- */
-export function linkedDeviceAttachmentState(message: {
-  media_url: string | null;
-  media_download_status: string | null;
-  media_download_error: string | null;
-}): {
-  status: "available" | "failed";
-  errorCode: string | null;
-} {
-  if (message.media_download_status === "failed") {
-    // A stable code rather than the worker's free-text error, which stays on
-    // the legacy row.
-    return { status: "failed", errorCode: LINKED_DEVICE_DOWNLOAD_FAILED };
-  }
-  if (message.media_url) return { status: "available", errorCode: null };
-  return { status: "failed", errorCode: HISTORY_MEDIA_NOT_FETCHED };
 }
 
 /**
