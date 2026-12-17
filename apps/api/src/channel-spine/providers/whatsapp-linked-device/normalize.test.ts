@@ -142,6 +142,16 @@ describe("linked-device attachment state in the normalized event", () => {
     ).toBe("available");
   });
 
+  test("an empty URL is no stored object", () => {
+    const attachment = attachmentOf({ mediaUrl: "", mediaType: "image/png" });
+    expect(attachment).toMatchObject({
+      status: "failed",
+      errorCode: HISTORY_MEDIA_NOT_FETCHED,
+      contentType: "image/png",
+    });
+    expect(attachment?.storageUri).toBeUndefined();
+  });
+
   test("a message without media has no attachment", () => {
     expect(attachmentOf({})).toBeUndefined();
   });

@@ -3,8 +3,9 @@
  *
  * - An attachment without a provider id (the WhatsApp linked-device shape:
  *   fetched on demand, never by the queue) keeps an `available` row - status,
- *   storage, error code, size and type - whatever non-`available` state a
- *   re-upsert carries.
+ *   storage and error code - whatever non-`available` state a re-upsert
+ *   carries; such a replay may refresh file name, type and size but never
+ *   blanks them. Turning `available` clears a failed row's error code.
  * - An attachment with a provider id (Telegram/LINE fetch queue) keeps the
  *   transitions it had before that rule existed. The matrix below is the
  *   reference: it was produced by the previous expressions, and
@@ -83,6 +84,7 @@ async function row(tenant: SpineTestTenant, externalMessageId: string) {
       "a.status",
       "a.error_code",
       "a.storage_uri",
+      "a.file_name",
       "a.byte_size",
       "a.content_type",
       "a.provider_attachment_id",
@@ -211,6 +213,99 @@ describe("replaceAttachments", () => {
           status: "failed",
           error_code: "media_download_failed",
         });
+      } finally {
+        await tenant.drop();
+      }
+    },
+    60_000,
+  );
+
+  integration(
+    "a failed row without a provider id becomes available without its error",
+    async () => {
+      const tenant = await createSpineTestTenant("attachment-upsert-upgrade");
+      try {
+        for (const errorCode of [
+          "history_media_not_fetched",
+          "media_download_failed",
+        ]) {
+          const id = `upgrade-${errorCode}`;
+          await apply(tenant, id, {
+            ordinal: 0,
+            kind: "image",
+            status: "failed",
+            errorCode,
+          });
+          await apply(tenant, id, {
+            ordinal: 0,
+            kind: "image",
+            status: "available",
+            storageUri: "s3://whatsapp-media/late",
+            contentType: "image/jpeg",
+          });
+          expect(await row(tenant, id)).toMatchObject({
+            status: "available",
+            error_code: null,
+            storage_uri: "s3://whatsapp-media/late",
+            content_type: "image/jpeg",
+            provider_attachment_id: null,
+          });
+        }
+      } finally {
+        await tenant.drop();
+      }
+    },
+    60_000,
+  );
+
+  integration(
+    "a kept available row keeps its file name and type against empty metadata",
+    async () => {
+      const tenant = await createSpineTestTenant("attachment-upsert-meta");
+      try {
+        const incoming: NormalizedAttachment[] = [
+          {
+            ordinal: 0,
+            kind: "document",
+            status: "failed",
+            errorCode: "history_media_not_fetched",
+          },
+          {
+            ordinal: 0,
+            kind: "document",
+            status: "pending",
+            fileName: "",
+            contentType: "",
+          },
+        ];
+        for (const [index, attachment] of incoming.entries()) {
+          const id = `meta-${index}`;
+          await apply(tenant, id, {
+            ordinal: 0,
+            kind: "document",
+            status: "available",
+            storageUri: "s3://whatsapp-media/doc",
+            fileName: "report.pdf",
+            contentType: "application/pdf",
+          });
+          await apply(tenant, id, attachment);
+          expect(await row(tenant, id)).toMatchObject({
+            status: "available",
+            error_code: null,
+            storage_uri: "s3://whatsapp-media/doc",
+            file_name: "report.pdf",
+            content_type: "application/pdf",
+          });
+        }
+        // A replay that does carry a file name refreshes it.
+        await apply(tenant, "meta-0", {
+          ordinal: 0,
+          kind: "document",
+          status: "failed",
+          errorCode: "history_media_not_fetched",
+          fileName: "renamed.pdf",
+        });
+        expect((await row(tenant, "meta-0")).file_name).toBe("renamed.pdf");
       } finally {
         await tenant.drop();
       }

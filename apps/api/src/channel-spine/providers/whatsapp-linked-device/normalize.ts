@@ -107,7 +107,8 @@ function normalizeAttachments(
       fileName: event.payload.fileName,
       contentType: event.payload.mediaType,
       byteSize: event.payload.mediaSize,
-      storageUri: event.payload.mediaUrl,
+      // An empty URL is no stored object (the state above already says so).
+      storageUri: event.payload.mediaUrl || undefined,
       status: state.status,
       ...(state.errorCode ? { errorCode: state.errorCode } : {}),
     },
