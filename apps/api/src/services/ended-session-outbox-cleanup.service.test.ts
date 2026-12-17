@@ -67,7 +67,21 @@ test("only candidate tenants are swept, against their own schema", async () => {
     '"tenant_2f17ea92_0000_4000_8000_000000000001"."whatsapp_connection_sessions"',
   );
   expect(queries[1].sql).toContain("ended_at IS NOT NULL");
+  expect(queries[1].sql).toContain("session.status = 'ended'");
   expect(queries[1].parameters).toContain(company);
+});
+
+test("each batch deletes newest rows first, so markers go before their blockers", async () => {
+  const company = "2f17ea92-0000-4000-8000-000000000001";
+  const { queries, database } = fixture(() => ({
+    rows: [],
+    numAffectedRows: 0n,
+  }));
+  await deleteEndedSessionOutboxRows(company, ["a"], { database });
+  const doomed = queries[0].sql.replace(/\s+/g, " ");
+  expect(doomed).toMatch(
+    /ORDER BY outbox\.event_order DESC LIMIT \$\d+ FOR UPDATE OF outbox SKIP LOCKED/,
+  );
 });
 
 test("a malformed company id never names a schema", async () => {

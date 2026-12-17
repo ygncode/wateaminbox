@@ -69,6 +69,32 @@ describe("media placeholder state", () => {
     ).toBe("unavailable");
   });
 
+  test("shows a neutral checking state while the connection list loads", () => {
+    for (const downloadStatus of ["pending", "failed"] as const) {
+      const state = resolveMediaPlaceholderState({
+        downloadStatus,
+        requestInFlight: false,
+        messageDate: RECENT,
+        connectionStatus: undefined,
+        connectionLoading: true,
+        now: NOW,
+      });
+      expect(state).toBe("checking");
+      expect(shouldAutoDownload(state, downloadStatus, true)).toBe(false);
+    }
+    // Old media is unavailable whatever the connection says.
+    expect(
+      resolveMediaPlaceholderState({
+        downloadStatus: "pending",
+        requestInFlight: false,
+        messageDate: OLD,
+        connectionStatus: undefined,
+        connectionLoading: true,
+        now: NOW,
+      }),
+    ).toBe("unavailable");
+  });
+
   test("waits for the connection list before auto-downloading", () => {
     expect(shouldAutoDownload("pending", "pending", true)).toBe(false);
     // Unknown status (list failed) falls back to letting the server decide.
@@ -84,15 +110,34 @@ mock.module("react-i18next", () => ({
 const { MediaPendingPlaceholder } = await import("./MediaPendingPlaceholder");
 const { queryKeys } = await import("../../hooks/query-keys");
 
+type ListState =
+  | { kind: "data"; status: string }
+  | { kind: "loading" }
+  | { kind: "error" };
+
 function render(
-  connectionStatus: string,
+  list: string | ListState,
   messageDate: Date,
   downloadStatus: "pending" | "failed" = "pending",
+  isOwn = false,
 ) {
-  const client = new QueryClient();
-  client.setQueryData(queryKeys.whatsapp.lists(), [
-    { id: "conn-1", name: "Line", status: connectionStatus },
-  ]);
+  const state: ListState =
+    typeof list === "string" ? { kind: "data", status: list } : list;
+  // An errored query with no data retries on mount (and shows as loading);
+  // turn that off to render the settled error state.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retryOnMount: false } },
+  });
+  if (state.kind === "data") {
+    client.setQueryData(queryKeys.whatsapp.lists(), [
+      { id: "conn-1", name: "Line", status: state.status },
+    ]);
+  } else if (state.kind === "error") {
+    client
+      .getQueryCache()
+      .build(client, { queryKey: queryKeys.whatsapp.lists() })
+      .setState({ status: "error", error: new Error("offline") });
+  }
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MediaPendingPlaceholder
@@ -100,7 +145,7 @@ function render(
         downloadStatus={downloadStatus}
         messageId="m-1"
         conversationId="c-1"
-        isOwn={false}
+        isOwn={isOwn}
         messageDate={messageDate}
         connectionId="conn-1"
       />
@@ -130,5 +175,32 @@ describe("MediaPendingPlaceholder", () => {
     const failed = render("connected", recent, "failed");
     expect(failed).toContain("chat.downloadFailed");
     expect(failed).toContain("chat.retryDownload");
+  });
+
+  test("shows a neutral loading state while the connection list loads", () => {
+    for (const status of ["pending", "failed"] as const) {
+      const html = render({ kind: "loading" }, recent, status);
+      expect(html).toContain("common.loading");
+      expect(html).not.toContain("chat.mediaNotDownloaded");
+      expect(html).not.toContain("chat.downloadFailed");
+      expect(html).not.toContain("chat.retryDownload");
+      expect(html).not.toContain("chat.mediaUnavailableOnWhatsApp");
+    }
+  });
+
+  test("falls back to today's states when the connection list fails", () => {
+    expect(render({ kind: "error" }, recent)).toContain(
+      "chat.mediaNotDownloaded",
+    );
+    const failed = render({ kind: "error" }, recent, "failed");
+    expect(failed).toContain("chat.retryDownload");
+  });
+
+  test("own-bubble unavailable state uses bubble tokens and hides the icon", () => {
+    const html = render("disconnected", recent, "pending", true);
+    expect(html).toContain("chat.mediaUnavailableOnWhatsApp");
+    expect(html).toContain("text-bubble-fg");
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain("text-white/60");
   });
 });

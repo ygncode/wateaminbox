@@ -15,16 +15,25 @@
 import {
   closeSync,
   existsSync,
+  fsyncSync,
   openSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeSync,
 } from "node:fs";
+import { dirname } from "node:path";
 import { type Kysely, sql } from "kysely";
 
 export const HISTORY_MEDIA_NOT_FETCHED = "history_media_not_fetched";
 const ID_FILE_VERSION = 1;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The one tenant-schema allowlist, shared by discovery and the id file. */
+const TENANT_SCHEMA = /^tenant_[a-z0-9_]+$/;
+
+export function isTenantSchemaName(name: string): boolean {
+  return TENANT_SCHEMA.test(name);
+}
 
 export type MarkingMode = "dry-run" | "apply" | "revert";
 
@@ -52,6 +61,12 @@ export interface MarkingResult {
   total: number;
   /** Revert only: listed ids that were not in the marked state any more. */
   skipped: number;
+  /**
+   * Apply only: candidates left per schema because a concurrent transaction
+   * held their row lock (SKIP LOCKED). A follow-up `--dry-run` shows whether
+   * they still need a second `--apply` with a new id file.
+   */
+  remaining: Record<string, number>;
 }
 
 export function parseMarkingArgs(argv: string[]): MarkingOptions {
@@ -105,19 +120,31 @@ function requireValue(flag: string, value: string | undefined): string {
   return value;
 }
 
+/**
+ * Schemas that may hold the channel-neutral attachment table. In a template
+ * literal `\\_` cooks to `\_`, so `_` is matched literally (a bare `\_`
+ * would cook to `_`, a single-character wildcard). The JS filter below is the
+ * authority either way.
+ */
+export const tenantSchemasQuery = sql<{ schema_name: string }>`
+  SELECT table_schema AS schema_name
+  FROM information_schema.tables
+  WHERE table_schema LIKE 'tenant\\_%' ESCAPE '\\'
+    AND table_name = 'message_attachments'
+  ORDER BY table_schema
+`;
+
 /** Tenant schemas that have the channel-neutral attachment table. */
 async function tenantSchemas<DB>(
   db: Kysely<DB>,
   only: string[],
 ): Promise<string[]> {
-  const rows = await sql<{ schema_name: string }>`
-    SELECT table_schema AS schema_name
-    FROM information_schema.tables
-    WHERE table_schema LIKE 'tenant\_%' ESCAPE '\\'
-      AND table_name = 'message_attachments'
-    ORDER BY table_schema
-  `.execute(db);
-  const all = rows.rows.map((row) => row.schema_name);
+  const rows = await tenantSchemasQuery.execute(db);
+  // Same allowlist as `readIdsFile`, so every schema `--apply` can mark is one
+  // `--revert` accepts.
+  const all = rows.rows
+    .map((row) => row.schema_name)
+    .filter((schema) => isTenantSchemaName(schema));
   if (only.length === 0) return all;
   const missing = only.filter((schema) => !all.includes(schema));
   if (missing.length > 0) {
@@ -126,8 +153,12 @@ async function tenantSchemas<DB>(
   return all.filter((schema) => only.includes(schema));
 }
 
-/** The A2 predicate: never-fetched deferred media with no provider id. */
-function candidates(schema: string) {
+/**
+ * The A2 predicate: never-fetched deferred WhatsApp linked-device media. Only
+ * messages of a WhatsApp connection, with no provider id (no fetch queue owns
+ * the row) and no stored object on either side.
+ */
+export function candidates(schema: string) {
   const attachments = sql.table(`${schema}.message_attachments`);
   const messages = sql.table(`${schema}.messages`);
   return sql`
@@ -135,20 +166,46 @@ function candidates(schema: string) {
     JOIN ${messages} AS m ON m.id = a.message_id
     WHERE a.status = 'pending'
       AND a.provider_attachment_id IS NULL
+      AND a.storage_uri IS NULL
+      AND m.whatsapp_connection_id IS NOT NULL
       AND m.media_url IS NULL
   `;
 }
 
-/** Atomic, owner-only write: a crash never leaves a truncated id list. */
-function writeIdsFile(path: string, content: IdsFile): void {
+/**
+ * Atomic, owner-only, durable write: a crash never leaves a truncated id list,
+ * and the list is on disk before the batch it names is updated.
+ *
+ * The temporary file is created exclusively (`wx`), so a pre-existing file or
+ * symlink at that path is refused rather than followed or reused with its old
+ * mode. Compact JSON keeps the rewrite small: 62k ids are ~2.4 MB and rewrite
+ * in a few milliseconds plus the fsync, which is what bounds how long a batch
+ * holds its row locks.
+ */
+export function writeIdsFile(path: string, content: IdsFile): void {
   const temporary = `${path}.tmp-${process.pid}`;
-  const fd = openSync(temporary, "w", 0o600);
+  const fd = openSync(temporary, "wx", 0o600);
   try {
-    writeSync(fd, `${JSON.stringify(content, null, 2)}\n`);
-  } finally {
+    writeSync(fd, `${JSON.stringify(content)}\n`);
+    fsyncSync(fd);
+  } catch (error) {
     closeSync(fd);
+    unlinkSync(temporary);
+    throw error;
   }
+  closeSync(fd);
   renameSync(temporary, path);
+  // Make the rename itself durable. Not every platform can fsync a directory.
+  try {
+    const dir = openSync(dirname(path), "r");
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
+  } catch {
+    // Best effort; the file contents are already synced.
+  }
 }
 
 export function readIdsFile(path: string): IdsFile {
@@ -162,7 +219,7 @@ export function readIdsFile(path: string): IdsFile {
     throw new Error(`${path} is not a history-media marking id file`);
   }
   for (const [schema, ids] of Object.entries(parsed.schemas)) {
-    if (!/^tenant_[a-z0-9_]+$/.test(schema)) {
+    if (!isTenantSchemaName(schema)) {
       throw new Error(`Invalid schema name in id file: ${schema}`);
     }
     if (!Array.isArray(ids) || !ids.every((id) => UUID.test(id))) {
@@ -178,11 +235,25 @@ export async function runHistoryMediaMarking<DB>(
 ): Promise<MarkingResult> {
   const log = options.log ?? ((line: string) => console.log(line));
   const batchSize = options.batchSize ?? 1000;
-  const result: MarkingResult = { perSchema: {}, total: 0, skipped: 0 };
+  const result: MarkingResult = {
+    perSchema: {},
+    total: 0,
+    skipped: 0,
+    remaining: {},
+  };
 
   if (options.mode === "revert") {
     const file = readIdsFile(options.idsFile!);
     const only = options.schemas ?? [];
+    // A mistyped --schema must not "succeed" by reverting nothing.
+    const missing = only.filter(
+      (schema) => !Object.hasOwn(file.schemas, schema),
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `Schema(s) not in ${options.idsFile}: ${missing.join(", ")}`,
+      );
+    }
     for (const [schema, ids] of Object.entries(file.schemas)) {
       if (only.length > 0 && !only.includes(schema)) continue;
       let reverted = 0;
@@ -282,7 +353,26 @@ export async function runHistoryMediaMarking<DB>(
       result.total += marked;
       log(`${schema}: marked ${marked}`);
     }
+    // An empty batch means nothing *unlocked* was left. Rows a concurrent
+    // transaction held are reported instead of silently left behind.
+    const left = await sql<{ count: string }>`
+      SELECT count(*)::text AS count ${candidates(schema)}
+    `.execute(db);
+    const remaining = Number(left.rows[0]?.count ?? 0);
+    if (remaining > 0) {
+      result.remaining[schema] = remaining;
+      log(`${schema}: ${remaining} candidate(s) were locked and left unmarked`);
+    }
   }
   log(`Total marked: ${result.total}. Ids saved to ${idsFile}`);
+  const remainingTotal = Object.values(result.remaining).reduce(
+    (sum, count) => sum + count,
+    0,
+  );
+  if (remainingTotal > 0) {
+    log(
+      `${remainingTotal} candidate row(s) were locked by concurrent transactions and left unmarked. Re-run --dry-run, then --apply with a new --ids-file if they remain.`,
+    );
+  }
   return result;
 }

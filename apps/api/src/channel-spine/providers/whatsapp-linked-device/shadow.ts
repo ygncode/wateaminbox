@@ -517,12 +517,28 @@ export async function shadowLinkedDeviceMessage(
       })
       .onConflict((conflict) =>
         conflict.columns(["message_id", "ordinal"]).doUpdateSet({
-          content_type: message.media_mime_type,
-          byte_size:
-            message.media_size === null ? null : String(message.media_size),
           // A re-upsert (history re-import, reconciler sweep) never takes an
           // `available` row back: once a download stored the object, a later
-          // copy of the legacy row without a URL must not hide it again.
+          // copy of the legacy row without a URL must not hide it again -
+          // nor blank the size and type the download recorded with it.
+          content_type: sql<string | null>`CASE
+            WHEN message_attachments.provider_attachment_id IS NULL
+              AND message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN COALESCE(${message.media_mime_type}::text, message_attachments.content_type)
+            ELSE ${message.media_mime_type}::text
+          END`,
+          byte_size: sql<string | null>`CASE
+            WHEN message_attachments.provider_attachment_id IS NULL
+              AND message_attachments.status = 'available'
+              AND ${mirrored.status}::text <> 'available'
+              THEN COALESCE(${
+                message.media_size === null ? null : String(message.media_size)
+              }::bigint, message_attachments.byte_size)
+            ELSE ${
+              message.media_size === null ? null : String(message.media_size)
+            }::bigint
+          END`,
           storage_uri: sql<string | null>`CASE
             WHEN message_attachments.provider_attachment_id IS NOT NULL
               THEN ${message.media_url}::text
@@ -678,8 +694,59 @@ export async function mirrorLinkedDeviceDownloadResult(
     await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
     return true;
   } catch {
-    await sql`ROLLBACK TO SAVEPOINT ${savepointName}`.execute(trx);
+    try {
+      await sql`ROLLBACK TO SAVEPOINT ${savepointName}`.execute(trx);
+      await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    } catch {
+      // The transaction itself is unusable; report the failure and let the
+      // caller's commit surface it rather than throwing from a best-effort
+      // mirror.
+    }
+    return false;
+  }
+}
+
+/** Journal error code of an on-demand download the mirror could not record. */
+export const DOWNLOAD_MIRROR_FAILED = "download_mirror_failed";
+
+/**
+ * Record a mirror that could not carry a download result over, so the
+ * reconciler re-mirrors the message from its settled legacy row (which holds
+ * the result). Same readiness gate and journal as every other linked-device
+ * shadow write; best-effort under its own savepoint, so even a journal failure
+ * leaves the legacy settlement committable. Returns whether it was journalled.
+ */
+export async function journalLinkedDeviceDownloadMirrorFailure(
+  trx: Transaction<TenantDatabase>,
+  companyId: string,
+  messageId: string,
+): Promise<boolean> {
+  if (!(await isChannelSpineTenantReady(trx, companyId))) return false;
+  const savepointName = sql.id(
+    `linked_device_download_journal_${nextSavepointSuffix()}`,
+  );
+  try {
+    await sql`SAVEPOINT ${savepointName}`.execute(trx);
+  } catch {
+    return false;
+  }
+  try {
+    await journalLinkedDeviceShadowFailure(
+      trx,
+      "message",
+      "messages",
+      messageId,
+      DOWNLOAD_MIRROR_FAILED,
+    );
     await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    return true;
+  } catch {
+    try {
+      await sql`ROLLBACK TO SAVEPOINT ${savepointName}`.execute(trx);
+      await sql`RELEASE SAVEPOINT ${savepointName}`.execute(trx);
+    } catch {
+      // Transaction unusable; nothing more to do here.
+    }
     return false;
   }
 }
@@ -752,10 +819,7 @@ export async function shadowLinkedDeviceLegacyMutation(
   let errorCode: string | null = null;
   // Unique per call so a caller that shadows twice in one transaction cannot
   // release an outer savepoint of the same name.
-  shadowSavepointCounter = (shadowSavepointCounter + 1) % 1_000_000;
-  const savepointName = sql.id(
-    `channel_spine_shadow_${shadowSavepointCounter}`,
-  );
+  const savepointName = sql.id(`channel_spine_shadow_${nextSavepointSuffix()}`);
   await sql`SAVEPOINT ${savepointName}`.execute(trx);
   try {
     if (messageId) {

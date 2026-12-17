@@ -252,4 +252,30 @@ describe("ended pairing session outbox sweep", () => {
     ).toBe(1);
     expect(await outboxCount(ended)).toBe(0);
   });
+
+  integrationTest(
+    "a batch boundary never leaves a history marker unblocked",
+    async () => {
+      const ended = await seedSession({ status: "ended", endedAt: LONG_AGO });
+      await addOutbox(ended, "history_message", { published: true });
+      await addOutbox(ended, "history_contact", { published: true });
+      await addOutbox(ended, "history_sync_page", { published: true });
+      // One row per call: the marker (newest) must be the first to go.
+      expect(
+        await deleteEndedSessionOutboxRows(companyId, [ended], {
+          batchSize: 1,
+          maxBatches: 1,
+        }),
+      ).toBe(1);
+      const left = await sql<{ type: string }>`SELECT
+          split_part(subject, '.', 5) AS type
+        FROM whatsapp_sessions.worker_event_outbox
+        WHERE connection_id = ${ended}::uuid
+        ORDER BY event_order`.execute(db);
+      expect(left.rows.map((row) => row.type)).toEqual([
+        "history_message",
+        "history_contact",
+      ]);
+    },
+  );
 });

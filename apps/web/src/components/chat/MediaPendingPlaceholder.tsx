@@ -31,9 +31,11 @@ function useMediaConnectionStatus(connectionId: string | null | undefined): {
   status: string | null | undefined;
   loading: boolean;
 } {
-  const { data, isLoading, isError } = useWhatsAppConnectionsList();
+  const { data, isPending, isError } = useWhatsAppConnectionsList();
   if (!connectionId) return { status: undefined, loading: false };
-  if (isLoading) return { status: undefined, loading: true };
+  // `isPending`, not `isLoading`: a paused query (offline) has no data and is
+  // not fetching, and must not fall through to "status unknown".
+  if (isPending && !isError) return { status: undefined, loading: true };
   if (isError || !data) return { status: undefined, loading: false };
   const connection = data.find((entry) => entry.id === connectionId);
   return { status: connection ? connection.status : null, loading: false };
@@ -66,6 +68,7 @@ export function MediaPendingPlaceholder({
     requestInFlight: requestDownload.isPending,
     messageDate,
     connectionStatus: connection.status,
+    connectionLoading: connection.loading,
   });
   const autoDownload = shouldAutoDownload(
     state,
@@ -107,6 +110,7 @@ export function MediaPendingPlaceholder({
   const isDownloading = state === "downloading";
   const hasFailed = state === "failed";
   const isUnavailable = state === "unavailable";
+  const isChecking = state === "checking";
 
   const handleRetryDownload = useCallback(() => {
     hasTriggeredDownload.current = true;
@@ -185,14 +189,35 @@ export function MediaPendingPlaceholder({
               {t("chat.retryDownload")}
             </button>
           </>
-        ) : isUnavailable ? (
-          // WhatsApp can no longer provide this file: nothing to retry.
+        ) : isChecking ? (
+          // Connection status still loading: neutral, nothing to act on yet.
           <>
-            <div className={isOwn ? "text-white/60" : "text-fg-subtle"}>
+            <div
+              aria-hidden="true"
+              className={`animate-pulse ${
+                isOwn ? "text-bubble-fg/70" : "text-fg-subtle"
+              }`}
+            >
               {MediaTypeIcons[type]}
             </div>
             <span
-              className={`text-xs text-center ${isOwn ? "text-white/60" : "text-fg-muted"}`}
+              role="status"
+              className={`text-xs ${isOwn ? "text-bubble-fg" : "text-fg-muted"}`}
+            >
+              {t("common.loading")}
+            </span>
+          </>
+        ) : isUnavailable ? (
+          // WhatsApp can no longer provide this file: nothing to retry.
+          <>
+            <div
+              aria-hidden="true"
+              className={isOwn ? "text-bubble-fg/70" : "text-fg-subtle"}
+            >
+              {MediaTypeIcons[type]}
+            </div>
+            <span
+              className={`text-xs text-center ${isOwn ? "text-bubble-fg" : "text-fg-muted"}`}
             >
               {t("chat.mediaUnavailableOnWhatsApp")}
             </span>

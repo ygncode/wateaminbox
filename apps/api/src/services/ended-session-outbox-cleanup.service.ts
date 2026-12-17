@@ -111,11 +111,19 @@ export async function deleteEndedSessionOutboxRows(
         WHERE outbox.connection_id = ANY(${sessionIds}::uuid[])
           AND split_part(outbox.subject, '.', 3) = ${companyId}
           AND session.ended_at IS NOT NULL
+          -- Every writer that sets ended_at also sets status 'ended', and
+          -- every other status write clears or is guarded on ended_at; this
+          -- keeps the sweep closed if that ever drifts.
+          AND session.status = 'ended'
           AND session.ended_at < now() - ${graceMs} * interval '1 millisecond'
           AND NOT EXISTS (
             SELECT 1 FROM public.worker_registry AS worker
             WHERE worker.connection_id = outbox.connection_id
           )
+        -- Newest first: a history barrier marker is deleted before the
+        -- earlier rows that block it, so a batch boundary never leaves a dead
+        -- marker unblocked for the barrier drain to replay.
+        ORDER BY outbox.event_order DESC
         LIMIT ${batchSize}
         FOR UPDATE OF outbox SKIP LOCKED
         FOR SHARE OF session SKIP LOCKED
@@ -181,6 +189,8 @@ export function initializeEndedSessionOutboxCleanup(): void {
   };
   run();
   timer = setInterval(run, CYCLE_INTERVAL_MS);
+  // Shutdown clears it explicitly; it must not keep the process alive.
+  timer.unref?.();
 }
 
 export async function shutdownEndedSessionOutboxCleanup(): Promise<void> {
