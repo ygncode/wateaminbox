@@ -49,14 +49,20 @@ describe("history application barrier", () => {
           if (item.eventId === marker.eventId) completed++;
           await acknowledgeAppliedHistory(item);
         };
-        await drainHistoryBarriers(apply);
+        // Nothing is ready while history is outstanding.
+        expect(await drainHistoryBarriers(apply)).toBe(false);
         expect(completed).toBe(0);
         await acknowledgeAppliedHistory(first);
         expect(await canApplyHistoryBarrier(marker)).toBe(true);
         // No process-local state is required: a new drain can recover the marker.
-        await drainHistoryBarriers(apply);
-        await drainHistoryBarriers(apply);
+        expect(await drainHistoryBarriers(apply)).toBe(true);
+        expect(await drainHistoryBarriers(apply)).toBe(false);
         expect(completed).toBe(1);
+        // The applied marker was deleted, so nothing of this session remains.
+        const left = await sql<{ n: number }>`SELECT count(*)::int AS n
+          FROM whatsapp_sessions.worker_event_outbox
+          WHERE connection_id = ${session}::uuid`.execute(db);
+        expect(left.rows[0].n).toBe(0);
       } finally {
         await sql`DELETE FROM whatsapp_sessions.worker_event_outbox WHERE connection_id = ${session}::uuid`.execute(
           db,

@@ -213,6 +213,12 @@ services:
       API_REPLICA_COUNT: ${API_REPLICA_COUNT:-1}
       PUBLIC_DB_POOL_MAX: ${PUBLIC_DB_POOL_MAX:-5}
       TENANT_DB_POOL_MAX: ${TENANT_DB_POOL_MAX:-10}
+      DB_POOL_IDLE_TIMEOUT_MS: ${DB_POOL_IDLE_TIMEOUT_MS:-300000}
+      DB_POOL_MAX_LIFETIME_SECONDS: ${DB_POOL_MAX_LIFETIME_SECONDS:-3600}
+      # Idle poll ceilings for the background dispatch loops and the history
+      # barrier drain; 1000 restores the old fixed 1 s cadence.
+      OUTBOX_IDLE_POLL_MAX_MS: ${OUTBOX_IDLE_POLL_MAX_MS:-5000}
+      HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS: ${HISTORY_BARRIER_DRAIN_IDLE_INTERVAL_MS:-10000}
       # Cross-process membership invalidation is not yet enabled. Zero keeps a
       # permission revocation authoritative on the next event in every replica.
       REALTIME_MEMBERSHIP_CACHE_TTL_MS: ${REALTIME_MEMBERSHIP_CACHE_TTL_MS:-0}

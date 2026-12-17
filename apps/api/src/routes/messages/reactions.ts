@@ -4,6 +4,7 @@
  * Routes for adding and removing reactions from messages.
  */
 
+import { wakeChannelOutbound } from "../../services/channel-poller.js";
 import { createHash } from "node:crypto";
 import { isChannel, isChannelProvider, nowMs } from "@wateaminbox/shared";
 import type { Context } from "hono";
@@ -461,6 +462,8 @@ async function reactOnChannel(
       .onConflict((oc) => oc.doNothing())
       .execute();
   });
+  // Committed: dispatch now instead of on the poller's next idle tick.
+  wakeChannelOutbound();
 
   await broadcastToConversationViewers(
     companyId,

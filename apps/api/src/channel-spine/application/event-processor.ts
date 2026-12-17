@@ -10,6 +10,11 @@ import {
 } from "@wateaminbox/shared";
 import type { Kysely, Transaction } from "kysely";
 import { sql } from "kysely";
+import {
+  wakeChannelAttachmentFetch,
+  wakeChannelEventRetry,
+  wakeChannelMessageDelivery,
+} from "../../services/channel-poller.js";
 import { openOrReopenCaseForInboundConversation } from "../../services/conversation-case.service.js";
 import {
   isSuppressionEnforced,
@@ -41,6 +46,57 @@ export async function applyNormalizedChannelEvent(
   tenantDb: Kysely<TenantDatabase>,
   event: NormalizedChannelEvent,
 ): Promise<AppliedChannelEvent> {
+  const wakes = new Set<QueuedWake>();
+  let result: AppliedChannelEvent;
+  try {
+    result = await applyChannelEventOnce(tenantDb, event, wakes);
+  } catch (error) {
+    // A recorded failure is already rescheduled at least 5 s ahead (or
+    // quarantined), so the retry poller finds it on its normal cadence;
+    // waking it would only spend a burst of empty probes. Only an event whose
+    // failure could not be recorded may still be due now.
+    if (wakes.has("eventRetry")) wakeChannelEventRetry();
+    throw error;
+  }
+  // Committed: wake only the queues that actually received a row, so they
+  // pick it up now rather than on their next idle tick. Wakes are only an
+  // optimisation; the pollers find these rows without them.
+  if (result.outcome === "applied") fireQueuedWakes(wakes);
+  return result;
+}
+
+/** A queue that received a row while an event was applied. */
+type QueuedWake =
+  | "deliveryRealtime"
+  | "deliveryPush"
+  | "attachmentFetch"
+  | "eventRetry";
+
+/**
+ * Wakes collected by the transaction that queued the rows, fired only after
+ * it commits. Keyed by the transaction object every helper receives.
+ */
+const queuedWakes = new WeakMap<object, Set<QueuedWake>>();
+
+function queueWake(trx: Transaction<TenantDatabase>, wake: QueuedWake): void {
+  queuedWakes.get(trx)?.add(wake);
+}
+
+/** Exported for tests: fire the wakes collected for one applied event. */
+export function fireQueuedWakes(wakes: ReadonlySet<QueuedWake>): void {
+  const realtime = wakes.has("deliveryRealtime");
+  const push = wakes.has("deliveryPush");
+  if (realtime && push) wakeChannelMessageDelivery();
+  else if (realtime) wakeChannelMessageDelivery("realtime");
+  else if (push) wakeChannelMessageDelivery("push");
+  if (wakes.has("attachmentFetch")) wakeChannelAttachmentFetch();
+}
+
+async function applyChannelEventOnce(
+  tenantDb: Kysely<TenantDatabase>,
+  event: NormalizedChannelEvent,
+  wakes: Set<QueuedWake>,
+): Promise<AppliedChannelEvent> {
   assertNormalizedChannelEvent(event);
   if (!isDurableChannelEvent(event)) return { outcome: "transient" };
 
@@ -50,6 +106,9 @@ export async function applyNormalizedChannelEvent(
 
   try {
     return await tenantDb.transaction().execute(async (trx) => {
+      // Collect into a per-attempt set: a rolled-back attempt queued nothing.
+      const attempt = new Set<QueuedWake>();
+      queuedWakes.set(trx, attempt);
       const inbox = await trx
         .selectFrom("channel_event_inbox")
         .select(["status", "payload_digest"])
@@ -82,10 +141,17 @@ export async function applyNormalizedChannelEvent(
         .where("external_event_scope", "=", event.provider)
         .where("external_event_id", "=", event.eventId)
         .execute();
+      for (const wake of attempt) wakes.add(wake);
       return { outcome: "applied", ...applied };
     });
   } catch (error) {
-    await recordApplicationFailure(tenantDb, event, error);
+    try {
+      await recordApplicationFailure(tenantDb, event, error);
+    } catch (recordError) {
+      // The inbox row keeps its reservation time and may be due now.
+      wakes.add("eventRetry");
+      throw recordError;
+    }
     throw error;
   }
 }
@@ -1304,7 +1370,7 @@ async function replaceAttachments(
   payload: MessageUpsertEventPayload,
 ): Promise<void> {
   for (const attachment of payload.attachments ?? []) {
-    await trx
+    const stored = await trx
       .insertInto("message_attachments")
       .values({
         message_id: messageId,
@@ -1344,7 +1410,11 @@ async function replaceAttachments(
           updated_at: new Date(),
         }),
       )
-      .execute();
+      .returning(["status", "provider_attachment_id"])
+      .executeTakeFirst();
+    // Only a pending attachment with a provider id is ever fetched.
+    if (stored?.status === "pending" && stored.provider_attachment_id)
+      queueWake(trx, "attachmentFetch");
   }
 }
 
@@ -1372,11 +1442,15 @@ async function enqueueFanout(
   kinds: ReadonlyArray<"realtime" | "push"> = ["realtime", "push"],
 ): Promise<void> {
   for (const kind of kinds) {
-    await sql`INSERT INTO public.channel_message_delivery_outbox
+    const inserted =
+      await sql`INSERT INTO public.channel_message_delivery_outbox
         (company_id, channel_account_id, conversation_id, message_id, kind, case_event)
       VALUES
         (${companyId}::uuid, ${channelAccountId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, ${kind}, NULL)
       ON CONFLICT DO NOTHING`.execute(trx);
+    // Woken after commit, and only for a row this event actually queued.
+    if ((inserted.numAffectedRows ?? 0n) > 0n)
+      queueWake(trx, kind === "realtime" ? "deliveryRealtime" : "deliveryPush");
   }
 }
 

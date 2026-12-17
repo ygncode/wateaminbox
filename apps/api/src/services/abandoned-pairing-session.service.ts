@@ -1,4 +1,4 @@
-import { db } from "@wateaminbox/database";
+import { db, getTenantSchemaName } from "@wateaminbox/database";
 import { toDbDate } from "@wateaminbox/shared";
 import { type Kysely, sql } from "kysely";
 import { createLogger, formatError } from "../lib/logger.js";
@@ -7,6 +7,7 @@ import {
   enqueuePairedSessionStop,
   PAIRED_SESSION_STOP_POLICIES,
 } from "./handlers/connection-handlers.js";
+import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 import { updateSessionStatus } from "./whatsapp/session.js";
 
@@ -194,13 +195,22 @@ export async function reapAbandonedPairingSessions(
   return reaped;
 }
 
-async function executeCycle(): Promise<void> {
+export async function runAbandonedPairingSessionsCycle(): Promise<void> {
   const companies = await db
     .selectFrom("companies")
     .select("id")
     .where("status", "=", "active")
     .execute();
-  for (const company of companies) {
+  const candidates = await periodicSweepCandidates(
+    companies,
+    (companyId) =>
+      sql<boolean>`EXISTS (
+      SELECT 1 FROM ${sql.table(`${getTenantSchemaName(companyId)}.whatsapp_connection_sessions`)}
+      WHERE ended_at IS NULL AND status <> 'connected'
+        AND updated_at < now() - ${ABANDONED_AFTER_MS} * interval '1 millisecond'
+    )`,
+  );
+  for (const company of candidates) {
     if (stopping) return;
     try {
       await reapAbandonedPairingSessions(
@@ -222,7 +232,7 @@ export function initializeAbandonedPairingSessions(): void {
   stopping = false;
   const run = () => {
     if (inFlight || stopping) return;
-    inFlight = executeCycle()
+    inFlight = runAbandonedPairingSessionsCycle()
       .catch((error) => {
         logger.error(
           { err: formatError(error) },
