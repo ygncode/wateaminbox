@@ -230,3 +230,34 @@ describe("contact card formatting", () => {
     ]);
   });
 });
+
+describe("pending media connection", () => {
+  test("names the owning connection only while media is pending", () => {
+    const pending = formatMessageForConversation(
+      baseMessage({
+        message_type: "image",
+        media_direct_path: "/v/t62.x",
+        media_download_status: "pending",
+      }),
+      new Map(),
+      new Map(),
+    );
+    expect(pending.metadata.mediaPending).toBe(true);
+    expect(pending.metadata.mediaConnectionId).toBe(
+      "00000000-0000-4000-8000-000000000003",
+    );
+
+    const downloaded = formatMessageForConversation(
+      baseMessage({
+        message_type: "image",
+        media_url: "https://media.example/signed",
+        media_direct_path: "/v/t62.x",
+        media_download_status: "completed",
+      }),
+      new Map(),
+      new Map(),
+    );
+    expect(downloaded.metadata.mediaPending).toBe(false);
+    expect("mediaConnectionId" in downloaded.metadata).toBe(false);
+  });
+});
