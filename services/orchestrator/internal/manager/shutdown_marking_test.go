@@ -40,13 +40,19 @@ func startRecoveredTestWorkers(t *testing.T, n int) ([]*exec.Cmd, *Manager) {
 			Status:       types.StatusConnected,
 			PID:          cmd.Process.Pid,
 		}
+		waitForRecognisedWorker(t, m, cmd.Process.Pid, "company", id)
 		cmds = append(cmds, cmd)
 	}
 	return cmds, m
 }
 
+// alive reports whether cmd's process is still running. A process that has
+// exited but not yet been reaped by the background cmd.Wait still answers
+// signal 0, and a recovered-worker stop returns as soon as its PID is a zombie,
+// so a zombie counts as stopped here exactly as it does in waitForProcessExit.
 func alive(cmd *exec.Cmd) bool {
-	return cmd.Process.Signal(os.Signal(syscall.Signal(0))) == nil
+	return cmd.Process.Signal(os.Signal(syscall.Signal(0))) == nil &&
+		!processIsZombie(cmd.Process.Pid)
 }
 
 // The regression this guards: marking each worker immediately before stopping it

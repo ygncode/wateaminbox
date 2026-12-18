@@ -31,14 +31,27 @@ func startRecoveredTestWorker(t *testing.T) (*exec.Cmd, *Manager) {
 		Status:       types.StatusConnected,
 		PID:          cmd.Process.Pid,
 	}
-	// Linux may briefly expose the new PID before /proc/<pid>/environ reflects
-	// the exec'd child's identity. Recovered production workers are long-lived;
-	// wait for that equivalent precondition instead of racing the fixture.
-	require.Eventually(t, func() bool {
-		matches, err := m.isExpectedWorkerProcess(cmd.Process.Pid, "company", "recovered")
-		return err == nil && matches
-	}, time.Second, 10*time.Millisecond)
+	waitForRecognisedWorker(t, m, cmd.Process.Pid, "company", "recovered")
 	return cmd, m
+}
+
+// waitForRecognisedWorker blocks until the identity check accepts pid as the
+// worker for companyID/connectionID.
+//
+// cmd.Start returning does not mean the child is fully visible as the new
+// program: until the kernel has finished the exec, /proc/<pid>/exe can still
+// name the test binary and /proc/<pid>/environ can still be empty. A fixture
+// that registers the PID as a recovered worker and stops it immediately can
+// therefore race the exec, and the fail-closed identity check correctly refuses
+// it as a reused PID. Recovered production workers were started long before,
+// so wait for that same precondition instead of racing the fixture.
+func waitForRecognisedWorker(t *testing.T, m *Manager, pid int, companyID, connectionID string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		matches, err := m.isExpectedWorkerProcess(pid, companyID, connectionID)
+		return err == nil && matches
+	}, 5*time.Second, 5*time.Millisecond,
+		"worker %s (PID %d) never became recognisable after exec", connectionID, pid)
 }
 
 func TestStopWorker_RecoveredProcess(t *testing.T) {
@@ -49,7 +62,7 @@ func TestStopWorker_RecoveredProcess(t *testing.T) {
 	require.NoError(t, m.StopWorker(ctx, "company", "recovered", "test disconnect"))
 	_, exists := m.GetWorkerStatus("recovered")
 	assert.False(t, exists)
-	assert.Error(t, cmd.Process.Signal(os.Signal(syscall.Signal(0))))
+	assert.False(t, alive(cmd), "the recovered worker should have been stopped")
 }
 
 func TestStopWorker_RefusesReusedPID(t *testing.T) {

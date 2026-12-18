@@ -474,3 +474,22 @@ func TestRestartBudgetIsClearedAgainAfterAReconnect(t *testing.T) {
 	assert.Equal(t, 0, worker.RestartCount)
 	assert.Len(t, recorder.recorded(), 2, "each recovery to full readiness clears the budget")
 }
+
+func TestVerifiedRuntimeStatusRefreshesLastActivity(t *testing.T) {
+	manager := New(Config{})
+	old := time.Now().Add(-time.Hour)
+	manager.workers["connection"] = &WorkerProcess{
+		CompanyID: "company", ConnectionID: "connection", LaunchID: "launch",
+		ArtifactVersion: "v2", readinessToken: testReadinessToken, LastActivity: old,
+	}
+
+	forged := runtimeStatus("company", "connection", "launch", "v2", sharednats.WorkerRuntimeStatusProcessReady)
+	forged.Signature, _ = sharednats.SignWorkerRuntimeStatus(forged, "other-launch-token")
+	manager.RecordWorkerRuntimeStatus(forged)
+	worker, _ := manager.GetWorkerStatus("connection")
+	assert.Equal(t, old, worker.LastActivity, "an unverified signal must not count as activity")
+
+	manager.RecordWorkerRuntimeStatus(runtimeStatus("company", "connection", "launch", "v2", sharednats.WorkerRuntimeStatusProcessReady))
+	worker, _ = manager.GetWorkerStatus("connection")
+	assert.True(t, worker.LastActivity.After(old), "a verified signal is worker activity")
+}

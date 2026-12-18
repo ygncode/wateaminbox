@@ -1010,6 +1010,9 @@ func (m *Manager) RecordWorkerRuntimeStatus(status sharednats.WorkerRuntimeStatu
 		return
 	}
 	worker.LastRuntimeSignalAt = signalTime
+	// A verified signal from the current generation is the only worker
+	// activity the orchestrator observes; reflect it in LastActivity.
+	worker.LastActivity = time.Now()
 	complete := worker.ProcessReady && worker.RuntimeConnected && worker.Authenticated
 	// A generation that is fully up has earned a fresh restart budget. Clearing
 	// it here is what makes the budget count consecutive failures instead of

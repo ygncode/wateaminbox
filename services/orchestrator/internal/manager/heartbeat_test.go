@@ -1,7 +1,9 @@
 package manager
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"os/exec"
 	"sync"
@@ -203,4 +205,62 @@ func TestHealthCheck_RunsWithoutARegistry(t *testing.T) {
 	_, exists := m.GetWorkerStatus(id)
 	assert.True(t, exists, "worker should be untouched when there is nothing to record to")
 	assert.True(t, processAlive(cmd), "process should be untouched when there is nothing to record to")
+}
+
+// Regression: the health check logged "has stale activity" for every healthy
+// worker every interval once it had been up five minutes, because nothing on
+// the WhatsApp traffic path updates LastActivity. Liveness is the PID check and
+// the durable heartbeat; the health check must not report traffic it cannot see.
+func TestHealthCheck_DoesNotLogStaleActivityForIdleLiveWorker(t *testing.T) {
+	const id = "connection-a"
+	m, _ := startTrackedTestWorker(t, id)
+	m.mu.Lock()
+	m.workers[id].LastActivity = time.Now().Add(-24 * time.Hour)
+	m.mu.Unlock()
+
+	var (
+		mu    sync.Mutex
+		beats int
+	)
+	m.recordWorkerHeartbeat = func(_ context.Context, _, _, _ string) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		beats++
+		return true, nil
+	}
+
+	var buf safeBuffer
+	previous := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	m.wg.Add(1)
+	go m.healthCheckWorker(ctx, id, m.workers[id].LaunchID)
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return beats >= 3
+	}, 2*time.Second, 10*time.Millisecond)
+	cancel()
+	m.wg.Wait()
+
+	assert.NotContains(t, buf.String(), "stale activity")
+}
+
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
