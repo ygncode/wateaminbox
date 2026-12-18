@@ -32,7 +32,6 @@ func (m *Manager) healthCheckWorker(ctx context.Context, connectionID, launchID 
 				return
 			}
 			pid := worker.PID
-			lastActivity := worker.LastActivity
 			m.mu.RUnlock()
 
 			// Check if process is still running using PID
@@ -71,11 +70,11 @@ func (m *Manager) healthCheckWorker(ctx context.Context, connectionID, launchID 
 				}
 			}
 
-			// Check for stale activity. This is about WhatsApp traffic, not
-			// liveness: an idle connection legitimately sees none for hours.
-			if time.Since(lastActivity) > 5*time.Minute {
-				log.Printf("Health check: worker %s has stale activity (last: %v)", connectionID, lastActivity)
-			}
+			// There is deliberately no "stale activity" check here. WhatsApp
+			// traffic flows from the worker straight to NATS and never passes
+			// through the orchestrator, so LastActivity cannot measure it, and an
+			// idle connection legitimately sees no traffic for hours. The former
+			// check logged a warning for every healthy worker every interval.
 		}
 	}
 }
