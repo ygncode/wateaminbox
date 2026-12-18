@@ -46,6 +46,7 @@ func startStubbornTestWorkers(t *testing.T, n int) ([]*exec.Cmd, *Manager) {
 			Status:       types.StatusConnected,
 			PID:          cmd.Process.Pid,
 		}
+		waitForRecognisedWorker(t, m, cmd.Process.Pid, "company", id)
 		cmds = append(cmds, cmd)
 	}
 	return cmds, m

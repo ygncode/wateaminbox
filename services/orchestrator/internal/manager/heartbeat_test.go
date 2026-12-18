@@ -230,8 +230,9 @@ func TestHealthCheck_DoesNotLogStaleActivityForIdleLiveWorker(t *testing.T) {
 	}
 
 	var buf safeBuffer
+	previous := log.Writer()
 	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	t.Cleanup(func() { log.SetOutput(previous) })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.wg.Add(1)
