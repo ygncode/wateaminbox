@@ -1,9 +1,11 @@
 import type { Message } from "@wateaminbox/shared";
 import { Image as ImageIcon, Play, Video } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { GroupParticipant } from "@/hooks/useGroups";
 import { cn } from "@/lib/utils";
 import { LinkifiedText } from "./LinkifiedText";
+import { buildAlbumLightboxItems } from "./media-lightbox-gallery";
 import { MediaLightbox } from "./MediaLightbox";
 
 interface MediaAlbumContentProps {
@@ -30,6 +32,7 @@ export function MediaAlbumContent({
   mentionParticipants = [],
   enableMediaPreview = true,
 }: MediaAlbumContentProps) {
+  const { t } = useTranslation();
   const visibleMessages = messages.slice(0, 4);
   const totalCount = Math.max(expectedCount, messages.length);
   const hiddenCount = Math.max(0, totalCount - visibleMessages.length);
@@ -38,11 +41,20 @@ export function MediaAlbumContent({
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
     null,
   );
-  const selectedMessage = useMemo(
-    () => messages.find((message) => message.id === selectedMessageId) ?? null,
-    [messages, selectedMessageId],
+  const lightboxItems = useMemo(
+    () => buildAlbumLightboxItems(messages, caption),
+    [messages, caption],
   );
-  const selectedUrl = selectedMessage?.metadata?.mediaUrl;
+  const selectedIndex = lightboxItems.findIndex(
+    (item) => item.id === selectedMessageId,
+  );
+
+  // The open item left the album (deleted, re-grouped): drop the selection so
+  // the lightbox does not reopen by itself if the item comes back.
+  useEffect(() => {
+    if (selectedMessageId !== null && selectedIndex < 0)
+      setSelectedMessageId(null);
+  }, [selectedIndex, selectedMessageId]);
 
   return (
     <div className="w-[min(31rem,72vw)] max-w-full">
@@ -55,6 +67,8 @@ export function MediaAlbumContent({
       >
         {visibleMessages.map((albumMessage, index) => {
           const mediaUrl = albumMessage.metadata?.mediaUrl;
+          // Any tile opens the gallery (including "+N"); items without media
+          // show a placeholder there and the others stay reachable.
           const isVideo = albumMessage.messageType === "video";
           const showRemainder =
             hiddenCount > 0 && index === visibleMessages.length - 1;
@@ -70,7 +84,7 @@ export function MediaAlbumContent({
                 enableMediaPreview ? "cursor-pointer" : "pointer-events-none",
               )}
               onClick={(event) => {
-                if (!enableMediaPreview || !mediaUrl) return;
+                if (!enableMediaPreview) return;
                 event.stopPropagation();
                 setSelectedMessageId(albumMessage.id);
               }}
@@ -137,18 +151,21 @@ export function MediaAlbumContent({
         />
       )}
 
-      {selectedMessage && selectedUrl && (
+      {selectedIndex >= 0 && (
         <MediaLightbox
           open
           onOpenChange={(open) => {
             if (!open) setSelectedMessageId(null);
           }}
-          src={selectedUrl}
-          alt={caption || "Album media"}
-          caption={caption}
-          mediaType={
-            selectedMessage.messageType === "video" ? "video" : undefined
-          }
+          src={lightboxItems[selectedIndex].src ?? ""}
+          alt={caption || t("chat.albumMedia", "Album media")}
+          totalCount={totalCount}
+          items={lightboxItems}
+          index={selectedIndex}
+          onIndexChange={(next) => {
+            const item = lightboxItems[next];
+            if (item) setSelectedMessageId(item.id);
+          }}
         />
       )}
     </div>

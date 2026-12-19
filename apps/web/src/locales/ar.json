@@ -289,6 +289,12 @@
     "whatsappAccount": "حساب WhatsApp",
     "zoomIn": "تكبير",
     "zoomOut": "تصغير",
+    "albumMedia": "وسائط الألبوم",
+    "albumPhotoLabel": "الصورة {{current}} من {{total}}",
+    "albumVideoLabel": "الفيديو {{current}} من {{total}}",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "الوسائط التالية",
+    "previousMedia": "الوسائط السابقة",
     "outcomes": {
       "handled": "تمت المعالجة",
       "handledHint": "قمنا بالرد وحل الحالة",

@@ -289,6 +289,12 @@
     "whatsappAccount": "WhatsApp account",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
+    "albumMedia": "Album media",
+    "albumPhotoLabel": "Photo {{current}} of {{total}}",
+    "albumVideoLabel": "Video {{current}} of {{total}}",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "Next media",
+    "previousMedia": "Previous media",
     "outcomes": {
       "handled": "Handled",
       "handledHint": "We replied and resolved it",

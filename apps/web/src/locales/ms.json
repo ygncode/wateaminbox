@@ -289,6 +289,12 @@
     "whatsappAccount": "Akaun WhatsApp",
     "zoomIn": "Zum masuk",
     "zoomOut": "Zum keluar",
+    "albumMedia": "Media album",
+    "albumPhotoLabel": "Foto {{current}} daripada {{total}}",
+    "albumVideoLabel": "Video {{current}} daripada {{total}}",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "Media seterusnya",
+    "previousMedia": "Media sebelumnya",
     "outcomes": {
       "handled": "Ditangani",
       "handledHint": "Kami telah membalas dan menyelesaikannya",

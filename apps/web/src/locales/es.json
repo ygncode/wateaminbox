@@ -289,6 +289,12 @@
     "whatsappAccount": "Cuenta de WhatsApp",
     "zoomIn": "Acercar",
     "zoomOut": "Alejar",
+    "albumMedia": "Multimedia del álbum",
+    "albumPhotoLabel": "Foto {{current}} de {{total}}",
+    "albumVideoLabel": "Video {{current}} de {{total}}",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "Archivo multimedia siguiente",
+    "previousMedia": "Archivo multimedia anterior",
     "outcomes": {
       "handled": "Atendida",
       "handledHint": "Respondimos y la resolvimos",
