@@ -1471,7 +1471,19 @@
     "previousResult": "Resultado anterior",
     "previousResultHint": "Anterior (Shift+Enter)",
     "resultPosition": "{{current}} de {{total}}",
-    "noResultsShort": "Sin resultados"
+    "noResultsShort": "Sin resultados",
+    "inboxPlaceholder": "Buscar",
+    "inboxPlaceholderFocused": "Buscar chats y mensajes",
+    "inboxAria": "Buscar chats y mensajes",
+    "chatsSection": "Chats",
+    "messagesSection": "Mensajes",
+    "showAllChats": "Mostrar todos los chats coincidentes",
+    "showMoreMessages": "Mostrar más mensajes",
+    "loadingMoreMessages": "Cargando más mensajes…",
+    "messagesFailed": "No se pudieron buscar los mensajes",
+    "noMessageResults": "Ningún mensaje coincide",
+    "noResultsTitle": "No se encontraron chats ni mensajes",
+    "sentMessage": "Enviado"
   },
   "audit": {
     "action": "Acción",

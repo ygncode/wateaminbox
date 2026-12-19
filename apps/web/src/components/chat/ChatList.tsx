@@ -30,6 +30,10 @@ import type {
   ConversationStatusFilter,
 } from "../../hooks/useChats";
 import { inboxKeys, useInbox } from "../../hooks/useInbox";
+import {
+  type MessageSearchResult,
+  useInboxMessageSearch,
+} from "../../hooks/useSearch";
 import { usePrefetchContact } from "../../hooks/usePrefetch";
 import { useWhatsAppConnections } from "../../hooks/useWhatsAppConnections";
 import { workspacePath } from "../../lib/workspace-routes";
@@ -47,6 +51,11 @@ import {
 } from "../ui/select";
 import { ChatListSearch } from "./ChatListSearch";
 import { ChatListRowsSkeleton } from "./ChatListSkeleton";
+import {
+  ChatSearchMessageRow,
+  ChatSearchMessageRowSkeleton,
+  ChatSearchSectionHeader,
+} from "./ChatSearchMessageRow";
 import { getConnectionLabel } from "./ConnectionIdentity";
 import {
   CONVERSATION_STATUS_OPTIONS,
@@ -59,9 +68,17 @@ import {
   shouldLoadNewerChats,
 } from "./chat-list-pagination";
 import { resolveInboxConnectionState } from "./inbox-connection-state";
-import { VirtualizedChatRows } from "./VirtualizedChatRows";
+import { SelectableRow, VirtualizedChatRows } from "./VirtualizedChatRows";
 
 const MAX_TAG_FILTERS = 50;
+/** Typing pauses this long before the inbox and message searches run. */
+const SEARCH_DEBOUNCE_MS = 300;
+/** Conversations shown above the message hits before "Show all chats". */
+const SEARCH_CHAT_PREVIEW = 5;
+/** The API matches messages from two characters up. */
+const MIN_MESSAGE_QUERY = 2;
+const SEARCH_MORE_BUTTON_CLASS =
+  "list-row flex min-h-11 w-full items-center px-3 text-start text-[13px] font-medium text-accent transition-colors hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 disabled:opacity-60";
 
 const ASSIGNMENT_OPTIONS = [
   {
@@ -89,13 +106,25 @@ const ASSIGNMENT_OPTIONS = [
 export const ChatList = memo(function ChatList({
   selectedChatId,
   onChatSelect,
+  onMessageSelect,
   className = "",
 }: ChatListProps) {
   const { t } = useTranslation();
   const { activeWorkspace, can } = useWorkspace();
   const queryClient = useQueryClient();
 
-  const [searchQuery, setSearchQuery] = useState("");
+  // What is typed, and the settled value both searches actually run with.
+  const [searchInput, setSearchInput] = useState("");
+  const debouncedSearch = useDebounce(searchInput.trim(), SEARCH_DEBOUNCE_MS);
+  // Clearing the box takes effect at once; only typing waits.
+  const searchQuery = searchInput.trim() ? debouncedSearch : "";
+  const isSearchSettling = searchInput.trim() !== searchQuery;
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  // From two characters the list becomes results: conversations first, then
+  // the messages that match.
+  const isResultsView = searchQuery.length >= MIN_MESSAGE_QUERY;
+  const [showAllChatResults, setShowAllChatResults] = useState(false);
+  const [openedMessageId, setOpenedMessageId] = useState<string | null>(null);
   // Restored once on mount so a refresh lands back on the view the user left.
   const [restoredFilters] = useState(readChatListFilters);
   const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>(
@@ -240,17 +269,52 @@ export const ChatList = memo(function ChatList({
   useEffect(() => {
     const root = scrollContainerRef.current;
     const footer = paginationFooterRef.current;
-    if (!root || !footer || !hasNextPage) return;
+    // The results view lists message hits below the conversations, so the end
+    // of the scroll area is not the end of the conversations: page them from
+    // its own button instead.
+    if (!root || !footer || !hasNextPage || isResultsView) return;
     return observeChatListEnd(root, footer, loadMore);
-  }, [hasNextPage, loadMore]);
+  }, [hasNextPage, loadMore, isResultsView]);
 
   const handleSearchChange = useCallback((value: string) => {
-    setSearchQuery(value);
+    setSearchInput(value);
   }, []);
 
   const handleSearchClear = useCallback(() => {
-    setSearchQuery("");
+    setSearchInput("");
   }, []);
+
+  const messageSearch = useInboxMessageSearch(searchQuery, {
+    accountId: accountFilter !== "all" ? accountFilter : undefined,
+    enabled: isResultsView,
+  });
+  const messageHits = useMemo(
+    () => messageSearch.data?.pages.flatMap((page) => page.data) ?? [],
+    [messageSearch.data],
+  );
+  // Rows held over from the previous query are marked with that query.
+  const messageHitsQuery = messageSearch.data?.pages[0]?.query ?? searchQuery;
+  const messageHitTotal = messageSearch.data?.pages[0]?.pagination.total ?? 0;
+  const areMessageHitsStale =
+    isSearchSettling || messageSearch.isPlaceholderData;
+  const isMessageSearchPending =
+    isResultsView && messageHits.length === 0 && messageSearch.isPending;
+
+  useEffect(() => {
+    setShowAllChatResults(false);
+    setOpenedMessageId(null);
+  }, [searchQuery, accountFilter]);
+
+  const handleMessageHitSelect = useCallback(
+    (hit: MessageSearchResult) => {
+      const chatId = hit.conversationId || hit.contactId;
+      if (!chatId) return;
+      setOpenedMessageId(hit.id);
+      if (onMessageSelect) onMessageSelect(chatId, hit.id);
+      else onChatSelect(chatId);
+    },
+    [onChatSelect, onMessageSelect],
+  );
 
   const handleChatClick = useCallback(
     (chatId: string) => {
@@ -341,6 +405,21 @@ export const ChatList = memo(function ChatList({
   // apart and the list is not already scoped to one.
   const showRowAccount = inboxAccounts.length > 1 && accountFilter === "all";
 
+  const chatResults = showAllChatResults
+    ? visibleChats
+    : visibleChats.slice(0, SEARCH_CHAT_PREVIEW);
+  const hasMoreChatResults =
+    !showAllChatResults &&
+    (visibleChats.length > SEARCH_CHAT_PREVIEW || hasNextPage);
+  const hasNoMessageHits =
+    messageHits.length === 0 &&
+    !isMessageSearchPending &&
+    !messageSearch.isError;
+  // Nothing matched anywhere: one empty state instead of two empty sections.
+  const hasNoResults = isResultsView
+    ? isEmpty && hasNoMessageHits
+    : isEmpty && Boolean(searchQuery);
+
   return (
     <div
       data-sk="list-pane"
@@ -360,12 +439,23 @@ export const ChatList = memo(function ChatList({
       >
         <div className="min-w-0 flex-1">
           <ChatListSearch
-            value={searchQuery}
+            value={searchInput}
             onChange={handleSearchChange}
             onClear={handleSearchClear}
+            onFocusChange={setIsSearchFocused}
+            placeholder={
+              isSearchFocused
+                ? t(
+                    "search.inboxPlaceholderFocused",
+                    "Search chats and messages",
+                  )
+                : undefined
+            }
           />
         </div>
-        {inboxAccounts.length > 1 && (
+        {/* While the box has focus it takes the whole row; beside the account
+            scope and the new-contact button it was a few characters wide. */}
+        {!isSearchFocused && inboxAccounts.length > 1 && (
           <Select value={accountFilter} onValueChange={setAccountFilter}>
             <SelectTrigger
               className="h-9 w-auto max-w-[10.5rem] text-xs"
@@ -407,7 +497,7 @@ export const ChatList = memo(function ChatList({
             </SelectContent>
           </Select>
         )}
-        {connectionState !== "no-connections" && (
+        {!isSearchFocused && connectionState !== "no-connections" && (
           <button
             type="button"
             onClick={() => setIsAddContactOpen(true)}
@@ -724,6 +814,7 @@ export const ChatList = memo(function ChatList({
       >
         {/* Loading State */}
         {!isError &&
+          !isResultsView &&
           visibleChats.length === 0 &&
           (isLoading || connectionState === "loading") && (
             <div aria-hidden="true">
@@ -758,7 +849,7 @@ export const ChatList = memo(function ChatList({
         )}
 
         {/* Empty State - No Search Results */}
-        {isEmpty && searchQuery && (
+        {hasNoResults && (
           <div className="flex flex-col items-center justify-center h-full px-4 py-8 text-center">
             <svg
               className="w-12 h-12 text-fg-subtle mb-4"
@@ -774,7 +865,9 @@ export const ChatList = memo(function ChatList({
               />
             </svg>
             <p className="text-fg font-medium">
-              {t("chat.noChats", "No chats found")}
+              {isResultsView
+                ? t("search.noResultsTitle", "No chats or messages found")
+                : t("chat.noChats", "No chats found")}
             </p>
             <p className="text-sm text-fg-muted mt-1">
               {t("chat.noResultsFor", {
@@ -974,7 +1067,111 @@ export const ChatList = memo(function ChatList({
           )}
 
         {/* Virtualized Chat List Items */}
-        {visibleChats.length > 0 && (
+        {isResultsView && !hasNoResults && (
+          <div
+            className={cn(
+              "transition-opacity duration-150",
+              areMessageHitsStale && "opacity-60",
+            )}
+          >
+            {(visibleChats.length > 0 || isLoading) && (
+              <>
+                <ChatSearchSectionHeader
+                  label={t("search.chatsSection", "Chats")}
+                />
+                {visibleChats.length === 0 ? (
+                  <ChatListRowsSkeleton count={2} />
+                ) : (
+                  chatResults.map((chat) => (
+                    <SelectableRow
+                      key={chat.id}
+                      chat={chat}
+                      selectedChatId={selectedChatId}
+                      onChatSelect={handleChatClick}
+                      onPrefetch={prefetchContact}
+                      showAccount={showRowAccount}
+                    />
+                  ))
+                )}
+                {hasMoreChatResults && (
+                  <button
+                    type="button"
+                    className={SEARCH_MORE_BUTTON_CLASS}
+                    onClick={() => setShowAllChatResults(true)}
+                  >
+                    {t("search.showAllChats", "Show all matching chats")}
+                  </button>
+                )}
+                {showAllChatResults && hasNextPage && (
+                  <button
+                    type="button"
+                    className={SEARCH_MORE_BUTTON_CLASS}
+                    disabled={isFetching}
+                    onClick={loadMore}
+                  >
+                    {isFetching
+                      ? t("chat.loadingMore", "Loading more chats…")
+                      : t("chat.loadMore", "Load more chats")}
+                  </button>
+                )}
+              </>
+            )}
+
+            <ChatSearchSectionHeader
+              label={t("search.messagesSection", "Messages")}
+              count={messageHits.length > 0 ? messageHitTotal : undefined}
+            />
+            {isMessageSearchPending &&
+              [0, 1, 2, 3].map((index) => (
+                <ChatSearchMessageRowSkeleton key={index} index={index} />
+              ))}
+            {messageSearch.isError && messageHits.length === 0 && (
+              <div
+                className="flex items-center justify-between gap-3 px-[calc(var(--row-inset)+0.75rem)] py-4 text-[13px] text-fg-muted"
+                role="status"
+              >
+                <span>
+                  {t("search.messagesFailed", "Could not search messages")}
+                </span>
+                <button
+                  type="button"
+                  className="shrink-0 rounded px-2 py-1 font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  onClick={() => void messageSearch.refetch()}
+                >
+                  {t("common.retry", "Retry")}
+                </button>
+              </div>
+            )}
+            {hasNoMessageHits && (
+              <p className="px-[calc(var(--row-inset)+0.75rem)] py-4 text-[13px] text-fg-muted">
+                {t("search.noMessageResults", "No messages match")}
+              </p>
+            )}
+            {messageHits.map((hit) => (
+              <ChatSearchMessageRow
+                key={hit.id}
+                result={hit}
+                query={messageHitsQuery}
+                isSelected={openedMessageId === hit.id}
+                onSelect={handleMessageHitSelect}
+              />
+            ))}
+            {messageSearch.hasNextPage && (
+              <button
+                type="button"
+                className={SEARCH_MORE_BUTTON_CLASS}
+                disabled={messageSearch.isFetchingNextPage}
+                onClick={() => void messageSearch.fetchNextPage()}
+              >
+                {messageSearch.isFetchingNextPage
+                  ? t("search.loadingMoreMessages", "Loading more messages…")
+                  : t("search.showMoreMessages", "Show more messages")}
+              </button>
+            )}
+          </div>
+        )}
+
+        {!isResultsView && visibleChats.length > 0 && (
           <VirtualizedChatRows
             key={listScope}
             chats={visibleChats}
@@ -990,7 +1187,7 @@ export const ChatList = memo(function ChatList({
         )}
 
         <div ref={paginationFooterRef}>
-          {(hasNextPage || paginationError) && (
+          {!isResultsView && (hasNextPage || paginationError) && (
             <div className="flex min-h-12 flex-col items-center justify-center gap-1 px-4 py-3 text-xs text-fg-muted">
               {paginationError && (
                 <p role="status">

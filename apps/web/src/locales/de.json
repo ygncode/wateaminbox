@@ -1448,7 +1448,19 @@
     "previousResult": "Vorheriges Ergebnis",
     "previousResultHint": "Zurück (Shift+Enter)",
     "resultPosition": "{{current}} von {{total}}",
-    "noResultsShort": "Keine Ergebnisse"
+    "noResultsShort": "Keine Ergebnisse",
+    "inboxPlaceholder": "Suchen",
+    "inboxPlaceholderFocused": "Chats und Nachrichten durchsuchen",
+    "inboxAria": "Chats und Nachrichten durchsuchen",
+    "chatsSection": "Chats",
+    "messagesSection": "Nachrichten",
+    "showAllChats": "Alle passenden Chats anzeigen",
+    "showMoreMessages": "Weitere Nachrichten anzeigen",
+    "loadingMoreMessages": "Weitere Nachrichten werden geladen…",
+    "messagesFailed": "Nachrichten konnten nicht durchsucht werden",
+    "noMessageResults": "Keine passenden Nachrichten",
+    "noResultsTitle": "Keine Chats oder Nachrichten gefunden",
+    "sentMessage": "Gesendet"
   },
   "audit": {
     "action": "Aktion",

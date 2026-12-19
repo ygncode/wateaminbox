@@ -1471,7 +1471,19 @@
     "previousResult": "Résultat précédent",
     "previousResultHint": "Précédent (Shift+Entrée)",
     "resultPosition": "{{current}} sur {{total}}",
-    "noResultsShort": "Aucun résultat"
+    "noResultsShort": "Aucun résultat",
+    "inboxPlaceholder": "Rechercher",
+    "inboxPlaceholderFocused": "Rechercher des discussions et des messages",
+    "inboxAria": "Rechercher des discussions et des messages",
+    "chatsSection": "Discussions",
+    "messagesSection": "Messages",
+    "showAllChats": "Afficher toutes les discussions correspondantes",
+    "showMoreMessages": "Afficher plus de messages",
+    "loadingMoreMessages": "Chargement d’autres messages…",
+    "messagesFailed": "Impossible de rechercher les messages",
+    "noMessageResults": "Aucun message ne correspond",
+    "noResultsTitle": "Aucune discussion ni aucun message trouvé",
+    "sentMessage": "Envoyé"
   },
   "audit": {
     "action": "Action",

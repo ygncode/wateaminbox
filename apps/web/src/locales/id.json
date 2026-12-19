@@ -1425,7 +1425,19 @@
     "previousResult": "Hasil sebelumnya",
     "previousResultHint": "Sebelumnya (Shift+Enter)",
     "resultPosition": "{{current}} dari {{total}}",
-    "noResultsShort": "Tidak ada hasil"
+    "noResultsShort": "Tidak ada hasil",
+    "inboxPlaceholder": "Cari",
+    "inboxPlaceholderFocused": "Cari chat dan pesan",
+    "inboxAria": "Cari chat dan pesan",
+    "chatsSection": "Chat",
+    "messagesSection": "Pesan",
+    "showAllChats": "Tampilkan semua chat yang cocok",
+    "showMoreMessages": "Tampilkan lebih banyak pesan",
+    "loadingMoreMessages": "Memuat lebih banyak pesan…",
+    "messagesFailed": "Tidak dapat mencari pesan",
+    "noMessageResults": "Tidak ada pesan yang cocok",
+    "noResultsTitle": "Tidak ada chat atau pesan yang ditemukan",
+    "sentMessage": "Terkirim"
   },
   "audit": {
     "action": "Tindakan",

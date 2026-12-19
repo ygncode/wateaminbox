@@ -95,6 +95,8 @@ export interface Chat {
 export interface ChatListProps {
   selectedChatId?: string;
   onChatSelect: (chatId: string) => void;
+  /** Open a conversation at one message (a message hit in the inbox search). */
+  onMessageSelect?: (chatId: string, messageId: string) => void;
   className?: string;
 }
 
@@ -112,5 +114,7 @@ export interface ChatListSearchProps {
   value: string;
   onChange: (value: string) => void;
   onClear: () => void;
+  /** Focus entered or left the box; the list gives it the whole row meanwhile. */
+  onFocusChange?: (focused: boolean) => void;
   placeholder?: string;
 }

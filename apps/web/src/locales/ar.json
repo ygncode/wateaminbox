@@ -1540,7 +1540,19 @@
     "previousResult": "النتيجة السابقة",
     "previousResultHint": "السابق (Shift+Enter)",
     "resultPosition": "{{current}} من {{total}}",
-    "noResultsShort": "لا نتائج"
+    "noResultsShort": "لا نتائج",
+    "inboxPlaceholder": "بحث",
+    "inboxPlaceholderFocused": "ابحث في المحادثات والرسائل",
+    "inboxAria": "ابحث في المحادثات والرسائل",
+    "chatsSection": "المحادثات",
+    "messagesSection": "الرسائل",
+    "showAllChats": "عرض كل المحادثات المطابقة",
+    "showMoreMessages": "عرض المزيد من الرسائل",
+    "loadingMoreMessages": "جارٍ تحميل المزيد من الرسائل…",
+    "messagesFailed": "تعذّر البحث في الرسائل",
+    "noMessageResults": "لا توجد رسائل مطابقة",
+    "noResultsTitle": "لم يُعثر على محادثات أو رسائل",
+    "sentMessage": "مُرسلة"
   },
   "audit": {
     "action": "الإجراء",

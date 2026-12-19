@@ -1425,7 +1425,19 @@
     "previousResult": "Hasil sebelumnya",
     "previousResultHint": "Sebelumnya (Shift+Enter)",
     "resultPosition": "{{current}} daripada {{total}}",
-    "noResultsShort": "Tiada hasil"
+    "noResultsShort": "Tiada hasil",
+    "inboxPlaceholder": "Cari",
+    "inboxPlaceholderFocused": "Cari sembang dan mesej",
+    "inboxAria": "Cari sembang dan mesej",
+    "chatsSection": "Sembang",
+    "messagesSection": "Mesej",
+    "showAllChats": "Tunjukkan semua sembang yang sepadan",
+    "showMoreMessages": "Tunjukkan lebih banyak mesej",
+    "loadingMoreMessages": "Memuatkan lebih banyak mesej…",
+    "messagesFailed": "Tidak dapat mencari mesej",
+    "noMessageResults": "Tiada mesej yang sepadan",
+    "noResultsTitle": "Tiada sembang atau mesej ditemui",
+    "sentMessage": "Dihantar"
   },
   "audit": {
     "action": "Tindakan",

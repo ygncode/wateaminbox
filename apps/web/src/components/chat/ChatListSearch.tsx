@@ -1,15 +1,19 @@
+import { Search, X } from "lucide-react";
 import { useCallback, useRef } from "react";
-import type { ChatListSearchProps } from "../../types/chat";
 import { useTranslation } from "react-i18next";
+import type { ChatListSearchProps } from "../../types/chat";
+import { Input } from "../ui/input";
 
 /**
- * Search input component for filtering chat contacts
- * Features search icon, input field, and clear button
+ * The inbox search box: finds conversations by who they are with and messages
+ * by what they say. It uses the shared field style, so focus is the same quiet
+ * ring every other input has.
  */
 export function ChatListSearch({
   value,
   onChange,
   onClear,
+  onFocusChange,
   placeholder,
 }: ChatListSearchProps) {
   const { t } = useTranslation();
@@ -23,67 +27,43 @@ export function ChatListSearch({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Escape") {
-        handleClear();
-      }
+      if (e.key !== "Escape") return;
+      // First Escape empties the box, the second one leaves it.
+      if (value) handleClear();
+      else inputRef.current?.blur();
     },
-    [handleClear],
+    [handleClear, value],
   );
 
   return (
-    <div className="relative flex items-center w-full">
-      {/* Search Icon */}
-      <div className="absolute start-3 pointer-events-none">
-        <svg
-          className="w-4 h-4 text-fg-subtle"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-          />
-        </svg>
-      </div>
-
-      {/* Search Input */}
-      <input
+    <div className="relative flex w-full items-center">
+      <Search
+        className="pointer-events-none absolute start-3 size-4 text-fg-subtle"
+        aria-hidden="true"
+      />
+      <Input
         ref={inputRef}
         type="text"
+        enterKeyHint="search"
+        autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder={
-          placeholder ?? t("chat.searchContactsPlaceholder", "Search contacts")
-        }
-        className="w-full py-2 ps-9 pe-8 text-sm bg-muted border border-line rounded-lg text-fg placeholder-fg-subtle focus:outline-none focus:border-primary focus:ring-1 focus:ring-ring focus:bg-surface transition-all"
-        aria-label={t("chat.searchContactsAria", "Search contacts")}
+        onFocus={() => onFocusChange?.(true)}
+        onBlur={() => onFocusChange?.(false)}
+        placeholder={placeholder ?? t("search.inboxPlaceholder", "Search")}
+        className="h-[38px] ps-9 pe-9"
+        aria-label={t("search.inboxAria", "Search chats and messages")}
+        data-testid="chat-list-search"
       />
-
-      {/* Clear Button - only visible when there's input */}
       {value && (
         <button
           type="button"
           onClick={handleClear}
-          className="absolute end-2 p-1 text-fg-subtle hover:text-fg-muted focus:outline-none transition-colors"
+          className="absolute end-1.5 grid size-7 place-items-center rounded-md text-fg-subtle transition-colors hover:bg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           aria-label={t("common.clearSearch", "Clear search")}
         >
-          <svg
-            className="w-4 h-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
+          <X className="size-4" aria-hidden="true" />
         </button>
       )}
     </div>

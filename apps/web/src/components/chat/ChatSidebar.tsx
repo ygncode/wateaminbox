@@ -10,6 +10,7 @@ export type SidebarView = "chats" | "groups";
 export interface ChatSidebarProps {
   selectedChatId?: string;
   onChatSelect: (chatId: string | null) => void;
+  onMessageSelect?: (chatId: string, messageId: string) => void;
   activeView: SidebarView;
   onActiveViewChange: (view: SidebarView) => void;
   className?: string;
@@ -22,6 +23,7 @@ export interface ChatSidebarProps {
 export const ChatSidebar = memo(function ChatSidebar({
   selectedChatId,
   onChatSelect,
+  onMessageSelect,
   activeView,
   onActiveViewChange,
   className,
@@ -66,6 +68,7 @@ export const ChatSidebar = memo(function ChatSidebar({
           <ChatList
             selectedChatId={selectedChatId}
             onChatSelect={onChatSelect}
+            onMessageSelect={onMessageSelect}
           />
         )}
         {activeView === "groups" && (
