@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { GroupParticipant } from "@/hooks/useGroups";
 import { cn } from "@/lib/utils";
 import { LinkifiedText } from "./LinkifiedText";
+import { buildAlbumLightboxItems } from "./media-lightbox-gallery";
 import { MediaLightbox } from "./MediaLightbox";
 
 interface MediaAlbumContentProps {
@@ -38,11 +39,13 @@ export function MediaAlbumContent({
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
     null,
   );
-  const selectedMessage = useMemo(
-    () => messages.find((message) => message.id === selectedMessageId) ?? null,
-    [messages, selectedMessageId],
+  const lightboxItems = useMemo(
+    () => buildAlbumLightboxItems(messages, caption),
+    [messages, caption],
   );
-  const selectedUrl = selectedMessage?.metadata?.mediaUrl;
+  const selectedIndex = lightboxItems.findIndex(
+    (item) => item.id === selectedMessageId,
+  );
 
   return (
     <div className="w-[min(31rem,72vw)] max-w-full">
@@ -137,18 +140,20 @@ export function MediaAlbumContent({
         />
       )}
 
-      {selectedMessage && selectedUrl && (
+      {selectedIndex >= 0 && (
         <MediaLightbox
           open
           onOpenChange={(open) => {
             if (!open) setSelectedMessageId(null);
           }}
-          src={selectedUrl}
+          src={lightboxItems[selectedIndex].src ?? ""}
           alt={caption || "Album media"}
-          caption={caption}
-          mediaType={
-            selectedMessage.messageType === "video" ? "video" : undefined
-          }
+          items={lightboxItems}
+          index={selectedIndex}
+          onIndexChange={(next) => {
+            const item = lightboxItems[next];
+            if (item) setSelectedMessageId(item.id);
+          }}
         />
       )}
     </div>

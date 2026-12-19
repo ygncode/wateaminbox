@@ -289,6 +289,9 @@
     "whatsappAccount": "حساب WhatsApp",
     "zoomIn": "تكبير",
     "zoomOut": "تصغير",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "الوسائط التالية",
+    "previousMedia": "الوسائط السابقة",
     "outcomes": {
       "handled": "تمت المعالجة",
       "handledHint": "قمنا بالرد وحل الحالة",

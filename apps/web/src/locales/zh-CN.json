@@ -289,6 +289,9 @@
     "whatsappAccount": "WhatsApp 账号",
     "zoomIn": "放大",
     "zoomOut": "缩小",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "下一项媒体",
+    "previousMedia": "上一项媒体",
     "outcomes": {
       "handled": "已处理",
       "handledHint": "我们已回复并解决",

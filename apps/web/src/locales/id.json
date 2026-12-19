@@ -289,6 +289,9 @@
     "whatsappAccount": "Akun WhatsApp",
     "zoomIn": "Perbesar",
     "zoomOut": "Perkecil",
+    "mediaPosition": "{{current}} / {{total}}",
+    "nextMedia": "Media berikutnya",
+    "previousMedia": "Media sebelumnya",
     "outcomes": {
       "handled": "Ditangani",
       "handledHint": "Kami sudah membalas dan menyelesaikannya",
