@@ -1425,7 +1425,19 @@
     "previousResult": "上一个结果",
     "previousResultHint": "上一个（Shift+Enter）",
     "resultPosition": "第 {{current}} / {{total}} 个",
-    "noResultsShort": "无结果"
+    "noResultsShort": "无结果",
+    "inboxPlaceholder": "搜索",
+    "inboxPlaceholderFocused": "搜索会话和消息",
+    "inboxAria": "搜索会话和消息",
+    "chatsSection": "会话",
+    "messagesSection": "消息",
+    "showAllChats": "显示所有匹配的会话",
+    "showMoreMessages": "显示更多消息",
+    "loadingMoreMessages": "正在加载更多消息…",
+    "messagesFailed": "无法搜索消息",
+    "noMessageResults": "没有匹配的消息",
+    "noResultsTitle": "未找到会话或消息",
+    "sentMessage": "已发送"
   },
   "audit": {
     "action": "操作",

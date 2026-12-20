@@ -16,6 +16,9 @@ import * as searchService from "../services/search.service.js";
 
 export const searchRoutes = new Hono();
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // All search routes require authentication and tenant context
 searchRoutes.use("/*", authMiddleware);
 searchRoutes.use("/*", tenantMiddleware());
@@ -63,7 +66,8 @@ searchRoutes.get("/", searchRateLimiter, async (c) => {
 
 /**
  * GET /search/messages - Search messages only
- * Query params: q (required), limit, offset, contactId, startDate, endDate, messageTypes
+ * Query params: q (required), limit, offset, contactId, conversationId,
+ * accountId, startDate, endDate, messageTypes
  * Rate limit: 30 requests per minute per user
  */
 searchRoutes.get("/messages", searchRateLimiter, async (c) => {
@@ -79,6 +83,7 @@ searchRoutes.get("/messages", searchRateLimiter, async (c) => {
   const startDateStr = c.req.query("startDate");
   const endDateStr = c.req.query("endDate");
   const messageTypesStr = c.req.query("messageTypes");
+  const accountId = c.req.query("accountId") || undefined;
 
   if (!query || query.trim().length === 0) {
     return badRequest(c, "Search query is required");
@@ -86,6 +91,11 @@ searchRoutes.get("/messages", searchRateLimiter, async (c) => {
 
   if (query.trim().length < 2) {
     return badRequest(c, "Search query must be at least 2 characters");
+  }
+
+  // Compared against uuid columns: anything else would be a database error.
+  if (accountId && !UUID_PATTERN.test(accountId)) {
+    return badRequest(c, "Invalid accountId");
   }
 
   const options: searchService.SearchOptions = {
@@ -99,6 +109,7 @@ searchRoutes.get("/messages", searchRateLimiter, async (c) => {
     messageTypes: messageTypesStr
       ? messageTypesStr.split(",").filter(Boolean)
       : undefined,
+    accountId,
     assignedUserId: permissions.can_view_all_chats ? undefined : user.id,
   };
 

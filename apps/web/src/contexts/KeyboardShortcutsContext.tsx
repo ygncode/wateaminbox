@@ -136,7 +136,7 @@ export function KeyboardShortcutsProvider({
   const focusNewChat = React.useCallback(() => {
     // Try to find and focus the chat list search input
     const searchInput = document.querySelector<HTMLInputElement>(
-      '[aria-label={t("chat.searchContactsAria", "Search contacts")}], [data-testid="chat-list-search"]',
+      '[data-testid="chat-list-search"]',
     );
     if (searchInput) {
       searchInput.focus();

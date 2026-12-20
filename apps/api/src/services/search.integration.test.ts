@@ -227,6 +227,56 @@ describe("PostgreSQL tenant message search", () => {
         const underscore = await searchMessages(companyId, { query: "n_" });
         expect(underscore.total).toBe(0);
 
+        // Direction and author travel with a hit so the inbox can attribute it.
+        await tenantDb
+          .insertInto("messages")
+          .values({
+            contact_id: contact.id,
+            message_id: "outbound",
+            from_me: true,
+            message_type: "text",
+            content: "papaya shipped",
+            timestamp: new Date("2026-02-01T00:03:00Z"),
+          })
+          .execute();
+        const outbound = await searchMessages(companyId, { query: "papaya" });
+        expect(outbound.results).toMatchObject([
+          {
+            messageId: "outbound",
+            fromMe: true,
+            senderName: null,
+            // The contact's name, not the phone number in its JID.
+            contactName: "မောင်မောင်",
+          },
+        ]);
+        expect(percent.results[0]?.fromMe).toBe(false);
+
+        // An account scope that received nothing matches nothing.
+        const otherAccount = await searchMessages(companyId, {
+          query: "papaya",
+          accountId: crypto.randomUUID(),
+        });
+        expect(otherAccount).toEqual({ results: [], total: 0 });
+
+        // A deleted message is a tombstone in the thread; search must not
+        // surface the text it hides, however it was deleted.
+        await tenantDb
+          .updateTable("messages")
+          .set({ deleted_at: new Date() })
+          .where("message_id", "=", "outbound")
+          .execute();
+        expect(
+          (await searchMessages(companyId, { query: "papaya" })).total,
+        ).toBe(0);
+        await tenantDb
+          .updateTable("messages")
+          .set({ deleted_by_sender: true })
+          .where("message_id", "=", "plain")
+          .execute();
+        expect(
+          (await searchMessages(companyId, { query: "symbols" })).total,
+        ).toBe(0);
+
         // Contacts: non-Latin names match, merged-away contacts are hidden.
         const named = await searchContacts(companyId, "မောင်");
         expect(named.results.map((c) => c.id)).toEqual([contact.id]);

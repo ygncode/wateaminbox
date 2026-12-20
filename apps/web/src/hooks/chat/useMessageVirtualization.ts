@@ -335,10 +335,14 @@ export function useMessageVirtualization({
   // Scroll to bottom when new messages arrive (if already at bottom)
   useEffect(() => {
     // Only auto-scroll for new messages if initial scroll is done and user is at bottom
+    // A navigation target owns the viewport: the rows that just arrived are
+    // the older page fetched to reach it, not new messages. Following them to
+    // the bottom raced the jump and left the thread on its newest message.
     if (
       anchoredConversationIdRef.current === conversationId &&
       items.length > prevItemsLengthRef.current &&
-      isAtBottom
+      isAtBottom &&
+      !hasHighlightTargetRef.current
     ) {
       bottomPinRef.current.intend();
       // Use setTimeout to ensure scroll happens after render cycle completes

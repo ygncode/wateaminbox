@@ -94,6 +94,10 @@ export interface ChatPageActions {
   handleOpenSearch: () => void;
   handleCloseSearch: () => void;
   handleNavigateToMessage: (messageId: string) => void;
+  /** Open a conversation at one message (inbox search hit). */
+  handleOpenMessage: (chatId: string, messageId: string) => void;
+  /** The reader took over the thread; stop holding it on the opened message. */
+  handleReleaseOpenedMessage: () => void;
 
   // Reply
   handleReplyToMessage: (message: Message) => void;
@@ -164,6 +168,10 @@ export function useChatPageState(): ChatPageState & ChatPageActions {
   const [highlightedMessageId, setHighlightedMessageId] = React.useState<
     string | null
   >(null);
+
+  // Set while `highlightedMessageId` came from the inbox search rather than
+  // the in-conversation search bar, whose highlight lives as long as the bar.
+  const openedFromInboxSearchRef = React.useRef(false);
 
   // Reply state. Read through `replyToMessage` below, never directly - a
   // block invalidates the draft (see reply-draft.ts).
@@ -304,6 +312,7 @@ export function useChatPageState(): ChatPageState & ChatPageActions {
       setIsProfileOpen(false);
       setIsSearchOpen(false);
       setHighlightedMessageId(null);
+      openedFromInboxSearchRef.current = false;
       if (!activeWorkspaceId) return;
       // Carry the query string across: it holds the Chats/Groups filter, so
       // dropping it would silently send the user back to the Chats list when
@@ -380,7 +389,26 @@ export function useChatPageState(): ChatPageState & ChatPageActions {
   }, []);
 
   const handleNavigateToMessage = React.useCallback((messageId: string) => {
+    openedFromInboxSearchRef.current = false;
     setHighlightedMessageId(messageId);
+  }, []);
+
+  const handleOpenMessage = React.useCallback(
+    (chatId: string, messageId: string) => {
+      handleChatSelect(chatId);
+      openedFromInboxSearchRef.current = true;
+      setHighlightedMessageId(messageId);
+    },
+    [handleChatSelect],
+  );
+
+  // The thread keeps scrolling back to a highlighted message whenever its
+  // pages change, which is right while the in-conversation search bar is open
+  // but would pin a reader who arrived from the inbox search to one message.
+  const handleReleaseOpenedMessage = React.useCallback(() => {
+    if (!openedFromInboxSearchRef.current) return;
+    openedFromInboxSearchRef.current = false;
+    setHighlightedMessageId(null);
   }, []);
 
   // Reply handlers
@@ -662,6 +690,8 @@ export function useChatPageState(): ChatPageState & ChatPageActions {
     handleOpenSearch,
     handleCloseSearch,
     handleNavigateToMessage,
+    handleOpenMessage,
+    handleReleaseOpenedMessage,
     handleReplyToMessage,
     handleClearReply,
     handleSendMessage,

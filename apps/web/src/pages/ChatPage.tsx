@@ -144,6 +144,8 @@ export function ChatPage() {
     handleOpenSearch,
     handleCloseSearch,
     handleNavigateToMessage,
+    handleOpenMessage,
+    handleReleaseOpenedMessage,
     handleReplyToMessage,
     handleClearReply,
     handleSendMessage,
@@ -349,6 +351,7 @@ export function ChatPage() {
       <ChatSidebar
         selectedChatId={selectedRowId}
         onChatSelect={handleChatSelect}
+        onMessageSelect={handleOpenMessage}
         activeView={sidebarView}
         onActiveViewChange={setSidebarView}
       />
@@ -416,7 +419,14 @@ export function ChatPage() {
               onNavigateToMessage={handleNavigateToMessage}
             />
           )}
-          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* A message opened from the inbox search holds the thread on that
+              message until the reader scrolls or touches it themselves. */}
+          <div
+            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+            onWheel={handleReleaseOpenedMessage}
+            onTouchMove={handleReleaseOpenedMessage}
+            onPointerDown={handleReleaseOpenedMessage}
+          >
             <MessageActionsProvider
               // Reply/react are outbound actions gated exactly like the
               // composer itself (server-side, requireSendAccess enforces

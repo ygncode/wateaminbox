@@ -29,6 +29,10 @@ export interface SearchResult {
   messageId: string | null;
   content: string | null;
   messageType: string | null;
+  /** Sent from the workspace's side (a teammate or the linked phone). */
+  fromMe: boolean;
+  /** The author as the channel named them; meaningful in group threads. */
+  senderName: string | null;
   timestamp: Date;
   highlights: string | null;
   rank: number;
@@ -43,6 +47,11 @@ export interface SearchOptions {
   startDate?: Date;
   endDate?: Date;
   messageTypes?: string[];
+  /**
+   * Only messages received on this account: a channel account id, which for a
+   * WhatsApp linked device is also its connection id (the inbox scope selector).
+   */
+  accountId?: string;
   /** @deprecated Search is PostgreSQL-only; the flag is accepted and ignored. */
   useMeilisearch?: boolean;
   assignedUserId?: string;
@@ -72,6 +81,7 @@ export async function searchMessages(
     startDate,
     endDate,
     messageTypes,
+    accountId,
     assignedUserId,
   } = options;
 
@@ -112,6 +122,15 @@ export async function searchMessages(
     WHERE
       (m.content ILIKE ${likePattern} ESCAPE '\\'
        OR m.search_vector @@ plainto_tsquery('english', ${trimmed}))
+      -- A deleted message keeps its text in storage, but the thread shows
+      -- only a tombstone; search must not surface what the thread hides.
+      AND m.deleted_at IS NULL
+      AND m.deleted_by_sender IS NOT TRUE
+      ${
+        accountId
+          ? sql`AND COALESCE(m.channel_account_id, m.whatsapp_connection_id) = ${accountId}`
+          : sql``
+      }
       ${contactId ? sql`AND m.contact_id = ${contactId}` : sql``}
       ${conversationId ? sql`AND m.conversation_id = ${conversationId}` : sql``}
       ${startDate ? sql`AND m.timestamp >= ${startDate}` : sql``}
@@ -124,11 +143,17 @@ export async function searchMessages(
     contact_id: string | null;
     conversation_id: string | null;
     contact_name: string | null;
+    contact_custom_name: string | null;
+    contact_push_name: string | null;
+    contact_username: string | null;
+    contact_phone_number: string | null;
     contact_jid: string | null;
     is_group: boolean;
     message_id: string | null;
     content: string | null;
     message_type: string | null;
+    from_me: boolean;
+    sender_name: string | null;
     timestamp: Date;
     highlights: string | null;
     rank: number;
@@ -146,11 +171,17 @@ export async function searchMessages(
           c.phone_number,
           conv.subject
         ) as contact_name,
+        c.custom_name as contact_custom_name,
+        c.push_name as contact_push_name,
+        c.username as contact_username,
+        c.phone_number as contact_phone_number,
         c.jid as contact_jid,
         COALESCE(c.is_group, conv.kind <> 'direct') as is_group,
         m.message_id,
         m.content,
         m.message_type,
+        m.from_me,
+        m.sender_name,
         m.timestamp,
         ts_rank(COALESCE(m.search_vector, to_tsvector('english', COALESCE(m.content, ''))),
           plainto_tsquery('english', ${trimmed})) as rank,
@@ -191,9 +222,19 @@ export async function searchMessages(
     id: row.id,
     contactId: row.contact_id ?? "",
     conversationId: row.conversation_id,
+    // The same name the inbox row shows. Passing only a pre-resolved `name`
+    // ranked it below the phone number in the JID, so a saved or push name
+    // was replaced by digits for every ordinary WhatsApp contact.
     contactName: row.contact_jid
       ? getContactDisplayName(
-          { jid: row.contact_jid, name: row.contact_name },
+          {
+            jid: row.contact_jid,
+            custom_name: row.contact_custom_name,
+            push_name: row.contact_push_name,
+            username: row.contact_username,
+            phone_number: row.contact_phone_number,
+            name: row.contact_name,
+          },
           "Unknown",
         )
       : row.contact_name,
@@ -202,6 +243,8 @@ export async function searchMessages(
     messageId: row.message_id,
     content: row.content,
     messageType: row.message_type,
+    fromMe: row.from_me,
+    senderName: row.sender_name,
     timestamp: row.timestamp,
     highlights: row.highlights,
     rank: row.rank,

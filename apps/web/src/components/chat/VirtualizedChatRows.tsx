@@ -30,7 +30,7 @@ interface Props {
 
 // Stable row props keep the expensive avatar/preview subtree out of scroll-only
 // renders. The list filters and dialogs no longer rerender on every scroll tick.
-const SelectableRow = memo(function SelectableRow({
+export const SelectableRow = memo(function SelectableRow({
   chat,
   selectedChatId,
   onChatSelect,
