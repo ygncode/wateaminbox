@@ -27,8 +27,6 @@ export interface PreviewStepProps {
   onOptionsChange: (options: ImportOptions) => void;
 }
 
-export interface ImportingStepProps {}
-
 export interface CompleteStepProps {
   result: ContactImportResponse;
 }

@@ -1,5 +1,4 @@
 import type * as React from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 
 export interface SidebarProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -21,63 +20,5 @@ export function Sidebar({ className, children, ...props }: SidebarProps) {
     >
       {children}
     </aside>
-  );
-}
-
-export interface SidebarHeaderProps
-  extends React.HTMLAttributes<HTMLDivElement> {
-  children: React.ReactNode;
-}
-
-export function SidebarHeader({
-  className,
-  children,
-  ...props
-}: SidebarHeaderProps) {
-  return (
-    <header
-      className={cn(
-        "flex items-center justify-between border-b border-line bg-surface px-4",
-        // Responsive height with safe area support
-        "h-14 min-h-[56px] md:h-[60px] md:min-h-[60px]",
-        // Safe area inset for notch
-        "safe-area-top",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </header>
-  );
-}
-
-export interface SidebarSearchProps
-  extends React.HTMLAttributes<HTMLDivElement> {
-  children: React.ReactNode;
-}
-
-export function SidebarSearch({
-  className,
-  children,
-  ...props
-}: SidebarSearchProps) {
-  return (
-    <div
-      className={cn("border-b border-line bg-surface p-2", className)}
-      {...props}
-    >
-      {children}
-    </div>
-  );
-}
-
-export interface SidebarContentProps {
-  className?: string;
-  children: React.ReactNode;
-}
-
-export function SidebarContent({ className, children }: SidebarContentProps) {
-  return (
-    <ScrollArea className={cn("flex-1", className)}>{children}</ScrollArea>
   );
 }

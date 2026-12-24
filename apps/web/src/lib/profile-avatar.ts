@@ -2,12 +2,10 @@ import {
   prepareWorkspaceLogo,
   validateWorkspaceLogo,
   WORKSPACE_LOGO_INPUT_BYTES,
-  WORKSPACE_LOGO_OUTPUT_BYTES,
   WORKSPACE_LOGO_SIZE,
 } from "./workspace-logo";
 
 export const PROFILE_AVATAR_INPUT_BYTES = WORKSPACE_LOGO_INPUT_BYTES;
-export const PROFILE_AVATAR_OUTPUT_BYTES = WORKSPACE_LOGO_OUTPUT_BYTES;
 export const PROFILE_AVATAR_SIZE = WORKSPACE_LOGO_SIZE;
 
 function profileMessage(message: string): string {

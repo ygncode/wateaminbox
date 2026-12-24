@@ -6,8 +6,6 @@
 
 import type {
   Contact as SharedContact,
-  GroupInfo as SharedGroupInfo,
-  GroupParticipant as SharedGroupParticipant,
   MessageType as SharedMessageType,
 } from "@wateaminbox/shared";
 
@@ -25,16 +23,6 @@ export type MessageStatus =
  * Re-export Contact from shared (now includes about and isGroup fields)
  */
 export type Contact = SharedContact;
-
-/**
- * Re-export GroupInfo from shared
- */
-export type GroupInfo = SharedGroupInfo;
-
-/**
- * Re-export GroupParticipant from shared
- */
-export type GroupParticipant = SharedGroupParticipant;
 
 /**
  * Message type - extends shared type with "contact"

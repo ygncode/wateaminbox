@@ -1,19 +1,6 @@
-export {
-  EngagementTrendChart,
-  type EngagementTrendChartProps,
-  type EngagementTrendData,
-} from "./EngagementTrendChart";
-export { HourlyChart, type HourlyChartProps } from "./HourlyChart";
-export { MessageChart, type MessageChartProps } from "./MessageChart";
-export {
-  NewContactsChart,
-  type NewContactsChartProps,
-} from "./NewContactsChart";
-export {
-  ResolutionTrendChart,
-  type ResolutionTrendData,
-} from "./ResolutionTrendChart";
-export {
-  ResponseTimeTrendChart,
-  type ResponseTimeTrendData,
-} from "./ResponseTimeTrendChart";
+export { EngagementTrendChart } from "./EngagementTrendChart";
+export { HourlyChart } from "./HourlyChart";
+export { MessageChart } from "./MessageChart";
+export { NewContactsChart } from "./NewContactsChart";
+export { ResolutionTrendChart } from "./ResolutionTrendChart";
+export { ResponseTimeTrendChart } from "./ResponseTimeTrendChart";

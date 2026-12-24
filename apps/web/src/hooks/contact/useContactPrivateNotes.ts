@@ -40,36 +40,6 @@ export function usePrivateNotes(contactId: string | null) {
 }
 
 /**
- * Hook to create a private note (legacy - for backwards compatibility)
- */
-export function useUpdatePrivateNotes() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
-      contactId,
-      content,
-    }: {
-      contactId: string;
-      content: string;
-    }) => {
-      const response = await api.post<PrivateNote>(
-        `/contacts/${contactId}/notes/private`,
-        {
-          content,
-        },
-      );
-      return response;
-    },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.privateNotes.detail(variables.contactId),
-      });
-    },
-  });
-}
-
-/**
  * Hook to create a new private note
  */
 export function useCreatePrivateNote() {

@@ -146,18 +146,6 @@ export function transformContactToChat(contact: ContactApiResponse): Chat {
   };
 }
 
-/**
- * Transforms an array of contact API responses to Chat format.
- *
- * @param contacts - Array of contact API responses
- * @returns Array of Chat objects
- */
-export function transformContactsToChats(
-  contacts: ContactApiResponse[],
-): Chat[] {
-  return contacts.map(transformContactToChat);
-}
-
 export function transformChannelConversationToChat(conversation: {
   id: string;
   channel: string;

@@ -1,5 +1,1 @@
-export {
-  useChatPageState,
-  type ChatPageState,
-  type ChatPageActions,
-} from "./useChatPageState";
+export { useChatPageState } from "./useChatPageState";

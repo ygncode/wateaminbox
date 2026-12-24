@@ -6,12 +6,7 @@
  */
 
 // Re-export WhatsAppConnection type from API
-export type { WhatsAppConnection } from "@/lib/api/types";
-export type {
-  ConnectionState,
-  ConnectionWithState,
-  PendingConnection,
-} from "./types";
+export type { ConnectionWithState } from "./types";
 // Types
 export { resolveConnectionQrState } from "./types";
 export { useWhatsAppConnectionMutations } from "./useWhatsAppConnectionMutations";

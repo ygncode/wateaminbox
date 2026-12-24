@@ -34,15 +34,6 @@ export async function getCatalogSyncStatus(
   );
 }
 
-export async function getWhatsAppCatalog(
-  catalogId: string,
-  connectionId: string,
-): Promise<WhatsAppCatalog> {
-  return fetchWithAuth<WhatsAppCatalog>(
-    withConnection(`/catalogs/${catalogId}`, connectionId),
-  );
-}
-
 export async function getCatalogProducts(
   catalogId: string,
   connectionId: string,

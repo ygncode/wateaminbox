@@ -207,40 +207,6 @@ export function useExportConversation() {
 }
 
 /**
- * Hook for bulk export
- */
-export function useBulkExport() {
-  return useMutation({
-    mutationFn: async ({
-      type,
-      format = "csv",
-      filters = {},
-    }: {
-      type: "contacts" | "messages";
-      format?: ExportFormat;
-      filters?: ContactExportFilters & MessageExportFilters;
-    }) => {
-      const response = await fetchExport("/export/bulk", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ type, format, filters }),
-      });
-
-      if (format === "json") {
-        return response.json();
-      }
-
-      const blob = await response.blob();
-      const filename = `${type}-${dayjs().format("YYYY-MM-DD")}.csv`;
-      downloadBlob(blob, filename);
-      return { success: true };
-    },
-  });
-}
-
-/**
  * Hook for full backup export as ZIP
  */
 export function useFullBackupExport() {

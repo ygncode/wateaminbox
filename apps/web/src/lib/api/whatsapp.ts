@@ -61,15 +61,6 @@ export async function purgeArchivedWhatsAppConnection(
   );
 }
 
-export async function getWhatsAppConnection(
-  connectionId: string,
-): Promise<WhatsAppConnection> {
-  // Note: fetchWithAuth already unwraps { success, data } format
-  return fetchWithAuth<WhatsAppConnection>(
-    `/whatsapp/connections/${connectionId}`,
-  );
-}
-
 export async function createWhatsAppConnection(
   name?: string,
 ): Promise<WhatsAppConnection> {

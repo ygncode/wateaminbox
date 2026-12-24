@@ -5,34 +5,6 @@
 
 import type { Message } from "@wateaminbox/shared";
 
-// Common types
-export interface ApiError {
-  code: string;
-  message: string;
-  details?: Record<string, unknown>;
-}
-
-export interface ApiResponse<T> {
-  data: T;
-  meta?: {
-    page?: number;
-    limit?: number;
-    total?: number;
-    hasMore?: boolean;
-  };
-}
-
-export interface PaginationParams {
-  page?: number;
-  limit?: number;
-  cursor?: string;
-}
-
-export interface MessageQueryParams extends PaginationParams {
-  before?: string; // Message ID to fetch messages before
-  after?: string; // Message ID to fetch messages after
-}
-
 // Auth types
 export interface LoginRequest {
   email: string;
@@ -171,17 +143,7 @@ export interface Conversation {
 }
 
 // Company types - re-export from shared package
-export type {
-  Company,
-  CompanyInvitation,
-  CompanyMember,
-  CompanyMemberRole,
-  CompanyStatus,
-  CompanyWithRole,
-  CreateCompanyInput,
-  InviteMemberInput,
-  UpdateCompanyInput,
-} from "@wateaminbox/shared";
+export type { CompanyWithRole } from "@wateaminbox/shared";
 
 // Media types
 export interface UploadMediaResponse {
@@ -225,22 +187,6 @@ export interface WhatsAppConnection {
   archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface WhatsAppConnectionsListResponse {
-  data: WhatsAppConnection[];
-  meta: {
-    total: number;
-  };
-}
-
-export interface CreateWhatsAppConnectionResponse {
-  data: WhatsAppConnection;
-  message: string;
-}
-
-export interface WhatsAppConnectionDetailResponse {
-  data: WhatsAppConnection;
 }
 
 // Contact import types
@@ -453,14 +399,6 @@ export interface PushSubscriptionInput {
   keys: { p256dh: string; auth: string };
 }
 
-export interface CreateNotificationInput {
-  notificationType: NotificationType;
-  title: string;
-  message?: string;
-  actionUrl?: string;
-  metadata?: Record<string, unknown>;
-}
-
 // Quick reply types
 export interface QuickReply {
   id: string;
@@ -566,10 +504,6 @@ export interface LabelListResponse {
   };
 }
 
-export interface TagsWithStatusResponse {
-  data: TagWithLabelStatus[];
-}
-
 export interface SyncLabelsResponse {
   message: string;
   status: string;
@@ -630,10 +564,6 @@ export interface CatalogSyncStatus {
   activeCatalogs: number;
   totalProducts: number;
   lastSyncAt: string | null;
-}
-
-export interface CatalogListResponse {
-  data: WhatsAppCatalog[];
 }
 
 export interface CatalogProductsResponse {

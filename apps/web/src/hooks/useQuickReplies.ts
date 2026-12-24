@@ -4,7 +4,6 @@ import {
   deleteQuickReply,
   getAutoReplySettings,
   getQuickReplies,
-  getQuickReplyByShortcut,
   getQuickReplyLibrary,
   updateAutoReplySettings,
   updateQuickReply,
@@ -135,23 +134,5 @@ export function useQuickReplySuggestions(enabled: boolean) {
     quickReplies: data ?? [],
     isLoading,
     error,
-  };
-}
-
-/**
- * Hook for searching quick replies by shortcut (for autocomplete in message composer)
- */
-export function useQuickReplySearch(shortcut: string) {
-  const { data: quickReply, isLoading } = useQuery({
-    queryKey: queryKeys.quickReplies.search(shortcut),
-    queryFn: () => getQuickReplyByShortcut(shortcut),
-    enabled: shortcut.length >= 1,
-    staleTime: 30 * 1000, // 30 seconds
-    gcTime: 5 * 60 * 1000, // 5 minutes
-  });
-
-  return {
-    quickReply,
-    isLoading,
   };
 }

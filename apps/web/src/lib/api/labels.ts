@@ -5,7 +5,6 @@
 
 import { fetchWithAuth } from "./client.js";
 import type {
-  WhatsAppLabel,
   LabelSyncStatus,
   TagWithLabelStatus,
   SyncLabelsResponse,
@@ -34,15 +33,6 @@ export async function getLabelSyncStatus(
 ): Promise<LabelSyncStatus> {
   return fetchWithAuth<LabelSyncStatus>(
     withConnection("/labels/status", connectionId),
-  );
-}
-
-export async function getWhatsAppLabel(
-  labelId: string,
-  connectionId: string,
-): Promise<WhatsAppLabel> {
-  return fetchWithAuth<WhatsAppLabel>(
-    withConnection(`/labels/${labelId}`, connectionId),
   );
 }
 
@@ -99,29 +89,5 @@ export async function getTagsWithLabelStatus(
 ): Promise<TagWithLabelStatus[]> {
   return fetchWithAuth<TagWithLabelStatus[]>(
     withConnection("/labels/tags/with-status", connectionId),
-  );
-}
-
-export async function applyLabelToContact(
-  labelId: string,
-  contactId: string,
-): Promise<LinkTagResponse> {
-  return fetchWithAuth<LinkTagResponse>(
-    `/labels/${labelId}/apply/${contactId}`,
-    {
-      method: "POST",
-    },
-  );
-}
-
-export async function removeLabelFromContact(
-  labelId: string,
-  contactId: string,
-): Promise<LinkTagResponse> {
-  return fetchWithAuth<LinkTagResponse>(
-    `/labels/${labelId}/apply/${contactId}`,
-    {
-      method: "DELETE",
-    },
   );
 }

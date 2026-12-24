@@ -71,38 +71,3 @@ export function useInfiniteMessages(
     select: selectInfiniteMessages,
   });
 }
-
-export function useInfiniteMessagesUtils() {
-  return {
-    // Utility to add a new message to the infinite query cache
-    addMessageToCache: (
-      conversationId: string,
-      queryClient: ReturnType<
-        typeof import("@tanstack/react-query").useQueryClient
-      >,
-    ) => {
-      return (newMessage: import("@wateaminbox/shared").Message) => {
-        queryClient.setQueryData(
-          infiniteMessageKeys.list(conversationId),
-          (oldData: ReturnType<typeof useInfiniteMessages>["data"]) => {
-            if (!oldData) return oldData;
-
-            // Add the new message to the first page (most recent)
-            const newPages = [...oldData.pages];
-            if (newPages.length > 0) {
-              newPages[0] = {
-                ...newPages[0],
-                messages: [newMessage, ...newPages[0].messages],
-              };
-            }
-
-            return {
-              ...oldData,
-              pages: newPages,
-            };
-          },
-        );
-      };
-    },
-  };
-}

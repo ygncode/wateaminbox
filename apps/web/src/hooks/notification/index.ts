@@ -5,10 +5,7 @@
  */
 
 // Browser notification management
-export {
-  useNotifications,
-  type UseNotificationsReturn,
-} from "./useNotifications";
+export { useNotifications } from "./useNotifications";
 
 // In-app notification center
 export { useNotificationCenter } from "./useNotificationCenter";

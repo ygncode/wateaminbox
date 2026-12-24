@@ -49,13 +49,3 @@ export function resolveConnectionQrState(
   }
   return { qrCode: null, qrExpiresAt: null };
 }
-
-/**
- * Pending connection state (before connection is created on server)
- */
-export interface PendingConnection {
-  qrCode: string | null;
-  qrExpiresAt: Date | null;
-  error: string | null;
-  tempId: string | null;
-}

@@ -95,30 +95,9 @@ export const useChatStore = create<ChatState>()(
   ),
 );
 
-// Selectors - maintained for backward compatibility
-export const selectSelectedConversation = (state: ChatState) =>
-  state.selectedConversation;
-export const selectSelectedContact = (state: ChatState) =>
-  state.selectedContact;
-
-export const selectTypingIndicators =
-  (conversationId: string) => (state: ChatState) =>
-    state.typingIndicators.get(conversationId) ?? [];
-
-export const selectDraftMessage =
-  (conversationId: string) => (state: ChatState) =>
-    state.draftMessages.get(conversationId) ?? "";
-
-export const selectLastReadMessageId =
-  (conversationId: string) => (state: ChatState) =>
-    state.lastReadMessageId.get(conversationId);
-
 // Selection mode selectors
 export const selectSelectionMode = (state: ChatState) => state.selectionMode;
 export const selectSelectedMessageIds = (state: ChatState) =>
   state.selectedMessageIds;
 export const selectSelectedMessageCount = (state: ChatState) =>
   state.selectedMessageIds.size;
-export const selectIsMessageSelected =
-  (messageId: string) => (state: ChatState) =>
-    state.selectedMessageIds.has(messageId);

@@ -274,35 +274,3 @@ export function useKeyboardShortcuts({
     };
   }, [handleKeyDown]);
 }
-
-/**
- * Hook for a single keyboard shortcut
- * Simpler API when you only need one shortcut
- */
-export function useKeyboardShortcut(
-  key: string,
-  handler: () => void,
-  options: {
-    modifiers?: ModifierKey[];
-    enabled?: boolean;
-    allowInInput?: boolean;
-  } = {},
-): void {
-  const { modifiers, enabled = true, allowInInput = false } = options;
-
-  useKeyboardShortcuts({
-    enabled,
-    shortcuts: [
-      {
-        id: `single-${key}-${modifiers?.join("-") || "none"}`,
-        label: "",
-        description: "",
-        key,
-        modifiers,
-        category: "general",
-        handler,
-        allowInInput,
-      },
-    ],
-  });
-}
