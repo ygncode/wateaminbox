@@ -10,6 +10,9 @@ import {
   WhatsAppMark,
 } from "./channel-icons";
 
+/** The provider key of an account or tile served by a channel gateway. */
+export const GATEWAY_PROVIDER: ChannelProvider = "external_gateway";
+
 export interface ChannelCatalogEntry {
   /** Stable key; also the value the picker reports on select. */
   key: string;
@@ -47,9 +50,22 @@ export interface ChannelCatalogEntry {
 }
 
 /**
+ * The provider key of every Meta channel: WhatsApp Business Platform,
+ * Messenger and Instagram. One Meta app per deployment serves all three, so
+ * they share a provider and are told apart by channel.
+ */
+export const META_PROVIDER: ChannelProvider = "meta_cloud";
+
+/** Providers that serve several channels, so a tile is matched on both. */
+function isMultiChannelProvider(provider: string | null): boolean {
+  return provider === GATEWAY_PROVIDER || provider === META_PROVIDER;
+}
+
+/**
  * Everything the product can or will connect, in the order the picker shows.
  *
- * WhatsApp and Telegram are real; the rest are placeholders for the providers
+ * WhatsApp (both ways of connecting) and Telegram are real; the rest are
+ * placeholders for the providers
  * the channel-neutral spine was designed around. Whether an implemented
  * provider can actually be connected *right now* is a workspace question,
  * answered by GET /channel-accounts/providers - not by this list.
@@ -67,16 +83,19 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     Mark: WhatsAppMark,
     tileClassName: "bg-brand-whatsapp text-white",
     implemented: true,
+    channelName: "WhatsApp",
   },
   {
+    // The official WhatsApp Business Platform (Cloud API), connected with a
+    // phone number ID and a system-user token from the deployment's Meta app.
     key: "whatsapp_cloud_api",
     name: "WhatsApp Business",
     channel: "whatsapp",
-    provider: null,
+    provider: META_PROVIDER,
     Mark: WhatsAppMark,
     tileClassName: "bg-brand-whatsapp-business text-white",
-    implemented: false,
-    note: "Coming soon",
+    implemented: true,
+    channelName: "WhatsApp",
   },
   {
     // A person's own Telegram account, linked like a phone. It sees what the
@@ -147,9 +166,6 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
   },
 ];
 
-/** The provider key of an account or tile served by a channel gateway. */
-export const GATEWAY_PROVIDER: ChannelProvider = "external_gateway";
-
 /**
  * The catalog as this deployment can actually serve it.
  *
@@ -208,7 +224,10 @@ export function catalogEntryForAccount(
     if (gatewayEntry) return gatewayEntry;
   }
   const byProvider = CHANNEL_CATALOG.find(
-    (entry) => entry.provider === provider,
+    (entry) =>
+      entry.provider === provider &&
+      // The Meta provider serves three channels; the tile is the channel's.
+      (provider !== META_PROVIDER || entry.channel === channel),
   );
   if (byProvider) return byProvider;
   const sameChannel = CHANNEL_CATALOG.filter(
@@ -239,9 +258,16 @@ export function channelUnavailableReason(
       candidate.provider === entry.provider &&
       // Several channels can each have a gateway, and they all share one
       // provider key, so a gateway tile is matched on its channel as well.
-      (entry.provider !== GATEWAY_PROVIDER ||
+      // The Meta channels share a provider key the same way.
+      (!isMultiChannelProvider(entry.provider) ||
         candidate.channel === entry.channel),
   );
+  // A Meta channel the server does not list at all is one this deployment
+  // has no Meta app for, which is a different thing to tell an operator
+  // than "your workspace may not use it".
+  if (!record && entry.provider === META_PROVIDER) {
+    return "Not set up on this server";
+  }
   if (!record) return "Unavailable for this workspace";
   if (record.available) return null;
   return record.unavailableReason ?? "Unavailable for this workspace";

@@ -33,6 +33,11 @@ export interface ChannelAccount {
    * for instance. What an operator recognises, unlike the numeric account id.
    */
   username?: string | null;
+  /**
+   * What the account is reached at when that is not a handle: the phone
+   * number of a WhatsApp Business account, for instance.
+   */
+  displayAddress?: string | null;
   connectedAt: string | null;
   lastSyncAt: string | null;
   createdAt: string;
@@ -49,11 +54,21 @@ export function getChannelAccounts(): Promise<ChannelAccount[]> {
   return api.get<ChannelAccount[]>("/channel-accounts");
 }
 
+/**
+ * What an account can do. With `conversationId`, what can be sent in that
+ * conversation right now: a Meta channel takes free-form messages only while
+ * its messaging window is open.
+ */
 export function getChannelAccountCapabilities(
   channelAccountId: string,
+  conversationId?: string,
 ): Promise<ResolvedCapabilities> {
   return api.get<ResolvedCapabilities>(
-    `/channel-accounts/${encodeURIComponent(channelAccountId)}/capabilities`,
+    `/channel-accounts/${encodeURIComponent(channelAccountId)}/capabilities${
+      conversationId
+        ? `?conversationId=${encodeURIComponent(conversationId)}`
+        : ""
+    }`,
   );
 }
 
@@ -76,6 +91,40 @@ export function connectTelegramBot(input: {
   displayName?: string;
 }): Promise<ChannelAccount> {
   return api.post<ChannelAccount>("/channel-accounts/telegram-bot", input);
+}
+
+/**
+ * What an operator needs from this server to finish setting up the Meta app
+ * that serves WhatsApp Business, Messenger and Instagram.
+ */
+export interface MetaChannelSetup {
+  appId: string;
+  /** Where the Meta app's webhooks must be sent. */
+  webhookCallbackUrl: string;
+  graphApiVersion: string;
+  channels: Channel[];
+}
+
+export function getMetaChannelSetup(): Promise<MetaChannelSetup> {
+  return api.get<MetaChannelSetup>("/channel-accounts/meta/setup");
+}
+
+/**
+ * Connect an account on a Meta channel with pasted credentials. `fields` are
+ * the channel's own (see `meta-connect-fields.ts`).
+ */
+export function connectMetaAccount(input: {
+  channel: Channel;
+  fields: Record<string, string>;
+  displayName?: string;
+}): Promise<ChannelAccount> {
+  return api.post<ChannelAccount>(
+    `/channel-accounts/meta/${encodeURIComponent(input.channel)}`,
+    {
+      ...input.fields,
+      ...(input.displayName ? { displayName: input.displayName } : {}),
+    },
+  );
 }
 
 /**

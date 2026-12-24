@@ -187,7 +187,14 @@ export function ChatPage() {
   const {
     data: channelCapabilities,
     isLoading: areChannelCapabilitiesLoading,
-  } = useChannelAccountCapabilities(channelConversation?.channelAccountId);
+  } = useChannelAccountCapabilities(
+    channelConversation?.channelAccountId,
+    // Only the Meta channels answer differently per conversation (their
+    // messaging window); every other provider keeps one cached answer.
+    channelConversation?.provider === "meta_cloud"
+      ? channelConversation.id
+      : undefined,
+  );
   const handleChannelSendMessage = useCallback(
     (content: string, replyToMessageId?: string, mentionedJids?: string[]) => {
       if (channelConversation) {
@@ -497,6 +504,7 @@ export function ChatPage() {
               <ChannelComposerGate
                 capabilities={channelCapabilities}
                 isLoading={areChannelCapabilitiesLoading}
+                channelName={channelDisplayName(channelConversation.channel)}
               >
                 <MessageComposer
                   conversationId={channelConversation.id}

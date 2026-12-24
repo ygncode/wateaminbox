@@ -180,6 +180,19 @@ services:
       # The key version to encrypt with. Not a secret - it names which key in
       # the ring is active, and old versions stay readable during rotation.
       CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION: ${CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION:-}
+      # One Meta app for WhatsApp Business Platform, Messenger and Instagram
+      # (docs/channels/meta.md). Optional: with none of these set the three
+      # channels are off. The app ID and the Graph version are not secrets;
+      # the app secret and the webhook verify token are mounted like the
+      # credential key above, and `:+` keeps each variable absent until its
+      # file is configured.
+      META_APP_ID: ${META_APP_ID:-}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-}
+      META_APP_SECRET_FILE: ${META_APP_SECRET_FILE:+/run/secrets/meta_app_secret}
+      META_WEBHOOK_VERIFY_TOKEN_FILE: ${META_WEBHOOK_VERIFY_TOKEN_FILE:+/run/secrets/meta_webhook_verify_token}
+      # Where Meta (and Telegram) reach this deployment, when that is not
+      # APP_DOMAIN. Empty uses APP_URL.
+      CHANNEL_INGRESS_PUBLIC_URL: ${CHANNEL_INGRESS_PUBLIC_URL:-}
       JWT_ACCESS_EXPIRES_IN: 15m
       JWT_REFRESH_EXPIRES_IN: 7d
       # How long a rotated refresh token stays acceptable. A deploy stops the
@@ -233,6 +246,8 @@ services:
       - s3_secret_key
       - jwt_secret
       - channel_credential_encryption_keys
+      - meta_app_secret
+      - meta_webhook_verify_token
       - mail_api_key
       - centrifugo_api_key
       - centrifugo_token_secret
@@ -491,6 +506,12 @@ secrets:
   # valid while leaving the variable unset.
   channel_credential_encryption_keys:
     file: ${CHANNEL_CREDENTIAL_ENCRYPTION_KEYS_FILE:-/dev/null}
+  # Optional in the same way: only a deployment that configures a Meta app
+  # (WhatsApp Business Platform, Messenger, Instagram) sets these.
+  meta_app_secret:
+    file: ${META_APP_SECRET_FILE:-/dev/null}
+  meta_webhook_verify_token:
+    file: ${META_WEBHOOK_VERIFY_TOKEN_FILE:-/dev/null}
 
   centrifugo_api_key:
     file: ${CENTRIFUGO_API_KEY_FILE:?set CENTRIFUGO_API_KEY_FILE}

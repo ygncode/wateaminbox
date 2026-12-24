@@ -7,8 +7,11 @@ import {
   type ChannelCatalogEntry,
   catalogEntryForAccount,
   GATEWAY_PROVIDER,
+  META_PROVIDER,
 } from "@/components/connections/channel-catalog";
 import { GatewayPairingDialog } from "@/components/connections/GatewayPairingDialog";
+import { MetaConnectDialog } from "@/components/connections/MetaConnectDialog";
+import { metaConnectDefinition } from "@/components/connections/meta-connect-fields";
 import { TelegramConnectDialog } from "@/components/connections/TelegramConnectDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -106,6 +109,11 @@ export function MultiConnectionPanel({
     entry: ChannelCatalogEntry;
     accountId?: string;
   } | null>(null);
+  // The Meta channel (WhatsApp Business, Messenger, Instagram) being
+  // connected with pasted credentials.
+  const [metaConnect, setMetaConnect] = useState<ChannelCatalogEntry | null>(
+    null,
+  );
   const [connectedTelegramName, setConnectedTelegramName] = useState<
     string | null
   >(null);
@@ -164,6 +172,13 @@ export function MultiConnectionPanel({
       }
       if (entry.provider === GATEWAY_PROVIDER) {
         setGatewayPairing({ entry });
+        return;
+      }
+      if (
+        entry.provider === META_PROVIDER &&
+        metaConnectDefinition(entry.key)
+      ) {
+        setMetaConnect(entry);
       }
     },
     [connectTelegram, openWhatsAppSetup],
@@ -185,10 +200,12 @@ export function MultiConnectionPanel({
       whatsapp_linked_device: connections.length,
     };
     for (const account of channelAccounts) {
-      // Tiles are keyed by provider, except gateway channels: they share one
-      // provider key, so each is counted under its own channel's tile.
+      // Tiles are keyed by provider, except gateway and Meta channels: each
+      // shares one provider key across channels, so an account is counted
+      // under its own channel's tile.
       const key =
-        account.provider === GATEWAY_PROVIDER
+        account.provider === GATEWAY_PROVIDER ||
+        account.provider === META_PROVIDER
           ? (catalogEntryForAccount(account.channel, account.provider)?.key ??
             account.channel)
           : account.provider;
@@ -480,6 +497,14 @@ export function MultiConnectionPanel({
             setConnectedTelegramName(null);
             connectTelegram.reset();
           }}
+        />
+      )}
+
+      {metaConnect && metaConnectDefinition(metaConnect.key) && (
+        <MetaConnectDialog
+          entry={metaConnect}
+          definition={metaConnectDefinition(metaConnect.key)!}
+          onClose={() => setMetaConnect(null)}
         />
       )}
 

@@ -30,12 +30,13 @@ const AVAILABLE: ChannelProviderAvailability[] = [
 ];
 
 describe("channel catalog", () => {
-  test("offers every channel the spine models, with the two built adapters live", () => {
+  test("offers every channel the spine models, with the built adapters live", () => {
+    // EXTENSION POINT: a new Meta channel adds its catalog key here.
     expect(
       CHANNEL_CATALOG.filter((candidate) => candidate.implemented).map(
-        (candidate) => candidate.provider,
+        (candidate) => candidate.key,
       ),
-    ).toEqual(["whatsapp_linked_device", "telegram_bot"]);
+    ).toEqual(["whatsapp_linked_device", "whatsapp_cloud_api", "telegram_bot"]);
     // A placeholder must never claim a provider, or the picker would try to
     // start a connect flow that does not exist.
     expect(
@@ -52,13 +53,22 @@ describe("channel catalog", () => {
     expect(
       catalogEntryForAccount("whatsapp", "whatsapp_linked_device")?.name,
     ).toBe("WhatsApp Web");
-    // An adapter this build does not list still renders under its channel,
-    // and WhatsApp now holds two entries. The fallback has to land on the one
-    // that can actually be connected: an account that exists was connected
-    // through something real, never through a coming-soon tile.
+    // WhatsApp holds two entries, one per way of connecting; an account
+    // lands on its own.
     expect(catalogEntryForAccount("whatsapp", "meta_cloud")?.name).toBe(
+      "WhatsApp Business",
+    );
+    // An adapter this build does not list still renders under its channel,
+    // on an entry that can actually be connected: an account that exists
+    // was connected through something real, never through a coming-soon tile.
+    expect(catalogEntryForAccount("whatsapp", "twilio")?.name).toBe(
       "WhatsApp Web",
     );
+    // The Meta provider serves several channels, so the channel decides.
+    expect(catalogEntryForAccount("telegram", "meta_cloud")?.channel).toBe(
+      "telegram",
+    );
+    expect(channelDisplayName("whatsapp")).toBe("WhatsApp");
     expect(catalogEntryForAccount("sms", "twilio")).toBeUndefined();
   });
 });
@@ -116,6 +126,52 @@ describe("channelUnavailableReason", () => {
         false,
       ),
     ).toBe("Planned");
+  });
+});
+
+describe("Meta channels", () => {
+  const WHATSAPP_CLOUD: ChannelProviderAvailability = {
+    channel: "whatsapp",
+    provider: "meta_cloud",
+    available: true,
+    unavailableReason: null,
+  };
+
+  test("a Meta tile is matched on its channel, not only its provider", () => {
+    expect(
+      channelUnavailableReason(
+        entry("whatsapp_cloud_api"),
+        [...AVAILABLE, WHATSAPP_CLOUD],
+        false,
+      ),
+    ).toBeNull();
+    // Another Meta channel being ready says nothing about this one.
+    expect(
+      channelUnavailableReason(
+        entry("whatsapp_cloud_api"),
+        [...AVAILABLE, { ...WHATSAPP_CLOUD, channel: "messenger" }],
+        false,
+      ),
+    ).toBe("Not set up on this server");
+  });
+
+  test("says the server is not set up when no Meta app is configured", () => {
+    expect(
+      channelUnavailableReason(entry("whatsapp_cloud_api"), AVAILABLE, false),
+    ).toBe("Not set up on this server");
+    expect(
+      channelUnavailableReason(
+        entry("whatsapp_cloud_api"),
+        [
+          {
+            ...WHATSAPP_CLOUD,
+            available: false,
+            unavailableReason: "This channel is not enabled for this workspace",
+          },
+        ],
+        false,
+      ),
+    ).toBe("This channel is not enabled for this workspace");
   });
 });
 

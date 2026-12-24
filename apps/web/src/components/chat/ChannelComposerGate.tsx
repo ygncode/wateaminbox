@@ -1,5 +1,5 @@
 import type { ResolvedCapabilities } from "@wateaminbox/shared";
-import { Lock } from "lucide-react";
+import { Clock, Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -10,6 +10,13 @@ import {
 interface ChannelComposerGateProps {
   capabilities: ResolvedCapabilities | null | undefined;
   isLoading?: boolean;
+  /** The channel's name, for the notice shown when its reply window closed. */
+  channelName?: string;
+  /**
+   * What the operator can still do while the reply window is closed, when
+   * the channel offers anything (WhatsApp Business: send a template).
+   */
+  closedWindowAction?: ReactNode;
   children: ReactNode;
 }
 
@@ -21,6 +28,8 @@ interface ChannelComposerGateProps {
 export function ChannelComposerGate({
   capabilities,
   isLoading = false,
+  channelName,
+  closedWindowAction,
   children,
 }: ChannelComposerGateProps) {
   const { t } = useTranslation();
@@ -35,6 +44,25 @@ export function ChannelComposerGate({
   }
 
   const features = capabilities ? resolveComposerFeatures(capabilities) : null;
+  // A channel with a reply window (the Meta channels) reports it here. A
+  // closed window is not "messaging unavailable": it is a rule with a way
+  // out, so it gets its own explanation instead of a bare lock.
+  if (
+    !features?.canComposeText &&
+    capabilities?.constraints?.messagingWindowOpen === false
+  ) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-subtle px-4 py-3 text-sm text-fg-muted">
+        <Clock className="size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 leading-5">
+          {t("chat.messagingWindowClosed", {
+            channel: channelName ?? t("chat.messagingWindowChannel"),
+          })}
+        </span>
+        {closedWindowAction}
+      </div>
+    );
+  }
   if (!features?.canComposeText) {
     return (
       <div className="flex items-center gap-2 border-t border-line bg-subtle px-4 py-3 text-sm text-fg-muted">

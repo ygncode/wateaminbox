@@ -558,7 +558,9 @@
     "whatsappAccountAria": "Compte WhatsApp : {{title}}",
     "leftConversation": "Ce compte ne fait plus partie de cette conversation. Aucun message ne peut y être envoyé.",
     "awaitingAcceptance": "{{name}} n’a pas encore accepté. Vous pourrez lui écrire une fois que ce sera fait.",
-    "waitingForOlder": "Chargement des messages précédents…"
+    "waitingForOlder": "Chargement des messages précédents…",
+    "messagingWindowClosed": "La fenêtre de réponse de cette conversation est fermée. {{channel}} n'autorise une réponse que pendant une durée limitée après le dernier message du client. Vous pourrez écrire à nouveau dès qu'il vous enverra un message.",
+    "messagingWindowChannel": "Ce canal"
   },
   "settings": {
     "title": "Paramètres",
@@ -1779,7 +1781,8 @@
         "whatsapp_linked_device": "Associez un téléphone par code QR, comme avec WhatsApp Web.",
         "telegram_account": "Votre propre compte Telegram, associé par code QR. Vos groupes sont inclus.",
         "telegram_bot": "Un bot créé avec BotFather. Les clients écrivent au bot.",
-        "line": "Votre propre compte LINE, associé par code QR."
+        "line": "Votre propre compte LINE, associé par code QR.",
+        "whatsapp_cloud_api": "La WhatsApp Business Platform officielle. Connectez un numéro avec son ID et un jeton d'accès."
       }
     },
     "telegram": {
@@ -1849,7 +1852,37 @@
     "unableToConnect": "Impossible de se connecter à WhatsApp. Veuillez réessayer.",
     "telegramConnectFailed": "Impossible de connecter le bot",
     "yourTelegramBot": "Votre bot Telegram",
-    "addConnectionButton": "Ajouter une connexion"
+    "addConnectionButton": "Ajouter une connexion",
+    "meta": {
+      "connectTitle": "Connecter {{name}}",
+      "connectedTitle": "{{name}} connecté",
+      "connectedBody": "{{account}} achemine désormais les messages vers la boîte de réception de cet espace de travail.",
+      "done": "Terminé",
+      "connect": "Connecter",
+      "connecting": "Connexion",
+      "connectFailed": "Impossible de connecter ce compte",
+      "name": "Nom",
+      "namePlaceholder": "Support",
+      "accessToken": "Jeton d'accès",
+      "idInvalid": "Il doit s'agir d'un nombre, généralement de 15 ou 16 chiffres.",
+      "tokenInvalid": "Cela ne ressemble pas à un jeton d'accès.",
+      "tokenStorage": "Le jeton d'accès est chiffré et n'est plus jamais affiché.",
+      "setupTitle": "Avant de connecter",
+      "setupBody": "Dans votre application Meta (ID {{appId}}), définissez l'URL de rappel du webhook ci-dessous et abonnez-vous aux champs indiqués dans le guide de configuration. Le jeton de vérification est celui de la configuration de ce serveur.",
+      "copyCallbackUrl": "Copier l'URL de rappel",
+      "copied": "Copié",
+      "subscriptionFailed": "Aucun message reçu : Meta a refusé d'abonner cette application aux webhooks du compte. Vérifiez les autorisations du jeton d'accès, puis choisissez Reconnecter.",
+      "unlinkDescription": "Cela arrête la distribution et efface le jeton d'accès enregistré ; il faudra donc le fournir de nouveau pour reconnecter. Les conversations, attributions et notes sont conservées.",
+      "whatsapp": {
+        "connectHint": "Collez les ID et un jeton d'accès permanent depuis la page Configuration de l'API WhatsApp de votre application Meta. Les clients écrivent à ce numéro professionnel.",
+        "wabaId": "ID du compte WhatsApp Business",
+        "wabaIdHint": "Affiché sur la page Configuration de l'API de votre application Meta.",
+        "phoneNumberId": "ID du numéro de téléphone",
+        "phoneNumberIdHint": "L'ID du numéro, pas le numéro de téléphone lui-même.",
+        "accessTokenHint": "Un jeton d'utilisateur système avec les autorisations whatsapp_business_messaging et whatsapp_business_management.",
+        "helpLink": "Ouvrir le guide de WhatsApp Cloud API"
+      }
+    }
   },
   "sla": {
     "title": "SLA de réponse",

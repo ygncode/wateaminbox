@@ -1,0 +1,78 @@
+import type { Channel } from "@wateaminbox/shared";
+
+/** One input of a Meta channel's connect form. */
+export interface MetaConnectField {
+  /** The request body key the server's connect schema expects. */
+  name: string;
+  /** Translation keys under `connections.meta`. */
+  labelKey: string;
+  hintKey: string;
+  placeholder?: string;
+  /** Rendered as a password input and never echoed back. */
+  secret?: boolean;
+  /** Mirrors the server's check so a typo fails before a network call. */
+  pattern: RegExp;
+  /** Shown when `pattern` does not match. */
+  invalidKey: string;
+}
+
+export interface MetaConnectDefinition {
+  channel: Channel;
+  /** Translation key prefix: `connections.meta.<i18nKey>.*`. */
+  i18nKey: string;
+  fields: MetaConnectField[];
+  /** Where the operator finds the values, opened in a new tab. */
+  helpUrl: string;
+}
+
+const NUMERIC_ID = /^\d{5,32}$/;
+/** A Graph access token: long, and made of a small alphabet. */
+const ACCESS_TOKEN = /^[A-Za-z0-9_|.-]{20,1024}$/;
+
+/**
+ * The connect form of each Meta channel, by catalog entry key.
+ *
+ * EXTENSION POINT: one entry per channel, in alphabetical order of key. The
+ * shared `MetaConnectDialog` renders whatever is listed here; a channel adds
+ * its fields and its `connections.meta.<i18nKey>` strings and nothing else.
+ */
+export const META_CONNECT_DEFINITIONS: Record<string, MetaConnectDefinition> = {
+  whatsapp_cloud_api: {
+    channel: "whatsapp",
+    i18nKey: "whatsapp",
+    helpUrl:
+      "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started",
+    fields: [
+      {
+        name: "wabaId",
+        labelKey: "connections.meta.whatsapp.wabaId",
+        hintKey: "connections.meta.whatsapp.wabaIdHint",
+        placeholder: "102290129340398",
+        pattern: NUMERIC_ID,
+        invalidKey: "connections.meta.idInvalid",
+      },
+      {
+        name: "phoneNumberId",
+        labelKey: "connections.meta.whatsapp.phoneNumberId",
+        hintKey: "connections.meta.whatsapp.phoneNumberIdHint",
+        placeholder: "106540352242922",
+        pattern: NUMERIC_ID,
+        invalidKey: "connections.meta.idInvalid",
+      },
+      {
+        name: "accessToken",
+        labelKey: "connections.meta.accessToken",
+        hintKey: "connections.meta.whatsapp.accessTokenHint",
+        secret: true,
+        pattern: ACCESS_TOKEN,
+        invalidKey: "connections.meta.tokenInvalid",
+      },
+    ],
+  },
+};
+
+export function metaConnectDefinition(
+  entryKey: string,
+): MetaConnectDefinition | undefined {
+  return META_CONNECT_DEFINITIONS[entryKey];
+}

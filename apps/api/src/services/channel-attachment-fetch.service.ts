@@ -22,6 +22,10 @@ import {
   providerArray,
   tenantTable,
 } from "./channel-polling-companies.js";
+import {
+  downloadMetaAttachment,
+  isPermanentMetaMediaError,
+} from "./meta-media.service.js";
 import { getTenantConnection } from "./tenant.service.js";
 
 const logger = createLogger("ChannelAttachmentFetch");
@@ -34,6 +38,7 @@ const MAX_ATTEMPTS = 6;
 const FETCHING_PROVIDERS: readonly ChannelProvider[] = [
   "telegram_bot",
   "external_gateway",
+  "meta_cloud",
 ];
 
 interface AttachmentClaim {
@@ -252,6 +257,7 @@ async function fetchClaim(claim: AttachmentClaim): Promise<void> {
       // for one over the limit; neither improves with another attempt.
       (error instanceof GatewayRequestError &&
         (error.status === 410 || error.status === 413)) ||
+      isPermanentMetaMediaError(error) ||
       (error instanceof Error &&
         (error.message.includes("exceeds the download limit") ||
           error.message.includes("invalid file")));
@@ -299,6 +305,14 @@ async function downloadAttachment(claim: AttachmentClaim): Promise<{
       claim.companyId,
       claim.providerAttachmentId,
     );
+  }
+  if (claim.provider === "meta_cloud") {
+    return downloadMetaAttachment({
+      companyId: claim.companyId,
+      channelAccountId: claim.channelAccountId,
+      channel: claim.channel,
+      providerAttachmentId: claim.providerAttachmentId,
+    });
   }
   const tenantDb = await getTenantConnection(claim.companyId);
   const token = await readChannelCredential(

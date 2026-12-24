@@ -169,6 +169,16 @@ export const env = {
   // Where a gateway reaches this API to deliver events. A gateway usually
   // sits on the private network, so this is rarely the public URL.
   CHANNEL_GATEWAY_INGRESS_URL: getEnv("CHANNEL_GATEWAY_INGRESS_URL", ""),
+  // One Meta app serves WhatsApp Business Platform, Messenger and Instagram
+  // for the whole deployment: Meta delivers every account's webhooks to one
+  // callback URL per app. All empty (the default) turns the three channels
+  // off. See docs/channels/meta.md.
+  META_APP_ID: getEnv("META_APP_ID", ""),
+  META_APP_SECRET: getEnv("META_APP_SECRET", ""),
+  // The token typed into the app dashboard's webhook "Verify token" field.
+  META_WEBHOOK_VERIFY_TOKEN: getEnv("META_WEBHOOK_VERIFY_TOKEN", ""),
+  // Pinned Graph API version, e.g. `v24.0`. Empty uses the built-in default.
+  META_GRAPH_API_VERSION: getEnv("META_GRAPH_API_VERSION", ""),
   CHANNEL_CREDENTIAL_ENCRYPTION_KEYS: getEnv(
     "CHANNEL_CREDENTIAL_ENCRYPTION_KEYS",
     "",

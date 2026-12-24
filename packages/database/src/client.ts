@@ -36,6 +36,7 @@ export interface Database {
   channel_spine_workspace_flags: ChannelSpineWorkspaceFlagsTable;
   channel_spine_workspace_flag_audit: ChannelSpineWorkspaceFlagAuditTable;
   channel_ingress_routes: ChannelIngressRoutesTable;
+  channel_external_bindings: ChannelExternalBindingsTable;
   channel_message_delivery_outbox: ChannelMessageDeliveryOutboxTable;
 }
 
@@ -92,6 +93,27 @@ export interface ChannelIngressRoutesTable {
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
   revoked_at: Date | null;
+}
+
+export type ChannelExternalBindingState =
+  | "pending"
+  | "active"
+  | "paused"
+  | "released";
+
+/** See migration 120: the app-level webhook's asset-to-account lookup. */
+export interface ChannelExternalBindingsTable {
+  id: Generated<string>;
+  provider: string;
+  channel: string;
+  external_account_id: string;
+  subscription_key: string | null;
+  company_id: string;
+  channel_account_id: string;
+  state: Generated<ChannelExternalBindingState>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  released_at: Date | null;
 }
 
 export type ChannelFanoutKind = "realtime" | "push";

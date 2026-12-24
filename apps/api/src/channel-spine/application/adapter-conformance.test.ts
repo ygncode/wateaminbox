@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  signMetaPayload,
+  WhatsAppCloudAdapter,
+} from "@wateaminbox/adapter-meta";
+import {
   classifyTelegramSendFailure,
   TelegramBotAdapter,
 } from "@wateaminbox/adapter-telegram";
@@ -111,10 +115,19 @@ describe("channel adapter conformance", () => {
     resolveWebhookSecret: async () => "correct-secret",
   });
   const linkedDevice = new WhatsAppLinkedDeviceAdapter();
+  const META_APP_SECRET = "0123456789abcdef0123456789abcdef";
+  const whatsAppCloud = new WhatsAppCloudAdapter({
+    resolveAppSecret: () => META_APP_SECRET,
+    resolveExternalAccountId: async () => "106540352242922",
+  });
+  // EXTENSION POINT: every Meta channel adapter is listed here, unwired, so
+  // the shared contract below runs against it.
+  const metaAdapters = [whatsAppCloud];
   const adapters: ChannelAdapter[] = [
     telegram,
     linkedDevice,
     unwiredGatewayAdapter(),
+    ...metaAdapters,
   ];
 
   test("every adapter publishes identity and fail-closed capabilities", async () => {
@@ -422,6 +435,118 @@ describe("channel adapter conformance", () => {
       outcome: "permanent_failure",
       errorCode: "telegram_request_rejected",
     });
+  });
+
+  test("Meta adapters share one provider and never read an unsigned delivery", async () => {
+    const objects = new Set<string>();
+    for (const adapter of metaAdapters) {
+      expect(adapter.provider).toBe("meta_cloud");
+      // One webhook object per adapter: the app-level endpoint dispatches on
+      // it, so two adapters claiming the same one would shadow each other.
+      expect(objects.has(adapter.webhookObject)).toBe(false);
+      objects.add(adapter.webhookObject);
+      const body = encoder.encode(
+        JSON.stringify({ object: adapter.webhookObject, entry: [] }),
+      );
+      const ingress = (signature: string): ProviderIngress => ({
+        rawBody: body,
+        headers: { "x-hub-signature-256": signature },
+        receivedAt: "2026-09-08T12:00:01.000Z",
+        trustedContext: {
+          companyId: context.companyId,
+          channelAccountId: context.channelAccountId,
+        },
+      });
+      await expect(
+        adapter.verifyAndNormalizeIngress(ingress(`sha256=${"0".repeat(64)}`)),
+      ).rejects.toThrow("Meta webhook verification failed");
+      expect(
+        await adapter.verifyAndNormalizeIngress(
+          ingress(signMetaPayload(body, META_APP_SECRET)),
+        ),
+      ).toEqual([]);
+      // A delivery for another Meta product is not this adapter's to read.
+      const foreign = encoder.encode('{"object":"something_else","entry":[]}');
+      await expect(
+        adapter.verifyAndNormalizeIngress({
+          ...ingress(signMetaPayload(foreign, META_APP_SECRET)),
+          rawBody: foreign,
+        }),
+      ).rejects.toThrow("another product");
+      // Never throws on junk, whatever the entry holds.
+      expect(
+        adapter.splitEntry({ id: "1", raw: { changes: "x", messaging: 1 } }),
+      ).toEqual([]);
+    }
+  });
+
+  test("WhatsApp Cloud ingress is scoped to the trusted account's number", async () => {
+    const delivery = (phoneNumberId: string, id: string, text: string) => ({
+      field: "messages",
+      value: {
+        messaging_product: "whatsapp",
+        metadata: { phone_number_id: phoneNumberId },
+        contacts: [{ profile: { name: "Ada" }, wa_id: "16505551234" }],
+        messages: [
+          {
+            from: "16505551234",
+            id,
+            timestamp: "1788868800",
+            type: "text",
+            text: { body: text },
+          },
+        ],
+      },
+    });
+    const body = encoder.encode(
+      JSON.stringify({
+        object: "whatsapp_business_account",
+        entry: [
+          {
+            id: "WABA",
+            changes: [
+              delivery("106540352242922", "wamid.1", "mine"),
+              delivery("999999999999999", "wamid.2", "another tenant's"),
+            ],
+          },
+        ],
+      }),
+    );
+    const read = (receivedAt: string) =>
+      whatsAppCloud.verifyAndNormalizeIngress({
+        rawBody: body,
+        headers: {
+          "X-Hub-Signature-256": signMetaPayload(body, META_APP_SECRET),
+        },
+        receivedAt,
+        trustedContext: {
+          companyId: context.companyId,
+          channelAccountId: context.channelAccountId,
+        },
+      });
+    const events = await read("2026-09-08T12:00:01.000Z");
+    expect(events.map(({ kind }) => kind)).toEqual([
+      "endpoint.upsert",
+      "conversation.upsert",
+      "message.upsert",
+    ]);
+    for (const event of events) {
+      assertNormalizedChannelEvent(event);
+      expect(event.companyId).toBe(context.companyId);
+      expect(event.channelAccountId).toBe(context.channelAccountId);
+      expect(event.channel).toBe("whatsapp");
+      expect(event.provider).toBe("meta_cloud");
+    }
+    expect(JSON.stringify(events)).not.toContain("another tenant's");
+    expect(JSON.stringify(events)).not.toContain(META_APP_SECRET);
+    // Meta redelivers: identity and digest must not depend on receive time.
+    const replay = await read("2026-09-08T12:05:00.000Z");
+    expect(replay.map(({ eventId }) => eventId)).toEqual(
+      events.map(({ eventId }) => eventId),
+    );
+    expect(replay.map(channelEventPayloadDigest)).toEqual(
+      events.map(channelEventPayloadDigest),
+    );
   });
 
   test("attachment storage pins inert MIME types", () => {

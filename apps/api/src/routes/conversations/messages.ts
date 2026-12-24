@@ -624,6 +624,7 @@ messageRoutes.post(
           "telegram_bot",
           "whatsapp_linked_device",
           "external_gateway",
+          "meta_cloud",
         ].includes(neutralConversation.provider) ||
         // A gateway account outlives the configuration that served it. With
         // no adapter registered for its channel there is nothing to send
@@ -699,6 +700,27 @@ messageRoutes.post(
       const descriptor = capabilities.messageTypes.find(
         ({ type }) => type === messageType,
       );
+      // The channel's messaging window is closed for this conversation: only
+      // a template may be sent. Refused here, before anything is stored,
+      // with a code the composer can act on. The adapter enforces the same
+      // rule again at dispatch for sends that arrive by another road.
+      if (
+        descriptor?.templateRequired ||
+        (descriptor &&
+          !descriptor.enabled &&
+          descriptor.unavailableReasonCode &&
+          capabilities.constraints.messagingWindowOpen === false)
+      ) {
+        return c.json(
+          {
+            error:
+              "This customer has not written recently enough for a free-form message. Send a template instead.",
+            code: "MESSAGING_WINDOW_CLOSED",
+            reason: descriptor.unavailableReasonCode ?? null,
+          },
+          409,
+        );
+      }
       if (!descriptor?.enabled) {
         return badRequest(c, "Message type is not supported by this channel");
       }

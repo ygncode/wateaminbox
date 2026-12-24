@@ -558,7 +558,9 @@
     "whatsappAccountAria": "Conta de WhatsApp: {{title}}",
     "leftConversation": "Esta conta não faz mais parte desta conversa, então não é possível enviar mensagens aqui.",
     "awaitingAcceptance": "{{name}} ainda não aceitou. Você poderá escrever assim que aceitar.",
-    "waitingForOlder": "Carregando mensagens anteriores…"
+    "waitingForOlder": "Carregando mensagens anteriores…",
+    "messagingWindowClosed": "A janela de resposta desta conversa foi encerrada. {{channel}} só permite responder por um tempo limitado após a última mensagem do cliente. Você poderá escrever de novo quando ele enviar uma mensagem.",
+    "messagingWindowChannel": "Este canal"
   },
   "settings": {
     "title": "Configurações",
@@ -1779,7 +1781,8 @@
         "whatsapp_linked_device": "Vincule um celular por código QR, como no WhatsApp Web.",
         "telegram_account": "Sua própria conta do Telegram, vinculada por código QR. Inclui seus grupos.",
         "telegram_bot": "Um bot que você criou com o BotFather. Os clientes escrevem para o bot.",
-        "line": "Sua própria conta do LINE, vinculada por código QR."
+        "line": "Sua própria conta do LINE, vinculada por código QR.",
+        "whatsapp_cloud_api": "A WhatsApp Business Platform oficial. Conecte um número com o ID dele e um token de acesso."
       }
     },
     "telegram": {
@@ -1849,7 +1852,37 @@
     "unableToConnect": "Não foi possível conectar ao WhatsApp. Tente novamente.",
     "telegramConnectFailed": "Não foi possível conectar o bot",
     "yourTelegramBot": "Seu bot do Telegram",
-    "addConnectionButton": "Adicionar conexão"
+    "addConnectionButton": "Adicionar conexão",
+    "meta": {
+      "connectTitle": "Conectar {{name}}",
+      "connectedTitle": "{{name}} conectado",
+      "connectedBody": "{{account}} agora entrega mensagens na caixa de entrada deste workspace.",
+      "done": "Concluir",
+      "connect": "Conectar",
+      "connecting": "Conectando",
+      "connectFailed": "Não foi possível conectar esta conta",
+      "name": "Nome",
+      "namePlaceholder": "Suporte",
+      "accessToken": "Token de acesso",
+      "idInvalid": "Deve ser um número, geralmente com 15 ou 16 dígitos.",
+      "tokenInvalid": "Isso não parece um token de acesso.",
+      "tokenStorage": "O token de acesso é criptografado e nunca é exibido novamente.",
+      "setupTitle": "Antes de conectar",
+      "setupBody": "No seu app da Meta (ID {{appId}}), defina a URL de callback do webhook abaixo e assine os campos listados no guia de configuração. O token de verificação é o da configuração deste servidor.",
+      "copyCallbackUrl": "Copiar a URL de callback",
+      "copied": "Copiado",
+      "subscriptionFailed": "Sem receber mensagens: a Meta recusou a assinatura deste app nos webhooks da conta. Verifique as permissões do token de acesso e escolha Reconectar.",
+      "unlinkDescription": "Isso interrompe a entrega e apaga o token de acesso armazenado, portanto reconectar exige o token novamente. Conversas, atribuições e notas são mantidas.",
+      "whatsapp": {
+        "connectHint": "Cole os IDs e um token de acesso permanente da página Configuração da API do WhatsApp do seu app da Meta. Os clientes escrevem para este número comercial.",
+        "wabaId": "ID da conta do WhatsApp Business",
+        "wabaIdHint": "Exibido na página Configuração da API do seu app da Meta.",
+        "phoneNumberId": "ID do número de telefone",
+        "phoneNumberIdHint": "O ID do número, não o número de telefone em si.",
+        "accessTokenHint": "Um token de usuário do sistema com as permissões whatsapp_business_messaging e whatsapp_business_management.",
+        "helpLink": "Abrir o guia da WhatsApp Cloud API"
+      }
+    }
   },
   "sla": {
     "title": "SLA de resposta",

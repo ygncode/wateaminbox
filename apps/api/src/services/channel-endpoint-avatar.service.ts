@@ -8,6 +8,7 @@ import { channelGatewayFor } from "../channel-spine/providers/external-gateway/g
 import { createLogger, formatError } from "../lib/logger.js";
 import { uploadMedia } from "../lib/storage.js";
 import { readChannelCredential } from "./channel-credential.service.js";
+import { fetchMetaAvatar, metaAvatarChannels } from "./meta-media.service.js";
 import { periodicSweepCandidates } from "./periodic-sweep-candidates.js";
 import { getTenantConnection } from "./tenant.service.js";
 
@@ -218,10 +219,15 @@ async function refreshGroup(claim: GroupAvatarClaim): Promise<void> {
 }
 
 function staleEndpointQuery(companyId: string) {
+  // Only the Meta channels whose module can fetch a picture are claimed, so
+  // a channel that cannot (WhatsApp) is not stamped every day for nothing.
+  const metaChannels = metaAvatarChannels();
   return sql`SELECT id FROM ${sql.table(`${getTenantSchemaName(companyId)}.contact_endpoints`)}
         WHERE ((provider = 'telegram_bot' AND endpoint_kind = 'person')
                OR (provider = 'external_gateway'
-                   AND endpoint_kind IN ('person', 'bot')))
+                   AND endpoint_kind IN ('person', 'bot'))
+               OR (provider = 'meta_cloud' AND endpoint_kind = 'person'
+                   AND channel = ANY(${sql.val(metaChannels)}::text[])))
           AND channel_account_id IS NOT NULL
           AND (avatar_fetched_at IS NULL
                OR avatar_fetched_at < now() - ${sql.lit(`${AVATAR_TTL_MS} milliseconds`)}::interval)
@@ -276,6 +282,19 @@ async function refresh(claim: AvatarClaim): Promise<void> {
       await refreshFromGateway(claim);
       return;
     }
+    if (claim.provider === "meta_cloud") {
+      await storeAvatar(
+        claim,
+        await fetchMetaAvatar({
+          companyId: claim.companyId,
+          channelAccountId: claim.channelAccountId,
+          channel: claim.channel,
+          externalId: claim.externalId,
+          maxBytes: MAX_AVATAR_BYTES,
+        }),
+      );
+      return;
+    }
     const token = await readChannelCredential(
       tenantDb,
       claim.companyId,
@@ -316,7 +335,10 @@ async function refresh(claim: AvatarClaim): Promise<void> {
       },
       "Endpoint avatar refresh failed",
     );
-    if (claim.provider === "external_gateway") {
+    if (
+      claim.provider === "external_gateway" ||
+      claim.provider === "meta_cloud"
+    ) {
       await tenantDb
         .updateTable("contact_endpoints")
         .set({ avatar_fetched_at: retrySoon() })
@@ -343,6 +365,17 @@ async function refreshFromGateway(claim: AvatarClaim): Promise<void> {
     { externalId: claim.externalId },
     MAX_AVATAR_BYTES,
   );
+  await storeAvatar(claim, data);
+}
+
+/**
+ * Store a fetched picture on its endpoint. The bytes are sniffed, never
+ * trusted: whatever is not a plain raster image is dropped.
+ */
+async function storeAvatar(
+  claim: AvatarClaim,
+  data: Uint8Array | null,
+): Promise<void> {
   if (!data) return;
   const type = sniffAvatarType(data);
   if (!type) return;

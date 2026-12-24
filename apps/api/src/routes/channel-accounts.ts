@@ -16,6 +16,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { resolveAdapterCapabilities } from "../channel-spine/application/adapter-registry.js";
 import { channelGateways } from "../channel-spine/providers/external-gateway/gateways.js";
+import { metaChannelModules } from "../channel-spine/providers/meta/modules.js";
 import { channelAdapterRegistry } from "../channel-spine/registry.js";
 import { channelIngressBaseUrl } from "../lib/channel-ingress-url.js";
 import { conflict, forbidden, notFound } from "../lib/errors.js";
@@ -50,7 +51,16 @@ import {
 } from "../services/channel-spine-authority.service.js";
 import { isChannelSpineTenantReady } from "../services/channel-spine-readiness.service.js";
 import { countUsedConnectionSlots } from "../services/connection-quota.service.js";
+import {
+  addMetaContact,
+  META_PROVIDER,
+  metaUnavailable,
+  pauseMetaAccount,
+  removeMetaAccount,
+  resumeMetaAccount,
+} from "../services/meta-account.service.js";
 import { getMaxConnections } from "../services/whatsapp/connection.js";
+import { metaAccountError } from "./channel-meta.js";
 
 const logger = createLogger("ChannelAccounts");
 
@@ -132,6 +142,12 @@ channelAccountRoutes.get("/", async (c) => {
         typeof account.provider_metadata?.username === "string"
           ? account.provider_metadata.username
           : null,
+      // What the account is reached at when that is not a handle: the phone
+      // number of a WhatsApp Business account, say.
+      displayAddress:
+        typeof account.provider_metadata?.displayAddress === "string"
+          ? account.provider_metadata.displayAddress
+          : null,
       connectedAt: account.connected_at,
       lastSyncAt: account.last_sync_at,
       createdAt: account.created_at,
@@ -203,6 +219,19 @@ channelAccountRoutes.get("/providers", async (c) => {
       providers.push({
         channel: gateway.config.channel,
         provider: "external_gateway",
+        available: unavailable === null,
+        unavailableReason: unavailable?.message ?? null,
+      });
+    }
+  }
+  // One entry per Meta channel this deployment's Meta app serves. Without a
+  // configured app there are none, exactly as with gateways.
+  if (metaChannelModules.size > 0) {
+    const unavailable = await metaUnavailable(tenantDb, companyId);
+    for (const module of metaChannelModules.values()) {
+      providers.push({
+        channel: module.channel,
+        provider: META_PROVIDER,
         available: unavailable === null,
         unavailableReason: unavailable?.message ?? null,
       });
@@ -486,6 +515,14 @@ channelAccountRoutes.post("/:id/disconnect", async (c) => {
     }
     return c.json({ success: true });
   }
+  if (account.provider === META_PROVIDER) {
+    try {
+      await pauseMetaAccount({ tenantDb, companyId, userId: user.id }, account);
+    } catch (error) {
+      return metaAccountError(c, error);
+    }
+    return c.json({ success: true });
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific disconnect flow" }, 400);
   }
@@ -582,6 +619,17 @@ channelAccountRoutes.post("/:id/resume", async (c) => {
       );
     } catch (error) {
       return gatewayError(c, error);
+    }
+    return c.json({ success: true });
+  }
+  if (account.provider === META_PROVIDER) {
+    try {
+      await resumeMetaAccount(
+        { tenantDb, companyId, userId: user.id },
+        account,
+      );
+    } catch (error) {
+      return metaAccountError(c, error);
     }
     return c.json({ success: true });
   }
@@ -803,6 +851,15 @@ channelAccountRoutes.delete("/:id", async (c) => {
     // remote side was not told, and the operator should sign it out there.
     return c.json({ success: true, webhookRemoved: unlinked });
   }
+  if (account.provider === META_PROVIDER) {
+    const { unsubscribed } = await removeMetaAccount(
+      { tenantDb, companyId, userId: user.id },
+      account,
+    );
+    // False means the account is gone here but Meta still holds the app's
+    // webhook subscription for the asset; its deliveries are dropped.
+    return c.json({ success: true, webhookRemoved: unsubscribed });
+  }
   if (account.provider !== "telegram_bot") {
     return c.json({ error: "Use the provider-specific disconnect flow" }, 400);
   }
@@ -918,6 +975,18 @@ channelAccountRoutes.post(
       .where("id", "=", c.req.param("id"))
       .executeTakeFirst();
     if (!account || account.archived_at) return notFound(c, "Channel account");
+    if (account.provider === META_PROVIDER) {
+      try {
+        const contact = await addMetaContact(
+          { tenantDb, companyId, userId: user.id },
+          account,
+          c.req.valid("json"),
+        );
+        return successData(c, contact, 201);
+      } catch (error) {
+        return metaAccountError(c, error);
+      }
+    }
     if (account.provider !== "external_gateway") {
       return c.json(
         { error: "This channel cannot start a conversation that way" },
@@ -1000,6 +1069,21 @@ channelAccountRoutes.get("/:id/capabilities", async (c) => {
   ) {
     return notFound(c, "Channel account not found");
   }
+  // Some capabilities depend on the conversation, not only the account: a
+  // Meta channel accepts free-form messages only while its messaging window
+  // is open. Naming a conversation asks what can be sent there right now.
+  const conversationId = c.req.query("conversationId");
+  if (conversationId !== undefined) {
+    const conversation = z.string().uuid().safeParse(conversationId).success
+      ? await tenantDb
+          .selectFrom("conversations")
+          .select("id")
+          .where("id", "=", conversationId)
+          .where("channel_account_id", "=", account.id)
+          .executeTakeFirst()
+      : undefined;
+    if (!conversation) return notFound(c, "Conversation");
+  }
   const capabilities = await resolveAdapterCapabilities(
     channelAdapterRegistry,
     account.channel,
@@ -1007,10 +1091,16 @@ channelAccountRoutes.get("/:id/capabilities", async (c) => {
     {
       companyId,
       channelAccountId: account.id,
+      ...(conversationId ? { conversationId } : {}),
       now: new Date().toISOString(),
     },
   );
-  c.header("Cache-Control", "private, max-age=30");
+  // A conversation's answer changes the moment the customer writes, so it
+  // is not cached; the account's own answer is stable.
+  c.header(
+    "Cache-Control",
+    conversationId ? "private, no-store" : "private, max-age=30",
+  );
   c.header("Vary", "X-Company-Id");
   return successData(c, capabilities);
 });

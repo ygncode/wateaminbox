@@ -594,7 +594,9 @@
     "whatsappAccountAria": "حساب WhatsApp: {{title}}",
     "leftConversation": "هذا الحساب لم يعد ضمن هذه المحادثة، لذلك لا يمكن إرسال الرسائل هنا.",
     "awaitingAcceptance": "لم يقبل {{name}} بعد. يمكنك الكتابة إليه بعد أن يقبل.",
-    "waitingForOlder": "جارٍ تحميل الرسائل الأقدم…"
+    "waitingForOlder": "جارٍ تحميل الرسائل الأقدم…",
+    "messagingWindowClosed": "أُغلقت نافذة الرد لهذه المحادثة. يسمح {{channel}} بالرد لمدة محدودة فقط بعد آخر رسالة من العميل. يمكنك الكتابة مجددًا عندما يراسلك.",
+    "messagingWindowChannel": "هذه القناة"
   },
   "settings": {
     "title": "الإعدادات",
@@ -1851,7 +1853,8 @@
         "whatsapp_linked_device": "اربط هاتفًا برمز QR كما في WhatsApp Web.",
         "telegram_account": "حسابك الشخصي على Telegram، مرتبط برمز QR، ويشمل مجموعاتك.",
         "telegram_bot": "بوت أنشأته عبر BotFather. يكتب العملاء إلى البوت.",
-        "line": "حسابك الشخصي على LINE، مرتبط برمز QR."
+        "line": "حسابك الشخصي على LINE، مرتبط برمز QR.",
+        "whatsapp_cloud_api": "منصة WhatsApp Business الرسمية. اربط رقمًا باستخدام معرّفه ورمز وصول."
       }
     },
     "telegram": {
@@ -1921,7 +1924,37 @@
     "unableToConnect": "تعذر الاتصال بـ WhatsApp. يُرجى المحاولة مرة أخرى.",
     "telegramConnectFailed": "تعذر ربط البوت",
     "yourTelegramBot": "بوت Telegram الخاص بك",
-    "addConnectionButton": "إضافة اتصال"
+    "addConnectionButton": "إضافة اتصال",
+    "meta": {
+      "connectTitle": "ربط {{name}}",
+      "connectedTitle": "تم ربط {{name}}",
+      "connectedBody": "{{account}} يوصّل الرسائل الآن إلى صندوق الوارد في مساحة العمل هذه.",
+      "done": "تم",
+      "connect": "ربط",
+      "connecting": "جارٍ الربط",
+      "connectFailed": "تعذّر ربط هذا الحساب",
+      "name": "الاسم",
+      "namePlaceholder": "الدعم",
+      "accessToken": "رمز الوصول",
+      "idInvalid": "يجب أن يكون رقمًا، وعادةً يتكون من 15 أو 16 خانة.",
+      "tokenInvalid": "لا يبدو هذا رمز وصول.",
+      "tokenStorage": "يُشفَّر رمز الوصول ولا يُعرض مرة أخرى.",
+      "setupTitle": "قبل الربط",
+      "setupBody": "في تطبيق Meta الخاص بك (المعرّف {{appId}})، عيّن عنوان URL لمعاودة الاتصال بالـ webhook الظاهر أدناه واشترك في الحقول المذكورة في دليل الإعداد. رمز التحقق هو الموجود في إعدادات هذا الخادم.",
+      "copyCallbackUrl": "نسخ عنوان URL لمعاودة الاتصال",
+      "copied": "تم النسخ",
+      "subscriptionFailed": "لا تصل الرسائل: رفضت Meta اشتراك هذا التطبيق في webhooks الحساب. تحقق من أذونات رمز الوصول ثم اختر «إعادة الاتصال».",
+      "unlinkDescription": "يوقف هذا التسليم ويمحو رمز الوصول المخزَّن، لذا تتطلب إعادة الربط إدخال الرمز من جديد. يُحتفظ بالمحادثات والتعيينات والملاحظات.",
+      "whatsapp": {
+        "connectHint": "الصق المعرّفات ورمز وصول دائمًا من صفحة إعداد API لواتساب في تطبيق Meta الخاص بك. يراسل العملاء رقم النشاط التجاري هذا.",
+        "wabaId": "معرّف حساب WhatsApp Business",
+        "wabaIdHint": "يظهر في صفحة إعداد API في تطبيق Meta الخاص بك.",
+        "phoneNumberId": "معرّف رقم الهاتف",
+        "phoneNumberIdHint": "معرّف الرقم، وليس رقم الهاتف نفسه.",
+        "accessTokenHint": "رمز مستخدم نظام يملك الإذنين whatsapp_business_messaging و whatsapp_business_management.",
+        "helpLink": "فتح دليل WhatsApp Cloud API"
+      }
+    }
   },
   "sla": {
     "title": "SLA الاستجابة",

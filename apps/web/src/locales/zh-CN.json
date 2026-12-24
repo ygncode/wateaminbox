@@ -534,7 +534,9 @@
     "whatsappAccountAria": "WhatsApp 账号：{{title}}",
     "leftConversation": "此账号已不在该会话中，无法在此发送消息。",
     "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。",
-    "waitingForOlder": "正在加载更早的消息…"
+    "waitingForOlder": "正在加载更早的消息…",
+    "messagingWindowClosed": "此会话的回复窗口已关闭。{{channel}} 仅允许在客户最后一条消息后的有限时间内回复。客户再次发来消息后即可继续回复。",
+    "messagingWindowChannel": "此渠道"
   },
   "settings": {
     "title": "设置",
@@ -1731,7 +1733,8 @@
         "whatsapp_linked_device": "通过二维码关联手机，与 WhatsApp Web 的方式相同。",
         "telegram_account": "您自己的 Telegram 账号，通过二维码关联，包含您的群组。",
         "telegram_bot": "您通过 BotFather 创建的机器人，客户向机器人发送消息。",
-        "line": "您自己的 LINE 账号，通过二维码关联。"
+        "line": "您自己的 LINE 账号，通过二维码关联。",
+        "whatsapp_cloud_api": "官方 WhatsApp Business Platform。使用号码 ID 和访问令牌连接号码。"
       }
     },
     "telegram": {
@@ -1801,7 +1804,37 @@
     "unableToConnect": "无法连接到 WhatsApp，请重试。",
     "telegramConnectFailed": "无法连接该机器人",
     "yourTelegramBot": "你的 Telegram 机器人",
-    "addConnectionButton": "添加连接"
+    "addConnectionButton": "添加连接",
+    "meta": {
+      "connectTitle": "连接 {{name}}",
+      "connectedTitle": "{{name}} 已连接",
+      "connectedBody": "{{account}} 现在会将消息送入此工作区收件箱。",
+      "done": "完成",
+      "connect": "连接",
+      "connecting": "正在连接",
+      "connectFailed": "无法连接此账号",
+      "name": "名称",
+      "namePlaceholder": "客服",
+      "accessToken": "访问令牌",
+      "idInvalid": "这里应为一串数字，通常为 15 或 16 位。",
+      "tokenInvalid": "这看起来不像访问令牌。",
+      "tokenStorage": "访问令牌会被加密保存，之后不再显示。",
+      "setupTitle": "连接之前",
+      "setupBody": "在你的 Meta 应用（ID {{appId}}）中，将 Webhook 回调 URL 设置为下方地址，并订阅设置指南中列出的字段。验证令牌为此服务器配置中的那一个。",
+      "copyCallbackUrl": "复制回调 URL",
+      "copied": "已复制",
+      "subscriptionFailed": "未在接收消息：Meta 拒绝让此应用订阅该账号的 Webhook。请检查访问令牌的权限，然后选择“重新连接”。",
+      "unlinkDescription": "这会停止消息投递并清除已保存的访问令牌，因此重新连接时需要再次提供令牌。会话、分配和备注会保留。",
+      "whatsapp": {
+        "connectHint": "粘贴 Meta 应用的 WhatsApp API 设置页面中的 ID 和永久访问令牌。客户会向这个企业号码发消息。",
+        "wabaId": "WhatsApp Business 账号 ID",
+        "wabaIdHint": "显示在 Meta 应用的 API 设置页面上。",
+        "phoneNumberId": "电话号码 ID",
+        "phoneNumberIdHint": "是号码的 ID，而不是电话号码本身。",
+        "accessTokenHint": "具有 whatsapp_business_messaging 和 whatsapp_business_management 权限的系统用户令牌。",
+        "helpLink": "打开 WhatsApp Cloud API 指南"
+      }
+    }
   },
   "sla": {
     "title": "响应 SLA",

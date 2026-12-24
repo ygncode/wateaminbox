@@ -192,6 +192,18 @@ set the public value in `.env.production`, and use a reviewed Compose override t
 add the private value as a secret mounted through `VAPID_PRIVATE_KEY_FILE`. Do not
 put the private key in the env file.
 
+## Meta channels (optional)
+
+WhatsApp Business Platform (Cloud API) and the other Meta channels need one
+Meta app per deployment: `META_APP_ID`, plus `META_APP_SECRET_FILE` and
+`META_WEBHOOK_VERIFY_TOKEN_FILE` naming root-only secret files, and the
+channel credential keyring. Leave all of them unset to keep the channels off;
+set them together, because a partial configuration stops the API at startup.
+The edge must route `GET` and `POST /api/channel-ingress/meta` to the API
+with the raw body and the `X-Hub-Signature-256` header intact (the bundled
+proxy already forwards `/api/*`). Creating the app, the webhook and each
+channel's credentials is described in [docs/channels/meta.md](channels/meta.md).
+
 ## Mail provider
 
 `MAIL_DRIVER` selects the transport and decides which credentials are required.

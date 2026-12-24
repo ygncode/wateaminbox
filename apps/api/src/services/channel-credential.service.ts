@@ -8,7 +8,10 @@ export type ChannelCredentialKind =
   | "telegram_webhook_secret"
   | "telegram_bot_token"
   // The secret a channel gateway signs this account's deliveries with.
-  | "gateway_ingress_secret";
+  | "gateway_ingress_secret"
+  // The access token of one Meta asset (a WhatsApp number's system-user
+  // token, a Page token, an Instagram token).
+  | "meta_access_token";
 
 interface EncryptedCredential {
   encryptedValue: Buffer;

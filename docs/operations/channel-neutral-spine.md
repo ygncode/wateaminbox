@@ -90,6 +90,11 @@ picker; WhatsApp continues into QR pairing, Telegram asks for a BotFather
 token. A provider the workspace may not connect is shown disabled with the
 server's own reason, from `GET /channel-accounts/providers`.
 
+The Meta channels (WhatsApp Business Platform, and Messenger and Instagram
+as they land) are configured per deployment with one Meta app and enabled per
+workspace with the `meta_cloud` provider; see
+[docs/channels/meta.md](../channels/meta.md).
+
 To connect a Telegram bot in a local workspace:
 
 1. Set `CHANNEL_CREDENTIAL_ENCRYPTION_KEYS` and

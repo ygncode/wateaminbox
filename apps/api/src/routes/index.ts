@@ -9,6 +9,7 @@ import { catalogRoutes } from "./catalogs.js";
 import { channelAccountRoutes } from "./channel-accounts.js";
 import { channelGatewayRoutes } from "./channel-gateway.js";
 import { channelIngressRoutes } from "./channel-ingress.js";
+import { channelMetaRoutes } from "./channel-meta.js";
 import { companyRoutes, invitationRoutes } from "./companies.js";
 import { contactRoutes } from "./contacts/index.js";
 import { conversationRoutes } from "./conversations/index.js";
@@ -19,6 +20,7 @@ import { groupRoutes } from "./groups/index.js";
 import { healthRoutes } from "./health.js";
 import { inboxRoutes } from "./inbox/index.js";
 import { labelRoutes } from "./labels.js";
+import { metaWebhookRoutes } from "./meta-webhook.js";
 import { mcpRoutes } from "./mcp/index.js";
 import { mediaRoutes } from "./media.js";
 import { messageRoutes } from "./messages/index.js";
@@ -38,6 +40,9 @@ routes.route("/health", healthRoutes);
 
 // Public provider ingress. Opaque route keys and provider verification are
 // required; this route intentionally has no user-session middleware.
+// The Meta app's single callback URL (WhatsApp Business Platform, Messenger,
+// Instagram). Authenticated by the app-secret signature, not a route key.
+routes.route("/channel-ingress/meta", metaWebhookRoutes);
 routes.route("/channel-ingress", channelIngressRoutes);
 
 // Authentication routes
@@ -51,6 +56,7 @@ routes.route("/invitations", invitationRoutes);
 routes.route("/whatsapp", whatsappRoutes);
 // Registered first: the more specific prefix must win over `/:id` below.
 routes.route("/channel-accounts/gateway", channelGatewayRoutes);
+routes.route("/channel-accounts/meta", channelMetaRoutes);
 routes.route("/channel-accounts", channelAccountRoutes);
 
 // Contact routes

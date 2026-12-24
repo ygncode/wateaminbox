@@ -534,7 +534,9 @@
     "whatsappAccountAria": "Akaun WhatsApp: {{title}}",
     "leftConversation": "Akaun ini tidak lagi berada dalam perbualan ini, jadi mesej tidak boleh dihantar di sini.",
     "awaitingAcceptance": "{{name}} belum menerima. Anda boleh menulis kepadanya selepas dia menerima.",
-    "waitingForOlder": "Memuatkan mesej terdahulu…"
+    "waitingForOlder": "Memuatkan mesej terdahulu…",
+    "messagingWindowClosed": "Tetingkap balasan untuk perbualan ini telah ditutup. {{channel}} hanya membenarkan balasan untuk tempoh terhad selepas mesej terakhir pelanggan. Anda boleh menulis semula setelah mereka menghantar mesej.",
+    "messagingWindowChannel": "Saluran ini"
   },
   "settings": {
     "title": "Tetapan",
@@ -1731,7 +1733,8 @@
         "whatsapp_linked_device": "Pautkan telefon dengan kod QR, seperti WhatsApp Web.",
         "telegram_account": "Akaun Telegram anda sendiri, dipautkan dengan kod QR. Termasuk kumpulan anda.",
         "telegram_bot": "Bot yang anda cipta dengan BotFather. Pelanggan menulis kepada bot.",
-        "line": "Akaun LINE anda sendiri, dipautkan dengan kod QR."
+        "line": "Akaun LINE anda sendiri, dipautkan dengan kod QR.",
+        "whatsapp_cloud_api": "WhatsApp Business Platform rasmi. Sambungkan nombor dengan ID-nya dan token akses."
       }
     },
     "telegram": {
@@ -1801,7 +1804,37 @@
     "unableToConnect": "Tidak dapat menyambung ke WhatsApp. Sila cuba lagi.",
     "telegramConnectFailed": "Tidak dapat menyambungkan bot",
     "yourTelegramBot": "Bot Telegram anda",
-    "addConnectionButton": "Tambah sambungan"
+    "addConnectionButton": "Tambah sambungan",
+    "meta": {
+      "connectTitle": "Sambungkan {{name}}",
+      "connectedTitle": "{{name}} disambungkan",
+      "connectedBody": "{{account}} kini menghantar mesej ke peti masuk ruang kerja ini.",
+      "done": "Selesai",
+      "connect": "Sambung",
+      "connecting": "Menyambung",
+      "connectFailed": "Tidak dapat menyambungkan akaun ini",
+      "name": "Nama",
+      "namePlaceholder": "Sokongan",
+      "accessToken": "Token akses",
+      "idInvalid": "Ia sepatutnya nombor, biasanya 15 atau 16 digit.",
+      "tokenInvalid": "Itu tidak kelihatan seperti token akses.",
+      "tokenStorage": "Token akses disulitkan dan tidak akan dipaparkan lagi.",
+      "setupTitle": "Sebelum menyambung",
+      "setupBody": "Dalam aplikasi Meta anda (ID {{appId}}), tetapkan URL panggil balik webhook di bawah dan langgan medan yang disenaraikan dalam panduan persediaan. Token pengesahan ialah yang terdapat dalam konfigurasi pelayan ini.",
+      "copyCallbackUrl": "Salin URL panggil balik",
+      "copied": "Disalin",
+      "subscriptionFailed": "Tidak menerima mesej: Meta enggan melanggankan aplikasi ini kepada webhook akaun tersebut. Semak kebenaran token akses, kemudian pilih Sambung semula.",
+      "unlinkDescription": "Ini menghentikan penghantaran dan memadamkan token akses yang disimpan, jadi penyambungan semula memerlukan token itu lagi. Perbualan, tugasan dan nota dikekalkan.",
+      "whatsapp": {
+        "connectHint": "Tampal ID dan token akses kekal daripada halaman Persediaan API WhatsApp dalam aplikasi Meta anda. Pelanggan menulis kepada nombor perniagaan ini.",
+        "wabaId": "ID Akaun WhatsApp Business",
+        "wabaIdHint": "Dipaparkan pada halaman Persediaan API aplikasi Meta anda.",
+        "phoneNumberId": "ID nombor telefon",
+        "phoneNumberIdHint": "ID nombor tersebut, bukan nombor telefon itu sendiri.",
+        "accessTokenHint": "Token pengguna sistem dengan kebenaran whatsapp_business_messaging dan whatsapp_business_management.",
+        "helpLink": "Buka panduan WhatsApp Cloud API"
+      }
+    }
   },
   "sla": {
     "title": "SLA respons",

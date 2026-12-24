@@ -23,7 +23,7 @@ WATeamInbox is an independent project and is not affiliated with, endorsed by, o
 | --- | --- | --- | --- |
 | WhatsApp | Linked device (`whatsapp_linked_device`) | Available | QR pairing through the whatsmeow worker runtime |
 | Telegram | Bot API (`telegram_bot`) | Available when configured | BotFather token, verified webhooks, and HTTPS Bot API calls |
-| WhatsApp | Cloud API (`meta_cloud`) | Planned | Official Meta-hosted API |
+| WhatsApp | Business Platform / Cloud API (`meta_cloud`) | Available when configured | Your own Meta app; phone number ID and system-user token, signed webhooks ([setup](docs/channels/meta.md)) |
 | Email | Gmail, Microsoft Graph, IMAP/SMTP | Planned | Provider-specific OAuth or mailbox credentials |
 | Messenger | Meta | Planned | Meta OAuth and webhooks |
 | Instagram | Meta | Planned | Meta OAuth and webhooks |
@@ -96,6 +96,7 @@ Telegram runs through the Bun API as a webhook/HTTPS adapter. Linked-device What
 | `apps/web` | React 19, Vite, Tailwind CSS, TanStack Query |
 | `apps/api` | Hono API, channel ingress, normalized messaging services, and provider dispatch running on Bun |
 | `packages/adapter-telegram` | Telegram Bot normalization, capability contract, and outbound transport |
+| `packages/adapter-meta` | Meta channel adapters (WhatsApp Business Platform): webhook signature verification, Graph API client, normalization, and outbound transport |
 | `packages/database` | Kysely database client and migrations |
 | `packages/shared` | Shared types, including versioned channel and provider contracts |
 | `packages/ui` | Shared React components |
