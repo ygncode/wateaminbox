@@ -135,3 +135,20 @@ export function metaConnectFailure(error: unknown): MetaConnectError {
     "META_UNAVAILABLE",
   );
 }
+
+/**
+ * When the customer of a conversation last wrote, or null when they never
+ * have. This is what every Meta messaging window is measured from.
+ */
+export async function lastInboundAt(
+  companyId: string,
+  conversationId: string,
+): Promise<Date | null> {
+  const row = await getTenantConnection(companyId)
+    .selectFrom("messages")
+    .select((eb) => eb.fn.max("timestamp").as("at"))
+    .where("conversation_id", "=", conversationId)
+    .where("direction", "=", "inbound")
+    .executeTakeFirst();
+  return row?.at ? new Date(row.at) : null;
+}

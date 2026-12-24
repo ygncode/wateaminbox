@@ -32,11 +32,18 @@ const ACCESS_TOKEN = /^[A-Za-z0-9_|.-]{20,1024}$/;
 /**
  * The connect form of each Meta channel, by catalog entry key.
  *
- * EXTENSION POINT: one entry per channel, in alphabetical order of key. The
- * shared `MetaConnectDialog` renders whatever is listed here; a channel adds
- * its fields and its `connections.meta.<i18nKey>` strings and nothing else.
+ * EXTENSION POINT: one entry per channel, keyed by its catalog entry key.
+ * The shared `MetaConnectDialog` renders whatever is listed here; a channel
+ * adds its fields and its `connections.meta.<i18nKey>` strings and nothing
+ * else. A channel replaces only its own slot line, so branches adding
+ * different channels merge without a conflict.
  */
 export const META_CONNECT_DEFINITIONS: Record<string, MetaConnectDefinition> = {
+  // instagram:
+  // (slot: instagram: { channel: "instagram", i18nKey: "instagram", ... },)
+  // messenger:
+  // (slot: messenger: { channel: "messenger", i18nKey: "messenger", ... },)
+  // whatsapp_cloud_api:
   whatsapp_cloud_api: {
     channel: "whatsapp",
     i18nKey: "whatsapp",

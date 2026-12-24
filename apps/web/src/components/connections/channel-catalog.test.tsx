@@ -31,12 +31,22 @@ const AVAILABLE: ChannelProviderAvailability[] = [
 
 describe("channel catalog", () => {
   test("offers every channel the spine models, with the built adapters live", () => {
-    // EXTENSION POINT: a new Meta channel adds its catalog key here.
+    // EXTENSION POINT: a new Meta channel replaces only its own slot line,
+    // so branches adding different channels merge without a conflict.
+    const live = [
+      "whatsapp_linked_device",
+      "whatsapp_cloud_api",
+      "telegram_bot",
+      // messenger:
+      // (slot: "messenger",)
+      // instagram:
+      // (slot: "instagram",)
+    ];
     expect(
       CHANNEL_CATALOG.filter((candidate) => candidate.implemented).map(
         (candidate) => candidate.key,
       ),
-    ).toEqual(["whatsapp_linked_device", "whatsapp_cloud_api", "telegram_bot"]);
+    ).toEqual(live);
     // A placeholder must never claim a provider, or the picker would try to
     // start a connect flow that does not exist.
     expect(
@@ -113,11 +123,11 @@ describe("channelUnavailableReason", () => {
   test("never clears a provider that has no adapter, however available it looks", () => {
     expect(
       channelUnavailableReason(
-        entry("instagram"),
+        entry("email"),
         [
           ...AVAILABLE,
           {
-            channel: "instagram",
+            channel: "email",
             provider: "meta_cloud",
             available: true,
             unavailableReason: null,

@@ -28,6 +28,7 @@ import type { MetaAppConfig } from "./config.js";
 import { MetaConnectError, type MetaChannelModule } from "./module.js";
 import {
   assertTokenBelongsToApp,
+  lastInboundAt,
   readMetaAccessTokenForSend,
 } from "./shared.js";
 
@@ -42,20 +43,6 @@ const connectSchema = z.object({
     .regex(/^\d{5,32}$/),
   accessToken: z.string().trim().min(20).max(1024),
 });
-
-/** When the customer of a conversation last wrote, or null. */
-export async function lastInboundAt(
-  companyId: string,
-  conversationId: string,
-): Promise<Date | null> {
-  const row = await getTenantConnection(companyId)
-    .selectFrom("messages")
-    .select((eb) => eb.fn.max("timestamp").as("at"))
-    .where("conversation_id", "=", conversationId)
-    .where("direction", "=", "inbound")
-    .executeTakeFirst();
-  return row?.at ? new Date(row.at) : null;
-}
 
 async function resolveOutboundContext(
   target: WhatsAppOutboundTarget,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type MetaChannelAdapter,
   signMetaPayload,
   WhatsAppCloudAdapter,
 } from "@wateaminbox/adapter-meta";
@@ -121,8 +122,16 @@ describe("channel adapter conformance", () => {
     resolveExternalAccountId: async () => "106540352242922",
   });
   // EXTENSION POINT: every Meta channel adapter is listed here, unwired, so
-  // the shared contract below runs against it.
-  const metaAdapters = [whatsAppCloud];
+  // the shared contract below runs against it. A channel replaces only its
+  // own slot line.
+  const metaAdapters: MetaChannelAdapter[] = [
+    // instagram:
+    // (slot: new InstagramAdapter({ resolveAppSecret: () => META_APP_SECRET }),)
+    // messenger:
+    // (slot: new MessengerAdapter({ resolveAppSecret: () => META_APP_SECRET }),)
+    // whatsapp:
+    whatsAppCloud,
+  ];
   const adapters: ChannelAdapter[] = [
     telegram,
     linkedDevice,

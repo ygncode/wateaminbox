@@ -7,7 +7,10 @@ WATeamInbox connects to Meta's three messaging products through one provider,
 | --- | --- | --- |
 | `whatsapp` | A WhatsApp Business Platform (Cloud API) phone number | [WhatsApp Business Platform](#whatsapp-business-platform-cloud-api) |
 
-<!-- EXTENSION POINT: one table row and one section per channel. -->
+<!-- EXTENSION POINT (table): a channel replaces only its own slot line.
+messenger-row-slot
+instagram-row-slot
+-->
 
 This is separate from the **WhatsApp Web** connection (`whatsapp_linked_device`),
 which links a phone by QR code. See
@@ -198,6 +201,15 @@ are kept apart:
   when the same person writes to a linked phone and to a Business Platform
   number, the contact profile **suggests** merging the two customers. An
   operator confirms the merge; it is audited and reversible.
+
+<!-- EXTENSION POINT (sections): a channel replaces only its own slot line
+with its section.
+messenger-section-slot
+-->
+
+<!--
+instagram-section-slot
+-->
 
 ## Operations
 

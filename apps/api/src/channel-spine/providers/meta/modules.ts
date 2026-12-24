@@ -12,10 +12,16 @@ type MetaModuleFactory = (
 ) => MetaChannelModule;
 
 /**
- * EXTENSION POINT: one line per Meta channel, in alphabetical order.
- * Each factory lives in its own file next to this one.
+ * EXTENSION POINT: one factory per Meta channel. Each lives in its own file
+ * next to this one. A channel replaces only its own slot line below, so two
+ * channels added on separate branches merge without a conflict.
  */
 const META_MODULE_FACTORIES: readonly MetaModuleFactory[] = [
+  // instagram:
+  // (slot: createInstagramMetaModule,)
+  // messenger:
+  // (slot: createMessengerMetaModule,)
+  // whatsapp:
   createWhatsAppMetaModule,
 ];
 
