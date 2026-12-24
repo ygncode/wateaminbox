@@ -2,7 +2,7 @@
 
 An open-source, multi-user omnichannel team inbox for managing customer conversations, assignments, contacts, and team workflows from one web application.
 
-WATeamInbox supports **WhatsApp linked devices** and **Telegram Bot accounts** today. Its channel-neutral messaging spine is designed for additional providers without forcing every channel into WhatsApp-specific identities, capabilities, or delivery semantics.
+WATeamInbox supports **WhatsApp linked devices**, the official **WhatsApp Business Platform (Cloud API)**, and **Telegram Bot accounts** today. Its channel-neutral messaging spine is designed for additional providers without forcing every channel into WhatsApp-specific identities, capabilities, or delivery semantics.
 
 It also ships a built-in **MCP server**, so AI agents you authorize — such as ChatGPT, Claude, Gemini, or Cursor — can work the same inbox through scoped API tokens, bounded by the live roles, permissions, and audit trail that apply to every other actor.
 

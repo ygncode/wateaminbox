@@ -25,6 +25,15 @@ const encoder = new TextEncoder();
 const SECRET = "0123456789abcdef0123456789abcdef";
 const TOKEN = "EAAtesttokentesttokentesttoken";
 
+/** Passed to `.then` so a request that must fail yields its Graph error. */
+const unexpectedSuccess = (): never => {
+  throw new Error("expected the request to fail");
+};
+const graphError = (caught: unknown): MetaGraphError => {
+  if (caught instanceof MetaGraphError) return caught;
+  throw caught;
+};
+
 function json(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
@@ -181,7 +190,7 @@ describe("Graph client", () => {
     });
     const error = await graph
       .request({ path: "me", accessToken: "short\r\nX-Injected: 1" })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(error).toBeInstanceOf(MetaGraphError);
     expect((error as MetaGraphError).tokenInvalid).toBe(true);
     expect(called).toBe(false);
@@ -197,7 +206,7 @@ describe("Graph client", () => {
         fetch: async () => json({ error }, { status, headers }),
       })
         .request({ path: "me", accessToken: TOKEN })
-        .catch((caught) => caught as MetaGraphError);
+        .then(unexpectedSuccess, graphError);
 
     const expired = await respond(401, {
       code: 190,
@@ -241,21 +250,21 @@ describe("Graph client", () => {
       },
     })
       .request({ path: "me", accessToken: TOKEN })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(network.kind).toBe("network");
 
     const garbage = await new MetaGraphClient({
       fetch: async () => new Response("<html>", { status: 200 }),
     })
       .request({ path: "me", accessToken: TOKEN })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(garbage.kind).toBe("invalid_response");
 
     const gateway = await new MetaGraphClient({
       fetch: async () => new Response("<html>bad gateway", { status: 502 }),
     })
       .request({ path: "me", accessToken: TOKEN })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(gateway.kind).toBe("http");
     expect(gateway.serverFault).toBe(true);
   });

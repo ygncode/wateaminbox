@@ -114,6 +114,61 @@ describe("ChannelComposerGate", () => {
     );
     expect(html).not.toContain("textarea");
   });
+
+  test("explains a closed reply window and offers the way out, never the composer", () => {
+    const closed: ResolvedCapabilities = {
+      ...CAPABILITIES,
+      templates: true,
+      messageTypes: [
+        { type: "text", enabled: true, templateRequired: true },
+        { type: "template", enabled: true },
+      ],
+      constraints: { messagingWindowOpen: false },
+    };
+    const withAction = renderToStaticMarkup(
+      <ChannelComposerGate
+        capabilities={closed}
+        channelName="WhatsApp"
+        closedWindowAction={<button type="button">Template action</button>}
+      >
+        <textarea aria-label="Composer" />
+      </ChannelComposerGate>,
+    );
+    expect(withAction).not.toContain("textarea");
+    expect(withAction).toContain("Template action");
+    expect(withAction).toMatch(
+      /only accepts an approved template|chat\.messagingWindowClosedTemplate/,
+    );
+    expect(withAction).not.toMatch(
+      /Messaging is not available|chat\.channelMessagingUnavailable/,
+    );
+    // A channel with a window but no templates gets the plain explanation.
+    const withoutAction = renderToStaticMarkup(
+      <ChannelComposerGate capabilities={closed} channelName="Messenger">
+        <textarea aria-label="Composer" />
+      </ChannelComposerGate>,
+    );
+    expect(withoutAction).not.toContain("textarea");
+    expect(withoutAction).toMatch(
+      /reply window for this conversation has closed|chat\.messagingWindowClosed/,
+    );
+  });
+
+  test("an open reply window is an ordinary composer", () => {
+    const html = renderToStaticMarkup(
+      <ChannelComposerGate
+        capabilities={{
+          ...CAPABILITIES,
+          constraints: { messagingWindowOpen: true },
+        }}
+        closedWindowAction={<button type="button">Template action</button>}
+      >
+        <textarea aria-label="Composer" />
+      </ChannelComposerGate>,
+    );
+    expect(html).toContain("textarea");
+    expect(html).not.toContain("Template action");
+  });
 });
 
 function FeatureProbe() {

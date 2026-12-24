@@ -657,7 +657,14 @@ async function completeClaimTransaction(
     ) {
       await trx
         .updateTable("messages")
-        .set({ status: "failed" })
+        .set({
+          status: "failed",
+          // The adapter's code, so the sender is told why (a closed
+          // messaging window, a rejected file) instead of a bare failure.
+          metadata: sql`COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
+            error: failure.errorCode,
+          })}::jsonb`,
+        })
         .where("id", "=", fenced.message_id)
         .execute();
       // A send that failed must stop looking pending as well, or the sender

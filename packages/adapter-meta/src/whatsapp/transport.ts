@@ -18,7 +18,11 @@ import {
   sendWhatsAppMessage,
   uploadWhatsAppMedia,
 } from "./api.js";
-import { isWhatsAppId, WHATSAPP_CLOUD_MESSAGE_SCOPE } from "./normalize.js";
+import {
+  isWhatsAppId,
+  WHATSAPP_CLOUD_MESSAGE_SCOPE,
+  WHATSAPP_ERROR_CODES,
+} from "./normalize.js";
 
 /** Where one conversation's outbound traffic goes, resolved by the host. */
 export interface WhatsAppOutboundContext {
@@ -56,36 +60,6 @@ export interface WhatsAppTransportPorts {
     attachment: Record<string, unknown> | undefined,
   ): Promise<WhatsAppOutboundFile>;
 }
-
-/**
- * Cloud API error codes worth a name of their own, because an operator can
- * act on each differently.
- */
-export const WHATSAPP_SEND_ERROR_CODES: Readonly<Record<number, string>> = {
-  // Sent outside the customer-service window after all (clocks differ).
-  131047: "whatsapp_window_closed",
-  131026: "whatsapp_recipient_unreachable",
-  131030: "whatsapp_recipient_not_allowed",
-  131031: "whatsapp_account_locked",
-  131042: "whatsapp_payment_issue",
-  131045: "whatsapp_phone_not_registered",
-  131051: "whatsapp_message_type_unsupported",
-  131052: "whatsapp_media_rejected",
-  131053: "whatsapp_media_rejected",
-  131049: "whatsapp_marketing_limit_reached",
-  131050: "whatsapp_recipient_opted_out",
-  132000: "whatsapp_template_parameter_mismatch",
-  132001: "whatsapp_template_missing",
-  132005: "whatsapp_template_text_too_long",
-  132007: "whatsapp_template_policy_violation",
-  132012: "whatsapp_template_parameter_mismatch",
-  132015: "whatsapp_template_paused",
-  132016: "whatsapp_template_disabled",
-  133010: "whatsapp_phone_not_registered",
-  10: "whatsapp_permission_denied",
-  200: "whatsapp_permission_denied",
-  100: "whatsapp_request_invalid",
-};
 
 export const WHATSAPP_TEXT_LIMIT = 4096;
 export const WHATSAPP_CAPTION_LIMIT = 1024;
@@ -218,19 +192,18 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
         message,
       );
       return {
-        // WhatsApp has taken the message, which is not yet "sent": the
-        // `sent` status arrives as a webhook, and so does `failed` when the
-        // number is not on WhatsApp or the template is paused. Reporting
-        // "accepted" keeps the message pending until one of them lands, so a
-        // delivery that fails a second later is shown as failed, not sent.
-        outcome: "accepted",
+        // WhatsApp has taken the message. `delivered` and `read` follow as
+        // status webhooks, and so does `failed` when the number turns out
+        // not to be on WhatsApp or the template is paused; the host lets a
+        // `failed` status overrule a message that was only ever "sent".
+        outcome: "confirmed",
         externalMessageId: messageId,
         externalIdentityScope: WHATSAPP_CLOUD_MESSAGE_SCOPE,
       };
     } catch (error) {
       return classifyMetaSendFailure(error, {
         prefix: "whatsapp",
-        knownCodes: WHATSAPP_SEND_ERROR_CODES,
+        knownCodes: WHATSAPP_ERROR_CODES,
         sendAttempted,
       });
     }
@@ -288,7 +261,7 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
       return toMetaActionFailure(
         classifyMetaSendFailure(error, {
           prefix: "whatsapp",
-          knownCodes: WHATSAPP_SEND_ERROR_CODES,
+          knownCodes: WHATSAPP_ERROR_CODES,
           // Setting a reaction or a read mark twice changes nothing, so an
           // unanswered request is simply retried.
           sendAttempted: false,

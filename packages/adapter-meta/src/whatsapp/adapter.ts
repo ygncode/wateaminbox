@@ -172,6 +172,8 @@ export function whatsAppCloudCapabilities(
       messagingWindowHours: 24,
       messagingWindowOpen: windowOpen,
       contactLookup: ["phone"],
+      // Opening a conversation tells the customer their messages were read.
+      readReceiptAction: "mark_read",
       providerSideScheduling: false,
     },
     unavailableReasons: {

@@ -455,7 +455,7 @@ describe("WhatsApp Cloud inbound normalization", () => {
       messageExternalId: "wamid.OUT2",
       messageIdentityScope: WHATSAPP_CLOUD_MESSAGE_SCOPE,
       status: "failed",
-      errorCode: "whatsapp_error_131047",
+      errorCode: "whatsapp_window_closed",
       errorDetail: "Re-engagement message - More than 24 hours have passed",
     });
     expect(
@@ -703,7 +703,7 @@ function harness(options: {
 }
 
 describe("WhatsApp Cloud outbound", () => {
-  test("sends text and hands back the wamid for the status webhooks", async () => {
+  test("sends text and confirms with the wamid the status webhooks will name", async () => {
     const { transport, calls } = harness({});
     const result = await transport.send(
       intent({
@@ -713,7 +713,7 @@ describe("WhatsApp Cloud outbound", () => {
       }),
     );
     expect(result).toEqual({
-      outcome: "accepted",
+      outcome: "confirmed",
       externalMessageId: "wamid.SENT",
       externalIdentityScope: WHATSAPP_CLOUD_MESSAGE_SCOPE,
     });
@@ -768,7 +768,7 @@ describe("WhatsApp Cloud outbound", () => {
         template,
       }),
     );
-    expect(result.outcome).toBe("accepted");
+    expect(result.outcome).toBe("confirmed");
     expect(calls[0]?.body).toMatchObject({
       type: "template",
       template,
@@ -792,7 +792,7 @@ describe("WhatsApp Cloud outbound", () => {
         attachments: [{ ordinal: 0, storageUri: "s3://b/k" }],
       }),
     );
-    expect(result.outcome).toBe("accepted");
+    expect(result.outcome).toBe("confirmed");
     expect(calls.map((call) => call.url.split("/").pop())).toEqual([
       "media",
       "messages",

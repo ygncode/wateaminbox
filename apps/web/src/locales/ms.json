@@ -196,7 +196,17 @@
       "deliveryTimeout": "Penghantaran mesej tamat masa",
       "networkError": "Ralat rangkaian berlaku",
       "rateLimit": "Terlalu banyak mesej. Sila cuba lagi kemudian",
-      "unknown": "Gagal menghantar mesej"
+      "unknown": "Gagal menghantar mesej",
+      "windowClosed": "Tetingkap balasan 24 jam telah ditutup. Hantar templat sebagai ganti",
+      "recipientUnreachable": "Nombor ini tidak dapat dihubungi di WhatsApp",
+      "recipientOptedOut": "Pelanggan ini telah menarik diri daripada mesej pemasaran",
+      "marketingLimit": "WhatsApp sedang mengehadkan mesej pemasaran kepada pelanggan ini",
+      "tokenInvalid": "Token akses akaun tidak lagi sah. Sambungkan semula akaun",
+      "mediaRejected": "WhatsApp tidak menerima fail ini",
+      "mediaTooLarge": "Fail ini terlalu besar untuk WhatsApp",
+      "paymentIssue": "Akaun WhatsApp Business mempunyai masalah pengebilan",
+      "templateUnavailable": "Templat ini dijeda atau dinyahdayakan oleh WhatsApp",
+      "templateParameters": "Nilai tidak sepadan dengan pemboleh ubah templat ini"
     },
     "addCaption": "Tambah kapsyen…",
     "allCaughtUp": "Semua sudah selesai!",
@@ -536,7 +546,38 @@
     "awaitingAcceptance": "{{name}} belum menerima. Anda boleh menulis kepadanya selepas dia menerima.",
     "waitingForOlder": "Memuatkan mesej terdahulu…",
     "messagingWindowClosed": "Tetingkap balasan untuk perbualan ini telah ditutup. {{channel}} hanya membenarkan balasan untuk tempoh terhad selepas mesej terakhir pelanggan. Anda boleh menulis semula setelah mereka menghantar mesej.",
-    "messagingWindowChannel": "Saluran ini"
+    "messagingWindowChannel": "Saluran ini",
+    "messagingWindowClosedTemplate": "Tetingkap balasan 24 jam untuk perbualan ini telah ditutup. Sehingga pelanggan menulis semula, {{channel}} hanya menerima templat yang diluluskan.",
+    "templates": {
+      "open": "Hantar templat",
+      "title": "Hantar templat",
+      "hint": "Templat diluluskan oleh WhatsApp terlebih dahulu. Hanya templat yang boleh anda hantar setelah tetingkap balasan 24 jam ditutup.",
+      "search": "Cari templat",
+      "loading": "Memuatkan templat",
+      "loadFailed": "Tidak dapat memuatkan templat akaun ini",
+      "retry": "Cuba lagi",
+      "emptyTitle": "Tiada templat yang diluluskan",
+      "emptyBody": "Cipta templat dalam WhatsApp Manager. Ia akan muncul di sini setelah diluluskan oleh WhatsApp.",
+      "noMatch": "Tiada templat yang sepadan dengan “{{query}}”.",
+      "unsupported": "Menggunakan pengepala media atau jenis butang yang belum boleh dihantar dari sini.",
+      "fillTitle": "Isi templat",
+      "fillHint": "Ayatnya tetap. Isi nilai yang diserlahkan, kemudian semak pratonton sebelum menghantar.",
+      "preview": "Pratonton",
+      "noVariables": "Templat ini tidak perlu diisi.",
+      "headerField": "Nilai pengepala {{name}}",
+      "bodyField": "Nilai {{name}}",
+      "buttonField": "Hujung pautan untuk “{{button}}”",
+      "problems": {
+        "empty": "Nilai ini diperlukan.",
+        "lineBreak": "Baris baharu, tab dan deretan ruang yang panjang tidak dibenarkan.",
+        "space": "Hujung pautan tidak boleh mengandungi ruang.",
+        "tooLong": "Nilai ini terlalu panjang."
+      },
+      "back": "Kembali",
+      "send": "Hantar templat",
+      "sending": "Menghantar",
+      "sendFailed": "Tidak dapat menghantar templat"
+    }
   },
   "settings": {
     "title": "Tetapan",

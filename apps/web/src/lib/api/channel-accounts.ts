@@ -93,6 +93,43 @@ export function connectTelegramBot(input: {
   return api.post<ChannelAccount>("/channel-accounts/telegram-bot", input);
 }
 
+/** One button of a provider message template. */
+export interface ChannelTemplateButton {
+  index: number;
+  type: string;
+  text: string;
+  url?: string;
+  /** True when the button's link ends in a value the sender must supply. */
+  needsParameter: boolean;
+}
+
+/**
+ * A pre-approved message template (WhatsApp Business Platform). Its text is
+ * fixed by the provider; a send only fills in the `{{variables}}`.
+ */
+export interface ChannelTemplate {
+  id?: string;
+  name: string;
+  language: string;
+  category?: string;
+  status: string;
+  header?: { format: string; text?: string; variables: string[] };
+  body: { text: string; variables: string[] };
+  footer?: string;
+  buttons: ChannelTemplateButton[];
+  /** False for a template this version cannot send (a media header, say). */
+  sendable: boolean;
+  unsupportedReason?: string;
+}
+
+export function getChannelAccountTemplates(
+  channelAccountId: string,
+): Promise<ChannelTemplate[]> {
+  return api.get<ChannelTemplate[]>(
+    `/channel-accounts/${encodeURIComponent(channelAccountId)}/templates`,
+  );
+}
+
 /**
  * What an operator needs from this server to finish setting up the Meta app
  * that serves WhatsApp Business, Messenger and Instagram.

@@ -181,14 +181,100 @@ receives nothing; fix the token's permissions and choose **Reconnect**.
 erases the token and frees the number. The app's subscription to the business
 account is removed only when the last number of that account is gone.
 
+### What works
+
+| Direction | Supported |
+| --- | --- |
+| Inbound | Text, image, video, audio and voice notes, documents, stickers, locations, shared contacts, replies to interactive buttons and lists, template button replies, reactions (added and removed), replies (the quoted message is linked). Anything else, including what WhatsApp itself reports as unsupported, arrives as a readable placeholder instead of being dropped. |
+| Delivery | `sent`, `delivered`, `read` and `failed` statuses update the message. A failure keeps WhatsApp's error code and explanation, and the sender sees the reason. |
+| Outbound | Text, image, video, audio, documents and stickers (uploaded to WhatsApp, then sent by media ID), replies, reactions, read receipts, and approved templates. |
+| Not supported | Editing or deleting a sent message (the Cloud API has neither), typing indicators, groups, blocking from the inbox, interactive messages and catalogs as outbound types, and templates with a media or location header or with copy-code, catalog, flow or one-time-password buttons. |
+
+Media is sent in the formats WhatsApp plays (JPEG/PNG images, MP4/3GPP video,
+AAC/AMR/MP3/M4A/OGG audio, WebP stickers). A file in another format, such as
+a WebM voice note recorded in a browser or a GIF, is delivered as a document
+rather than refused. Size limits are WhatsApp's: 5 MB images, 16 MB audio and
+video, 100 MB documents, 500 KB stickers.
+
+Inbound media is downloaded after the message arrives: the media ID is
+resolved to a short-lived URL with the account's token, and that URL is then
+fetched with the same token. A media ID that has expired is recorded as a
+failed attachment rather than retried for ever.
+
+Opening a conversation in the inbox sends WhatsApp a read receipt for the
+newest message, which marks it and everything before it as read on the
+customer's phone.
+
+### The 24-hour customer-service window
+
+WhatsApp lets a business send a free-form message only within 24 hours of the
+customer's last message. Outside that window it accepts only a template that
+Meta approved in advance.
+
+- The window is measured from the customer's most recent inbound message in
+  the conversation.
+- It is enforced on the server, twice. The send route refuses a free-form
+  message with HTTP `409` and `code: "MESSAGING_WINDOW_CLOSED"` before
+  anything is stored. The adapter checks again at dispatch, so a scheduled
+  message or one queued just before the window closed fails with
+  `whatsapp_window_closed` instead of reaching Meta.
+- In the inbox the composer is replaced by a notice with a **Send a
+  template** button. The window reopens as soon as the customer writes.
+- `GET /api/channel-accounts/:id/capabilities?conversationId=<id>` reports
+  the state for one conversation (`constraints.messagingWindowOpen`, and
+  `templateRequired` on the text type).
+
+### Template messages
+
+Templates are created and approved in WhatsApp Manager, not here.
+
+- `GET /api/channel-accounts/:id/templates` lists the account's **approved**
+  templates with their text, variables and buttons. The list is read from
+  Meta and cached for one minute per account. Templates this version cannot
+  send are listed with `sendable: false` and a reason.
+- To send one, post to the usual send route with `messageType: "template"`:
+
+  ```json
+  {
+    "messageType": "template",
+    "template": {
+      "name": "order_update",
+      "language": "en_US",
+      "header": { "1": "#1042" },
+      "body": { "1": "Ada", "2": "Friday" },
+      "buttons": { "1": "abc123" }
+    }
+  }
+  ```
+
+  `header` and `body` map each variable (`{{1}}`, or a named parameter) to
+  its value; `buttons` maps a URL button's index to the dynamic end of its
+  link. Only the groups the template uses are needed.
+- The request names a template and fills it in; it cannot supply the text.
+  The server looks the template up on Meta's side, checks that every variable
+  has a value WhatsApp will accept (not empty, no line breaks or tabs), and
+  stores the resulting text as the message, so the thread shows what the
+  customer actually received.
+- A template can also start a conversation with a number that has never
+  written: **Add contact** on a WhatsApp Business account opens the
+  conversation by phone number, and the first message must be a template.
+  The Cloud API cannot check beforehand whether a number is on WhatsApp; if
+  it is not, the template fails with a delivery error that says so.
+
+Template sends are subject to Meta's own messaging limits, quality rating
+and per-conversation pricing, none of which this application tracks.
+
 ### Two ways to connect WhatsApp
 
 `whatsapp` is one channel with two providers. They are different products and
 are kept apart:
 
-- The same number cannot be connected both ways in one workspace. A Cloud API
-  connect is refused while the number is linked as WhatsApp Web, with a
-  message saying which connection to remove first.
+- The same number cannot be connected both ways in one workspace, in either
+  order. A Cloud API connect is refused while the number is linked as
+  WhatsApp Web, and a QR pairing is refused for a number that is connected as
+  WhatsApp Business; each says which connection to remove first. (Meta
+  itself only allows a number on one of the two at a time, except through
+  its coexistence onboarding, which is not implemented here.)
 - Identities are scoped per account, as everywhere in the spine. A customer
   of a Business Platform number is the endpoint
   `(whatsapp, meta_cloud, account, "whatsapp-cloud-user", <wa_id>)`; a

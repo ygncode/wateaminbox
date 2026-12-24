@@ -560,7 +560,10 @@ async function applyMessageUpsert(
         : ("delivered" as const),
     // Kept on the row so that everything announcing this message later (the
     // realtime fanout runs after this transaction) can tell it is history.
-    metadata: payload.historySync === true ? { historySync: true } : {},
+    metadata: {
+      ...(payload.historySync === true ? { historySync: true } : {}),
+      ...presentationMetadata(payload.providerMetadata),
+    },
     timestamp: occurredAt,
     case_id: null,
     channel_account_id: event.channelAccountId,
@@ -961,9 +964,27 @@ async function applyDeliveryUpdate(
           WHEN ${payload.status} = 'read' THEN 'read'
           WHEN ${payload.status} = 'delivered' AND status IN ('pending', 'sent') THEN 'delivered'
           WHEN ${payload.status} = 'sent' AND status = 'pending' THEN 'sent'
-          WHEN ${payload.status} = 'failed' AND status = 'pending' THEN 'failed'
+          WHEN ${payload.status} = 'failed' AND status IN ('pending', 'sent') THEN 'failed'
           ELSE status
         END`,
+        // A provider that accepts a message and then cannot deliver it says
+        // so here (WhatsApp does, with a code). The reason is kept with the
+        // message so the sender sees why, not only that. Both expressions
+        // read the row as it was, so they agree on whether it failed now.
+        ...(payload.status === "failed"
+          ? {
+              metadata: sql<Record<string, unknown>>`CASE
+                WHEN status IN ('pending', 'sent') THEN
+                  COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
+                    error: payload.errorCode ?? "delivery_failed",
+                    ...(payload.errorDetail
+                      ? { error_message: payload.errorDetail.slice(0, 500) }
+                      : {}),
+                  })}::jsonb
+                ELSE metadata
+              END`,
+            }
+          : {}),
       })
       .where("id", "=", message.id)
       .execute();
@@ -1520,6 +1541,59 @@ async function recordApplicationFailure(
     .where("external_event_scope", "=", event.provider)
     .where("external_event_id", "=", event.eventId)
     .execute();
+}
+
+/**
+ * The few provider facts a message needs to be drawn: where a shared
+ * location is, and who a shared contact card names.
+ *
+ * `messages.metadata` is what the inbox renders from, and a normalized event
+ * carries these only in its provider metadata. Copied by name and by shape,
+ * never wholesale: provider metadata is otherwise opaque to the inbox, and
+ * the values here end up on screen.
+ */
+function presentationMetadata(
+  providerMetadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!providerMetadata) return {};
+  const metadata: Record<string, unknown> = {};
+  const { latitude, longitude, contactCards } = providerMetadata;
+  if (
+    typeof latitude === "number" &&
+    typeof longitude === "number" &&
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    Math.abs(latitude) <= 90 &&
+    Math.abs(longitude) <= 180
+  ) {
+    metadata.latitude = latitude;
+    metadata.longitude = longitude;
+  }
+  if (Array.isArray(contactCards)) {
+    const cards = contactCards.slice(0, 20).flatMap((card) => {
+      if (!card || typeof card !== "object") return [];
+      const { displayName, phoneNumbers } = card as Record<string, unknown>;
+      if (typeof displayName !== "string" || !displayName.trim()) return [];
+      return [
+        {
+          displayName: displayName.slice(0, 200),
+          phoneNumbers: Array.isArray(phoneNumbers)
+            ? phoneNumbers.slice(0, 10).flatMap((phone) => {
+                const value =
+                  phone && typeof phone === "object"
+                    ? (phone as Record<string, unknown>).value
+                    : undefined;
+                return typeof value === "string" && value
+                  ? [{ value: value.slice(0, 40) }]
+                  : [];
+              })
+            : [],
+        },
+      ];
+    });
+    if (cards.length > 0) metadata.contactCards = cards;
+  }
+  return metadata;
 }
 
 type LegacyMessageType =

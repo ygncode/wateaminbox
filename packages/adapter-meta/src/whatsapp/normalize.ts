@@ -27,6 +27,37 @@ export const WHATSAPP_CLOUD_MESSAGE_SCOPE = "whatsapp-cloud-message";
 /** The scope a customer's WhatsApp ID (`wa_id`) is unique in. */
 export const WHATSAPP_CLOUD_USER_SCOPE = "whatsapp-cloud-user";
 
+/**
+ * Cloud API error codes worth a name of their own, because an operator can
+ * act on each differently. The same code arrives two ways - as the answer to
+ * a send, or later in a `failed` status - and reads the same either way.
+ */
+export const WHATSAPP_ERROR_CODES: Readonly<Record<number, string>> = {
+  // Sent outside the customer-service window after all (clocks differ).
+  131047: "whatsapp_window_closed",
+  131026: "whatsapp_recipient_unreachable",
+  131030: "whatsapp_recipient_not_allowed",
+  131031: "whatsapp_account_locked",
+  131042: "whatsapp_payment_issue",
+  131045: "whatsapp_phone_not_registered",
+  131049: "whatsapp_marketing_limit_reached",
+  131050: "whatsapp_recipient_opted_out",
+  131051: "whatsapp_message_type_unsupported",
+  131052: "whatsapp_media_rejected",
+  131053: "whatsapp_media_rejected",
+  132000: "whatsapp_template_parameter_mismatch",
+  132001: "whatsapp_template_missing",
+  132005: "whatsapp_template_text_too_long",
+  132007: "whatsapp_template_policy_violation",
+  132012: "whatsapp_template_parameter_mismatch",
+  132015: "whatsapp_template_paused",
+  132016: "whatsapp_template_disabled",
+  133010: "whatsapp_phone_not_registered",
+  10: "whatsapp_permission_denied",
+  200: "whatsapp_permission_denied",
+  100: "whatsapp_request_invalid",
+};
+
 const MEDIA_TYPES = ["image", "video", "audio", "document", "sticker"] as const;
 type MediaType = (typeof MEDIA_TYPES)[number];
 const MAX_TEXT = 8192;
@@ -451,7 +482,8 @@ function normalizeStatus(
         ? {
             errorCode:
               errorCode !== undefined
-                ? `whatsapp_error_${errorCode}`
+                ? (WHATSAPP_ERROR_CODES[errorCode] ??
+                  `whatsapp_error_${errorCode}`)
                 : "whatsapp_delivery_failed",
             errorDetail,
           }

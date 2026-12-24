@@ -746,7 +746,11 @@ sendRoutes.post(
         if (Number(requeued.numUpdatedRows ?? 0) === 0) return;
         await trx
           .updateTable("messages")
-          .set({ status: "pending" })
+          .set({
+            status: "pending",
+            // The reason belongs to the attempt that failed, not to this one.
+            metadata: sql`COALESCE(metadata, '{}'::jsonb) - 'error' - 'error_message'`,
+          })
           .where("id", "=", messageId)
           .execute();
         await enqueueOutboundRealtimeFanout(

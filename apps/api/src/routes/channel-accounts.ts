@@ -60,6 +60,10 @@ import {
   resumeMetaAccount,
 } from "../services/meta-account.service.js";
 import { getMaxConnections } from "../services/whatsapp/connection.js";
+import {
+  ChannelTemplateError,
+  listAccountTemplates,
+} from "../services/whatsapp-template.service.js";
 import { metaAccountError } from "./channel-meta.js";
 
 const logger = createLogger("ChannelAccounts");
@@ -1041,6 +1045,45 @@ channelAccountRoutes.post("/:id/purge", async (c) => {
   } catch (error) {
     if (error instanceof ChannelAccountNotArchivedError) {
       return conflict(c, error.message);
+    }
+    throw error;
+  }
+});
+
+/**
+ * GET /channel-accounts/:id/templates - the approved message templates of an
+ * account whose channel uses them (WhatsApp Business Platform).
+ *
+ * A template is the only thing such an account may send to a customer who
+ * has not written in the last 24 hours, so anyone who may send messages may
+ * read the list. It is fetched from the provider and cached briefly.
+ */
+channelAccountRoutes.get("/:id/templates", async (c) => {
+  const { tenantDb, companyId, permissions } = getRouteContext(c);
+  if (!permissions.can_send_messages) return forbidden(c);
+  const authority = await getChannelSpineWorkspaceAuthority(companyId);
+  if (
+    authority.writeAuthority !== "neutral" ||
+    !isChannelProviderEnabled(authority, META_PROVIDER)
+  ) {
+    return notFound(c, "Channel account");
+  }
+  const accountId = c.req.param("id");
+  if (!z.string().uuid().safeParse(accountId).success) {
+    return notFound(c, "Channel account");
+  }
+  try {
+    const templates = await listAccountTemplates(
+      tenantDb,
+      companyId,
+      accountId,
+    );
+    c.header("Cache-Control", "private, max-age=30");
+    c.header("Vary", "X-Company-Id");
+    return successData(c, templates);
+  } catch (error) {
+    if (error instanceof ChannelTemplateError) {
+      return c.json({ error: error.message, code: error.code }, error.status);
     }
     throw error;
   }

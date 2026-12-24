@@ -55,9 +55,12 @@ export function ChannelComposerGate({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-subtle px-4 py-3 text-sm text-fg-muted">
         <Clock className="size-4 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1 leading-5">
-          {t("chat.messagingWindowClosed", {
-            channel: channelName ?? t("chat.messagingWindowChannel"),
-          })}
+          {t(
+            closedWindowAction
+              ? "chat.messagingWindowClosedTemplate"
+              : "chat.messagingWindowClosed",
+            { channel: channelName ?? t("chat.messagingWindowChannel") },
+          )}
         </span>
         {closedWindowAction}
       </div>

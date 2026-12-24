@@ -31,6 +31,11 @@ const META_MODULE_FACTORIES: readonly MetaModuleFactory[] = [
  */
 export const metaApp: MetaAppConfig | null = parseMetaAppConfig(env);
 
+/** The Graph client every Meta channel shares, or null when unconfigured. */
+export const metaGraph: MetaGraphClient | null = metaApp
+  ? createMetaGraphClient(metaApp)
+  : null;
+
 /**
  * The Meta channels this deployment serves, by channel.
  *
@@ -43,8 +48,8 @@ export const metaChannelModules: ReadonlyMap<Channel, MetaChannelModule> =
 
 function buildMetaChannelModules(): Map<Channel, MetaChannelModule> {
   const modules = new Map<Channel, MetaChannelModule>();
-  if (!metaApp) return modules;
-  const graph = createMetaGraphClient(metaApp);
+  if (!metaApp || !metaGraph) return modules;
+  const graph = metaGraph;
   for (const factory of META_MODULE_FACTORIES) {
     const module = factory(metaApp, graph);
     if (modules.has(module.channel)) {

@@ -196,7 +196,17 @@
       "deliveryTimeout": "Message delivery timed out",
       "networkError": "Network error occurred",
       "rateLimit": "Too many messages. Please try again later",
-      "unknown": "Failed to send message"
+      "unknown": "Failed to send message",
+      "windowClosed": "The 24-hour reply window has closed. Send a template instead",
+      "recipientUnreachable": "This number cannot be reached on WhatsApp",
+      "recipientOptedOut": "This customer has opted out of marketing messages",
+      "marketingLimit": "WhatsApp is limiting marketing messages to this customer for now",
+      "tokenInvalid": "The account's access token is no longer valid. Reconnect the account",
+      "mediaRejected": "WhatsApp did not accept this file",
+      "mediaTooLarge": "This file is too large for WhatsApp",
+      "paymentIssue": "The WhatsApp Business account has a billing problem",
+      "templateUnavailable": "This template is paused or disabled by WhatsApp",
+      "templateParameters": "The values did not match this template's variables"
     },
     "addCaption": "Add a caption…",
     "allCaughtUp": "All caught up!",
@@ -548,7 +558,38 @@
     "awaitingAcceptance": "{{name}} has not accepted yet. You can write to them once they do.",
     "waitingForOlder": "Loading older messages…",
     "messagingWindowClosed": "The reply window for this conversation has closed. {{channel}} only allows a reply for a limited time after the customer's last message. You can write again once they message you.",
-    "messagingWindowChannel": "This channel"
+    "messagingWindowChannel": "This channel",
+    "messagingWindowClosedTemplate": "The 24-hour reply window for this conversation has closed. Until the customer writes again, {{channel}} only accepts an approved template.",
+    "templates": {
+      "open": "Send a template",
+      "title": "Send a template",
+      "hint": "Templates are approved by WhatsApp in advance. They are the only message you can send once the 24-hour reply window has closed.",
+      "search": "Search templates",
+      "loading": "Loading templates",
+      "loadFailed": "Could not load this account's templates",
+      "retry": "Try again",
+      "emptyTitle": "No approved templates",
+      "emptyBody": "Create a template in WhatsApp Manager. It appears here once WhatsApp approves it.",
+      "noMatch": "No template matches “{{query}}”.",
+      "unsupported": "Uses a media header or a button type that cannot be sent from here yet.",
+      "fillTitle": "Fill in the template",
+      "fillHint": "The wording is fixed. Fill in the highlighted values, then check the preview before sending.",
+      "preview": "Preview",
+      "noVariables": "This template has nothing to fill in.",
+      "headerField": "Header value {{name}}",
+      "bodyField": "Value {{name}}",
+      "buttonField": "Link ending for “{{button}}”",
+      "problems": {
+        "empty": "This value is required.",
+        "lineBreak": "Line breaks, tabs, and long runs of spaces are not allowed.",
+        "space": "A link ending cannot contain spaces.",
+        "tooLong": "This value is too long."
+      },
+      "back": "Back",
+      "send": "Send template",
+      "sending": "Sending",
+      "sendFailed": "Could not send the template"
+    }
   },
   "settings": {
     "title": "Settings",

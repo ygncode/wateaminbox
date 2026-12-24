@@ -13,6 +13,64 @@ const ERROR_MESSAGES: Record<string, [key: string, fallback: string]> = {
     "chat.sendErrors.rateLimit",
     "Too many messages. Please try again later",
   ],
+  // Channel-neutral sends report the adapter's own code. The ones an
+  // operator can act on get wording; the rest fall back to "unknown".
+  whatsapp_window_closed: [
+    "chat.sendErrors.windowClosed",
+    "The 24-hour reply window has closed. Send a template instead",
+  ],
+  whatsapp_recipient_unreachable: [
+    "chat.sendErrors.recipientUnreachable",
+    "This number cannot be reached on WhatsApp",
+  ],
+  whatsapp_phone_not_registered: [
+    "chat.sendErrors.recipientUnreachable",
+    "This number cannot be reached on WhatsApp",
+  ],
+  whatsapp_recipient_opted_out: [
+    "chat.sendErrors.recipientOptedOut",
+    "This customer has opted out of marketing messages",
+  ],
+  whatsapp_marketing_limit_reached: [
+    "chat.sendErrors.marketingLimit",
+    "WhatsApp is limiting marketing messages to this customer for now",
+  ],
+  whatsapp_token_invalid: [
+    "chat.sendErrors.tokenInvalid",
+    "The account's access token is no longer valid. Reconnect the account",
+  ],
+  whatsapp_rate_limited: [
+    "chat.sendErrors.rateLimit",
+    "Too many messages. Please try again later",
+  ],
+  whatsapp_media_rejected: [
+    "chat.sendErrors.mediaRejected",
+    "WhatsApp did not accept this file",
+  ],
+  whatsapp_media_too_large: [
+    "chat.sendErrors.mediaTooLarge",
+    "This file is too large for WhatsApp",
+  ],
+  whatsapp_payment_issue: [
+    "chat.sendErrors.paymentIssue",
+    "The WhatsApp Business account has a billing problem",
+  ],
+  whatsapp_template_paused: [
+    "chat.sendErrors.templateUnavailable",
+    "This template is paused or disabled by WhatsApp",
+  ],
+  whatsapp_template_disabled: [
+    "chat.sendErrors.templateUnavailable",
+    "This template is paused or disabled by WhatsApp",
+  ],
+  whatsapp_template_missing: [
+    "chat.sendErrors.templateUnavailable",
+    "This template is paused or disabled by WhatsApp",
+  ],
+  whatsapp_template_parameter_mismatch: [
+    "chat.sendErrors.templateParameters",
+    "The values did not match this template's variables",
+  ],
   unknown: ["chat.sendErrors.unknown", "Failed to send message"],
 };
 
