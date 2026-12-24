@@ -1734,7 +1734,9 @@
         "telegram_account": "Akun Telegram Anda sendiri, ditautkan dengan kode QR. Termasuk grup Anda.",
         "telegram_bot": "Bot yang Anda buat dengan BotFather. Pelanggan menulis ke bot.",
         "line": "Akun LINE Anda sendiri, ditautkan dengan kode QR.",
-        "whatsapp_cloud_api": "WhatsApp Business Platform resmi. Hubungkan nomor dengan ID-nya dan token akses."
+        "whatsapp_cloud_api": "WhatsApp Business Platform resmi. Hubungkan nomor dengan ID-nya dan token akses.",
+        "messenger": "Kotak masuk Messenger milik Halaman Facebook. Pelanggan menulis ke Halaman tersebut.",
+        "instagram": "Pesan langsung akun profesional Instagram."
       }
     },
     "telegram": {
@@ -1806,6 +1808,7 @@
     "yourTelegramBot": "Bot Telegram Anda",
     "addConnectionButton": "Tambah koneksi",
     "meta": {
+      "instagram": {},
       "connectTitle": "Hubungkan {{name}}",
       "connectedTitle": "{{name}} terhubung",
       "connectedBody": "{{account}} kini mengirimkan pesan ke kotak masuk workspace ini.",
@@ -1833,7 +1836,8 @@
         "phoneNumberIdHint": "ID nomor tersebut, bukan nomor teleponnya.",
         "accessTokenHint": "Token pengguna sistem dengan izin whatsapp_business_messaging dan whatsapp_business_management.",
         "helpLink": "Buka panduan WhatsApp Cloud API"
-      }
+      },
+      "messenger": {}
     }
   },
   "sla": {

@@ -1758,7 +1758,9 @@
         "telegram_account": "Ihr eigenes Telegram-Konto, per QR-Code verknüpft. Mit Ihren Gruppen.",
         "telegram_bot": "Ein Bot, den Sie mit BotFather erstellt haben. Kunden schreiben dem Bot.",
         "line": "Ihr eigenes LINE-Konto, per QR-Code verknüpft.",
-        "whatsapp_cloud_api": "Die offizielle WhatsApp Business Platform. Verbinde eine Nummer mit ihrer ID und einem Zugriffstoken."
+        "whatsapp_cloud_api": "Die offizielle WhatsApp Business Platform. Verbinde eine Nummer mit ihrer ID und einem Zugriffstoken.",
+        "messenger": "Der Messenger-Posteingang einer Facebook-Seite. Kunden schreiben an die Seite.",
+        "instagram": "Die Direktnachrichten eines professionellen Instagram-Kontos."
       }
     },
     "telegram": {
@@ -1830,6 +1832,7 @@
     "yourTelegramBot": "Ihr Telegram-Bot",
     "addConnectionButton": "Verbindung hinzufügen",
     "meta": {
+      "instagram": {},
       "connectTitle": "{{name}} verbinden",
       "connectedTitle": "{{name}} verbunden",
       "connectedBody": "{{account}} liefert jetzt Nachrichten in den Posteingang dieses Workspace.",
@@ -1857,7 +1860,8 @@
         "phoneNumberIdHint": "Die ID der Nummer, nicht die Telefonnummer selbst.",
         "accessTokenHint": "Ein Systemnutzer-Token mit den Berechtigungen whatsapp_business_messaging und whatsapp_business_management.",
         "helpLink": "Leitfaden zur WhatsApp Cloud API öffnen"
-      }
+      },
+      "messenger": {}
     }
   },
   "sla": {

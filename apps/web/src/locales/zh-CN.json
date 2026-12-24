@@ -1734,7 +1734,9 @@
         "telegram_account": "您自己的 Telegram 账号，通过二维码关联，包含您的群组。",
         "telegram_bot": "您通过 BotFather 创建的机器人，客户向机器人发送消息。",
         "line": "您自己的 LINE 账号，通过二维码关联。",
-        "whatsapp_cloud_api": "官方 WhatsApp Business Platform。使用号码 ID 和访问令牌连接号码。"
+        "whatsapp_cloud_api": "官方 WhatsApp Business Platform。使用号码 ID 和访问令牌连接号码。",
+        "messenger": "Facebook 公共主页的 Messenger 收件箱。客户向主页发消息。",
+        "instagram": "Instagram 专业账号的私信。"
       }
     },
     "telegram": {
@@ -1806,6 +1808,7 @@
     "yourTelegramBot": "你的 Telegram 机器人",
     "addConnectionButton": "添加连接",
     "meta": {
+      "instagram": {},
       "connectTitle": "连接 {{name}}",
       "connectedTitle": "{{name}} 已连接",
       "connectedBody": "{{account}} 现在会将消息送入此工作区收件箱。",
@@ -1833,7 +1836,8 @@
         "phoneNumberIdHint": "是号码的 ID，而不是电话号码本身。",
         "accessTokenHint": "具有 whatsapp_business_messaging 和 whatsapp_business_management 权限的系统用户令牌。",
         "helpLink": "打开 WhatsApp Cloud API 指南"
-      }
+      },
+      "messenger": {}
     }
   },
   "sla": {

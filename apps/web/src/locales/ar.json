@@ -1854,7 +1854,9 @@
         "telegram_account": "حسابك الشخصي على Telegram، مرتبط برمز QR، ويشمل مجموعاتك.",
         "telegram_bot": "بوت أنشأته عبر BotFather. يكتب العملاء إلى البوت.",
         "line": "حسابك الشخصي على LINE، مرتبط برمز QR.",
-        "whatsapp_cloud_api": "منصة WhatsApp Business الرسمية. اربط رقمًا باستخدام معرّفه ورمز وصول."
+        "whatsapp_cloud_api": "منصة WhatsApp Business الرسمية. اربط رقمًا باستخدام معرّفه ورمز وصول.",
+        "messenger": "صندوق وارد Messenger لصفحة فيسبوك. يراسل العملاء الصفحة.",
+        "instagram": "الرسائل المباشرة لحساب Instagram احترافي."
       }
     },
     "telegram": {
@@ -1926,6 +1928,7 @@
     "yourTelegramBot": "بوت Telegram الخاص بك",
     "addConnectionButton": "إضافة اتصال",
     "meta": {
+      "instagram": {},
       "connectTitle": "ربط {{name}}",
       "connectedTitle": "تم ربط {{name}}",
       "connectedBody": "{{account}} يوصّل الرسائل الآن إلى صندوق الوارد في مساحة العمل هذه.",
@@ -1953,7 +1956,8 @@
         "phoneNumberIdHint": "معرّف الرقم، وليس رقم الهاتف نفسه.",
         "accessTokenHint": "رمز مستخدم نظام يملك الإذنين whatsapp_business_messaging و whatsapp_business_management.",
         "helpLink": "فتح دليل WhatsApp Cloud API"
-      }
+      },
+      "messenger": {}
     }
   },
   "sla": {
