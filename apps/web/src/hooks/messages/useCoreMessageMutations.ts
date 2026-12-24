@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { Message, UpdateMessageInput } from "@wateaminbox/shared";
+import type { Message } from "@wateaminbox/shared";
 import { useAuth } from "../../contexts/auth-context";
 import { api } from "../../lib/api";
 import { queryKeys } from "../query-keys";
@@ -80,35 +80,6 @@ export function useSendMessage() {
       queryClient.invalidateQueries({
         queryKey: infiniteMessageKeys.list(variables.contactId),
       });
-    },
-  });
-}
-
-/**
- * Update an existing message
- */
-export function useUpdateMessage() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({
-      messageId,
-      data,
-    }: {
-      messageId: string;
-      data: UpdateMessageInput;
-    }) => api.patch<Message>(`/messages/${messageId}`, data),
-    onSuccess: (updatedMessage) => {
-      // Update the message in the cache
-      queryClient.setQueryData<Message[]>(
-        queryKeys.messages.list({
-          conversationId: updatedMessage.conversationId,
-        }),
-        (old) =>
-          old?.map((msg) =>
-            msg.id === updatedMessage.id ? updatedMessage : msg,
-          ) || [],
-      );
     },
   });
 }

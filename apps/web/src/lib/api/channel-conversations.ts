@@ -1,5 +1,5 @@
 import type { Channel, ChannelProvider } from "@wateaminbox/shared";
-import { api, buildQueryString, fetchApi } from "./client";
+import { api, fetchApi } from "./client";
 
 export interface ChannelConversation {
   id: string;
@@ -42,81 +42,11 @@ export interface ChannelConversation {
   leftConversation?: boolean;
 }
 
-export interface ChannelMessageAttachment {
-  id: string;
-  ordinal: number;
-  kind: string;
-  fileName: string | null;
-  contentType: string | null;
-  byteSize: string | null;
-  status: "pending" | "available" | "failed" | "deleted";
-  errorCode: string | null;
-}
-
-/** Normalized message shape returned for channel-neutral conversations. */
-export interface ChannelMessage {
-  id: string;
-  channelAccountId: string;
-  conversationId: string;
-  externalMessageId: string | null;
-  direction: "inbound" | "outbound" | "system";
-  messageType: string;
-  subject: string | null;
-  textContent: string | null;
-  sanitizedHtmlContent: string | null;
-  replyToMessageId: string | null;
-  sentByUserId: string | null;
-  status: string;
-  providerOccurredAt: string | null;
-  timestamp: string;
-  createdAt: string;
-  attachments: ChannelMessageAttachment[];
-}
-
-export interface ChannelMessagesPage {
-  messages: ChannelMessage[];
-  hasMore: boolean;
-  nextCursor: string | null;
-  providerStatus: string | null;
-}
-
-export function getChannelConversations(
-  params: {
-    limit?: number;
-    offset?: number;
-    tagIds?: readonly string[];
-    unreadOnly?: boolean;
-    channelAccountId?: string;
-  } = {},
-  signal?: AbortSignal,
-): Promise<ChannelConversation[]> {
-  // Tags are sent as one comma-separated value so the channel list narrows the
-  // same way the contact list does. Without it a selected tag filtered only
-  // the WhatsApp side and left every channel chat showing.
-  const { tagIds, ...rest } = params;
-  return fetchApi<ChannelConversation[]>(
-    `/conversations${buildQueryString({
-      ...rest,
-      ...(tagIds?.length ? { tagIds: tagIds.join(",") } : {}),
-    })}`,
-    { signal },
-  );
-}
-
 export function getChannelConversation(
   conversationId: string,
 ): Promise<ChannelConversation> {
   return api.get<ChannelConversation>(
     `/conversations/${encodeURIComponent(conversationId)}`,
-  );
-}
-
-export function getChannelMessages(
-  conversationId: string,
-  params: { limit?: number; cursor?: string } = {},
-): Promise<ChannelMessagesPage> {
-  return api.get<ChannelMessagesPage>(
-    `/conversations/${encodeURIComponent(conversationId)}/messages${buildQueryString(params)}`,
   );
 }
 

@@ -1,8 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  getChannelConversation,
-  getChannelMessages,
-} from "@/lib/api/channel-conversations";
+import { getChannelConversation } from "@/lib/api/channel-conversations";
 import { ApiRequestError } from "@/lib/api/client";
 import { queryKeys } from "./query-keys";
 
@@ -28,22 +25,5 @@ export function useChannelConversation(
     // periodically until it opens up.
     refetchInterval: (query) =>
       query.state.data?.awaitingAcceptance ? 15_000 : false,
-  });
-}
-
-export function useChannelMessages(
-  conversationId: string | null | undefined,
-  options: { limit?: number; cursor?: string } = {},
-) {
-  const { limit = 50, cursor } = options;
-  return useQuery({
-    queryKey: queryKeys.channelMessages.list({
-      conversationId: conversationId ?? "",
-      limit,
-      cursor,
-    }),
-    queryFn: () => getChannelMessages(conversationId!, { limit, cursor }),
-    enabled: Boolean(conversationId),
-    staleTime: 30_000,
   });
 }

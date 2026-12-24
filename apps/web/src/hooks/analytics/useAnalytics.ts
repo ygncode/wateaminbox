@@ -7,12 +7,6 @@ import {
   getOverdueActiveCases,
   getTeamCaseResolutionStats,
 } from "@/lib/api/resolution-analytics";
-import type {
-  CaseResolutionStats,
-  CaseResolutionTrendPoint,
-  OverdueCase,
-  TeamCaseResolutionStats,
-} from "@/lib/api/types";
 import { queryKeys } from "../query-keys";
 
 /**
@@ -82,16 +76,6 @@ export interface NewContactsTrend {
   count: number;
   cumulativeTotal: number;
 }
-
-/**
- * Case-cycle resolution statistics (see @/lib/api/types for the full shape).
- */
-export type {
-  CaseResolutionStats,
-  CaseResolutionTrendPoint,
-  OverdueCase,
-  TeamCaseResolutionStats,
-};
 
 /**
  * Customer engagement metrics

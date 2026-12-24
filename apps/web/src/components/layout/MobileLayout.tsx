@@ -1,4 +1,4 @@
-import { ArrowLeft, X } from "lucide-react";
+import { X } from "lucide-react";
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -187,78 +187,6 @@ export function MobileViewContainer({
     >
       {children}
     </div>
-  );
-}
-
-export interface MobileHeaderProps
-  extends React.HTMLAttributes<HTMLDivElement> {
-  title?: string;
-  subtitle?: string;
-  showBackButton?: boolean;
-  onBack?: () => void;
-  leftContent?: React.ReactNode;
-  rightContent?: React.ReactNode;
-}
-
-export function MobileHeader({
-  className,
-  title,
-  subtitle,
-  showBackButton = false,
-  onBack,
-  leftContent,
-  rightContent,
-  ...props
-}: MobileHeaderProps) {
-  const { t } = useTranslation();
-
-  const { goBack } = useMobileLayout();
-
-  const handleBack = () => {
-    if (onBack) {
-      onBack();
-    } else {
-      goBack();
-    }
-  };
-
-  return (
-    <header
-      className={cn(
-        "flex h-14 min-h-[56px] items-center gap-2 border-b border-line bg-surface px-2 safe-area-top",
-        className,
-      )}
-      {...props}
-    >
-      {showBackButton && (
-        <button
-          onClick={handleBack}
-          className="flex h-11 w-11 items-center justify-center rounded-full text-fg-muted hover:bg-muted active:bg-muted-strong transition-colors touch-manipulation"
-          aria-label={t("common.goBack", "Go back")}
-        >
-          <ArrowLeft className="h-6 w-6 rtl:-scale-x-100" />
-        </button>
-      )}
-
-      {leftContent}
-
-      {(title || subtitle) && (
-        <div className="flex-1 min-w-0">
-          {title && (
-            <h1 className="text-base font-semibold text-fg truncate">
-              {title}
-            </h1>
-          )}
-          {subtitle && (
-            <p className="text-xs text-fg-muted truncate">{subtitle}</p>
-          )}
-        </div>
-      )}
-
-      {rightContent && (
-        <div className="flex items-center gap-1">{rightContent}</div>
-      )}
-    </header>
   );
 }
 
@@ -483,32 +411,6 @@ export function MobileSlideInPanel({
         </div>
       </aside>
     </>
-  );
-}
-
-export interface MobileActionButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  icon: React.ReactNode;
-  label: string;
-}
-
-export function MobileActionButton({
-  className,
-  icon,
-  label,
-  ...props
-}: MobileActionButtonProps) {
-  return (
-    <button
-      className={cn(
-        "flex h-11 w-11 items-center justify-center rounded-full text-fg-muted hover:bg-muted active:bg-muted-strong transition-colors touch-manipulation",
-        className,
-      )}
-      aria-label={label}
-      {...props}
-    >
-      {icon}
-    </button>
   );
 }
 

@@ -23,8 +23,6 @@ import type {
   ProductAnalyticsEventName,
   ProductAnalyticsEvents,
 } from "./types";
-
-export { bucketRecipientCount } from "./events";
 export { createNavigationDeduper } from "./routes";
 export type {
   ConsentDecision,

@@ -6,7 +6,7 @@ import {
   type StateContext,
   UnauthorizedError,
 } from "centrifuge";
-import { ApiRequestError, fetchWithAuth, getCompanyId } from "./api/client";
+import { ApiRequestError, fetchWithAuth } from "./api/client";
 
 const CENTRIFUGO_URL =
   import.meta.env.VITE_CENTRIFUGO_URL ||
@@ -197,10 +197,6 @@ export function connectRealtime(): void {
   initializeRealtime().connect();
 }
 
-export function getRealtime(): Centrifuge | null {
-  return realtimeInstance;
-}
-
 /** Client identifier included with REST actions to suppress self-notifications. */
 export function getRealtimeClientId(): string | undefined {
   return realtimeClientId;
@@ -215,10 +211,6 @@ export function subscribeToCompany(companyId: string): void {
 export function subscribeToUser(companyId: string, userId: string): void {
   currentCompanyId = companyId;
   currentUserId = userId;
-}
-
-export function unsubscribeFromUser(): void {
-  currentUserId = null;
 }
 
 export function unsubscribeFromCompany(): void {
@@ -282,19 +274,4 @@ export function disconnectRealtime(): void {
   }
   realtimeClientId = undefined;
   unsubscribeFromCompany();
-}
-
-export function reconnectRealtime(): void {
-  const companyId = currentCompanyId ?? getCompanyId();
-  const userId = currentUserId;
-  disconnectRealtime();
-  if (companyId) subscribeToCompany(companyId);
-  if (companyId && userId) subscribeToUser(companyId, userId);
-  connectRealtime();
-}
-
-/** Reconnect so the next token reflects refreshed authentication and tenancy. */
-export function updateAuthCredentials(): void {
-  if (!realtimeInstance) return;
-  reconnectRealtime();
 }

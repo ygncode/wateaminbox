@@ -1,7 +1,5 @@
 import { useEffect } from "react";
-import { queryKeys } from "./query-keys";
 import {
-  type ConnectionState,
   type ConnectionWithState,
   resolveConnectionQrState,
   useWhatsAppConnectionMutations,
@@ -10,18 +8,8 @@ import {
   useWhatsAppConnectionsList,
 } from "./whatsapp";
 
-/**
- * @deprecated Use `queryKeys.whatsapp` from `@/hooks/query-keys` instead.
- * Kept for backward compatibility.
- */
-export const whatsappConnectionKeys = {
-  all: queryKeys.whatsapp.all,
-  list: () => queryKeys.whatsapp.lists(),
-  detail: (id: string) => queryKeys.whatsapp.detail(id),
-};
-
 // Re-export types for backward compatibility
-export type { ConnectionState, ConnectionWithState };
+export type { ConnectionWithState };
 
 /**
  * Hook for listing and managing multiple WhatsApp connections.
@@ -148,24 +136,5 @@ export function useWhatsAppConnections() {
     // Derived state
     connectedCount: connections.filter((c) => c.status === "connected").length,
     totalCount: connections.length,
-  };
-}
-
-/**
- * Hook for managing a single connection (useful for detail views)
- */
-export function useWhatsAppConnectionDetail(connectionId: string) {
-  const { connections, reconnect, disconnect, remove, rename, clearError } =
-    useWhatsAppConnections();
-
-  const connection = connections.find((c) => c.id === connectionId);
-
-  return {
-    connection,
-    reconnect: () => reconnect(connectionId),
-    disconnect: () => disconnect(connectionId),
-    remove: () => remove(connectionId),
-    rename: (name: string) => rename(connectionId, name),
-    clearError: () => clearError(connectionId),
   };
 }

@@ -1,7 +1,3 @@
-import type { CompanyMember, Invitation } from "@/hooks/useTeam";
-
-export type { CompanyMember, Invitation };
-
 export interface TeamManagementProps {
   companyId: string;
   currentUserId: string;
@@ -20,29 +16,8 @@ export interface MembersListProps {
   onRoleFilterChange: (role: "all" | "owner" | "admin" | "member") => void;
 }
 
-export interface MemberCardProps {
-  member: CompanyMember;
-  isCurrentUser: boolean;
-  canChangeRole: boolean;
-  canEditPermissions: boolean;
-  canRemove: boolean;
-  isMenuOpen: boolean;
-  onMenuToggle: () => void;
-  onRoleChange: (role: "admin" | "member") => void;
-  onEditPermissions: () => void;
-  onRemove: () => void;
-}
-
 export interface InvitationsListProps {
   companyId: string;
-}
-
-export interface InvitationCardProps {
-  invitation: Invitation;
-  onCancel: () => void;
-  onResend: () => void;
-  isCancelling: boolean;
-  isResending: boolean;
 }
 
 export interface InviteFormModalProps {

@@ -11,7 +11,6 @@ import type {
   InAppNotification,
   NotificationListParams,
   NotificationListResponse,
-  CreateNotificationInput,
   PushStatusResponse,
   PushSubscriptionInput,
 } from "./types.js";
@@ -103,26 +102,11 @@ export async function getNotifications(
   return fetchWithAuth<NotificationListResponse>(`/notifications${query}`);
 }
 
-export async function getNotificationById(
-  notificationId: string,
-): Promise<InAppNotification> {
-  return fetchWithAuth<InAppNotification>(`/notifications/${notificationId}`);
-}
-
 export async function getUnreadNotificationCount(): Promise<number> {
   const response = await fetchWithAuth<{ unreadCount: number }>(
     "/notifications/count",
   );
   return response.unreadCount;
-}
-
-export async function createNotification(
-  input: CreateNotificationInput,
-): Promise<InAppNotification> {
-  return fetchWithAuth<InAppNotification>("/notifications", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
 }
 
 export async function markNotificationAsRead(

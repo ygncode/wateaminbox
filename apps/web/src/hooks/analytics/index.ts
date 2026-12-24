@@ -6,23 +6,9 @@
  */
 
 export {
-  type CaseResolutionStats,
-  type CaseResolutionTrendPoint,
-  type ContactStats,
-  // Types
-  type DashboardStats,
-  type EngagementMetrics,
-  type EngagementTrend,
   formatDate,
   // Utilities
   formatNumber,
-  type HourlyStats,
-  type MessageStats,
-  type MessageTypeStats,
-  type NewContactsTrend,
-  type OverdueCase,
-  type TeamActivityStats,
-  type TeamCaseResolutionStats,
   useContactStats,
   // Hooks
   useDashboardStats,

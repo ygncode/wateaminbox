@@ -4,41 +4,14 @@
  */
 
 import {
-  buildQueryString,
   fetchBlobWithAuth,
   fetchFormDataWithAuth,
   fetchWithAuth,
 } from "./client.js";
 import type {
-  ApiResponse,
-  Contact,
   ContactImportPreviewResponse,
   ContactImportResponse,
-  PaginationParams,
 } from "./types.js";
-
-export async function getContacts(
-  params?: PaginationParams,
-): Promise<ApiResponse<Contact[]>> {
-  const query = params
-    ? buildQueryString(params as Record<string, unknown>)
-    : "";
-  return fetchWithAuth<ApiResponse<Contact[]>>(`/contacts${query}`);
-}
-
-export async function getContact(contactId: string): Promise<Contact> {
-  return fetchWithAuth<Contact>(`/contacts/${contactId}`);
-}
-
-export async function updateContact(
-  contactId: string,
-  data: Partial<Pick<Contact, "customName" | "isBlocked">>,
-): Promise<Contact> {
-  return fetchWithAuth<Contact>(`/contacts/${contactId}`, {
-    method: "PATCH",
-    body: JSON.stringify(data),
-  });
-}
 
 export async function previewContactImport(
   file: File,

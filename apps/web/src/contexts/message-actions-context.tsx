@@ -138,17 +138,3 @@ export function useMessageActions(): MessageActionsContextValue {
   // both with and without the provider (graceful degradation)
   return context ?? {};
 }
-
-/**
- * Hook that throws if used outside provider (strict mode)
- * Use this when the context is required
- */
-export function useMessageActionsStrict(): MessageActionsContextValue {
-  const context = useContext(MessageActionsContext);
-  if (context === undefined) {
-    throw new Error(
-      "useMessageActionsStrict must be used within a MessageActionsProvider",
-    );
-  }
-  return context;
-}

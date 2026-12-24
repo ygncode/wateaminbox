@@ -351,36 +351,3 @@ export function useKeyboardShortcutsContext(): KeyboardShortcutsContextValue {
   }
   return context;
 }
-
-/**
- * Hook to check if shortcuts are enabled
- */
-export function useShortcutsEnabled(): boolean {
-  const { enabled } = useKeyboardShortcutsContext();
-  return enabled;
-}
-
-/**
- * Hook to get all registered shortcuts
- */
-export function useRegisteredShortcuts(): KeyboardShortcut[] {
-  const { shortcuts } = useKeyboardShortcutsContext();
-  return shortcuts;
-}
-
-/**
- * Hook to register a custom action callback
- */
-export function useRegisterShortcutAction(
-  actionId: string,
-  callback: () => void,
-): void {
-  const { registerAction, unregisterAction } = useKeyboardShortcutsContext();
-
-  React.useEffect(() => {
-    registerAction(actionId, callback);
-    return () => {
-      unregisterAction(actionId);
-    };
-  }, [actionId, callback, registerAction, unregisterAction]);
-}

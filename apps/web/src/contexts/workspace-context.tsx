@@ -315,14 +315,3 @@ export function useWorkspace(): WorkspaceContextValue {
   }
   return context;
 }
-
-export function useHasRole(
-  allowedRoles: Array<CompanyWithRole["role"]>,
-): boolean {
-  const { activeWorkspace } = useWorkspace();
-  return activeWorkspace ? allowedRoles.includes(activeWorkspace.role) : false;
-}
-
-export function useIsAdmin(): boolean {
-  return useHasRole(["owner", "admin"]);
-}

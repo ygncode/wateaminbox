@@ -209,18 +209,3 @@ export function AriaLiveAnnouncer({ children }: AriaLiveAnnouncerProps) {
 }
 
 AriaLiveAnnouncer.displayName = "AriaLiveAnnouncer";
-
-/**
- * Hook to access the global announcer
- *
- * Must be used within an AriaLiveAnnouncer provider.
- *
- * @throws Error if used outside of AriaLiveAnnouncer
- */
-export function useGlobalAnnounce(): AnnouncerContextValue {
-  const context = React.useContext(AnnouncerContext);
-  if (!context) {
-    throw new Error("useGlobalAnnounce must be used within AriaLiveAnnouncer");
-  }
-  return context;
-}

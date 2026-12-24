@@ -3,9 +3,6 @@
  * Handles notification permissions, sounds, and quiet hours
  */
 
-// Notification types
-export type NotificationType = "message" | "mention" | "assignment" | "system";
-
 export interface NotificationOptions {
   title: string;
   body: string;
@@ -265,28 +262,6 @@ export function isContactMuted(jid: string): boolean {
 }
 
 /**
- * Mute a contact
- */
-export function muteContact(jid: string): void {
-  const settings = getNotificationSettings();
-  if (!settings.mutedContacts.includes(jid)) {
-    saveNotificationSettings({
-      mutedContacts: [...settings.mutedContacts, jid],
-    });
-  }
-}
-
-/**
- * Unmute a contact
- */
-export function unmuteContact(jid: string): void {
-  const settings = getNotificationSettings();
-  saveNotificationSettings({
-    mutedContacts: settings.mutedContacts.filter((id) => id !== jid),
-  });
-}
-
-/**
  * Play notification sound using Web Audio API
  */
 export async function playNotificationSound(): Promise<void> {
@@ -412,18 +387,3 @@ export async function sendTestNotification(): Promise<boolean> {
 
   return notification !== null;
 }
-export default {
-  isNotificationSupported,
-  getNotificationPermission,
-  requestNotificationPermission,
-  getNotificationSettings,
-  saveNotificationSettings,
-  showNotification,
-  showMessageNotification,
-  playNotificationSound,
-  isQuietHours,
-  isContactMuted,
-  muteContact,
-  unmuteContact,
-  sendTestNotification,
-};

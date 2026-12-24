@@ -3,7 +3,6 @@ import {
   archiveCatalog,
   getCatalogProducts,
   getCatalogSyncStatus,
-  getWhatsAppCatalog,
   getWhatsAppCatalogs,
   restoreCatalog,
   triggerCatalogProductsSync,
@@ -13,7 +12,6 @@ import {
 import { getCompanyId } from "@/lib/api/client";
 import type {
   CatalogProduct,
-  CatalogSyncStatus,
   ProductVisibility,
   WhatsAppCatalog,
 } from "@/lib/api/types";
@@ -57,19 +55,6 @@ export function useCatalogSyncStatus(connectionId: string) {
     staleTime: 30 * 1000, // 30 seconds
     gcTime: 5 * 60 * 1000, // 5 minutes
     enabled: !!connectionId,
-  });
-}
-
-/**
- * Hook for fetching a specific catalog
- */
-export function useWhatsAppCatalog(catalogId: string, connectionId: string) {
-  return useQuery({
-    queryKey: catalogKeys.detail(connectionId, catalogId),
-    queryFn: () => getWhatsAppCatalog(catalogId, connectionId),
-    staleTime: 60 * 1000, // 1 minute
-    gcTime: 5 * 60 * 1000, // 5 minutes
-    enabled: !!catalogId && !!connectionId,
   });
 }
 
@@ -224,9 +209,4 @@ export function useCatalogs(connectionId: string) {
 }
 
 // Type exports
-export type {
-  WhatsAppCatalog,
-  CatalogProduct,
-  CatalogSyncStatus,
-  ProductVisibility,
-};
+export type { WhatsAppCatalog, CatalogProduct, ProductVisibility };

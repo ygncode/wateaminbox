@@ -1,26 +1,16 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { getCompanyId } from "@/lib/api/client";
 import {
-  applyLabelToContact,
   autoCreateTagsFromLabels,
   getLabelSyncStatus,
   getTagsWithLabelStatus,
   getWhatsAppLabels,
   linkTagToLabel,
-  removeLabelFromContact,
   triggerLabelSync,
   unlinkTagFromLabel,
 } from "@/lib/api/labels";
-import type {
-  LabelSyncStatus,
-  TagWithLabelStatus,
-  WhatsAppLabel,
-} from "@/lib/api/types";
-import {
-  useInvalidate,
-  useInvalidateMultiple,
-  useQueryInvalidation,
-} from "./query";
+import type { WhatsAppLabel } from "@/lib/api/types";
+import { useInvalidate, useInvalidateMultiple } from "./query";
 import { queryKeys } from "./query-keys";
 
 // Query keys for labels
@@ -153,46 +143,6 @@ export function useAutoCreateTagsFromLabels() {
 }
 
 /**
- * Hook for applying a WhatsApp label to a contact
- */
-export function useApplyLabelToContact() {
-  const { invalidate } = useQueryInvalidation();
-
-  return useMutation({
-    mutationFn: ({
-      labelId,
-      contactId,
-    }: {
-      labelId: string;
-      contactId: string;
-    }) => applyLabelToContact(labelId, contactId),
-    onSuccess: (_, { contactId }) => {
-      invalidate(queryKeys.contacts.detail(contactId));
-    },
-  });
-}
-
-/**
- * Hook for removing a WhatsApp label from a contact
- */
-export function useRemoveLabelFromContact() {
-  const { invalidate } = useQueryInvalidation();
-
-  return useMutation({
-    mutationFn: ({
-      labelId,
-      contactId,
-    }: {
-      labelId: string;
-      contactId: string;
-    }) => removeLabelFromContact(labelId, contactId),
-    onSuccess: (_, { contactId }) => {
-      invalidate(queryKeys.contacts.detail(contactId));
-    },
-  });
-}
-
-/**
  * Combined hook for label management
  */
 export function useLabels(connectionId: string) {
@@ -246,4 +196,4 @@ export function useLabels(connectionId: string) {
 }
 
 // Type exports
-export type { WhatsAppLabel, LabelSyncStatus, TagWithLabelStatus };
+export type { WhatsAppLabel };

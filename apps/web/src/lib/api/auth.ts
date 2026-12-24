@@ -7,7 +7,6 @@ import {
   API_BASE_URL,
   clearAuthTokens,
   fetchWithAuth,
-  handleResponse,
   setAuthToken,
 } from "./client.js";
 import type {
@@ -122,11 +121,6 @@ export async function changeCurrentUserPassword(
     method: "POST",
     body: JSON.stringify(input),
   });
-}
-
-export async function healthCheck(): Promise<{ status: string }> {
-  const response = await fetch(`${API_BASE_URL}/health`);
-  return handleResponse<{ status: string }>(response);
 }
 
 /** Whether this deployment has "Sign in with Google" configured. */

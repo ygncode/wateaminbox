@@ -163,33 +163,3 @@ export function useAsyncData<T>(
     renderState,
   };
 }
-
-/**
- * Combine multiple async data states into a single state.
- * Useful when you need to wait for multiple queries to complete.
- *
- * @example
- * ```tsx
- * const userData = useAsyncData(useUser(userId))
- * const postsData = useAsyncData(usePosts(userId))
- *
- * const combined = combineAsyncData([userData, postsData])
- *
- * if (combined.isLoading) return <Spinner />
- * if (combined.isError) return <Error />
- * // All data is now available
- * ```
- */
-export function combineAsyncData(states: AsyncDataState<unknown>[]): {
-  isLoading: boolean;
-  isError: boolean;
-  errors: (Error | null)[];
-  allHaveData: boolean;
-} {
-  return {
-    isLoading: states.some((s) => s.isLoading),
-    isError: states.some((s) => s.isError),
-    errors: states.map((s) => s.error),
-    allHaveData: states.every((s) => s.hasData),
-  };
-}

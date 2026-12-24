@@ -21,8 +21,6 @@ import { Input } from "../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { WorkspaceAvatar } from "./WorkspaceAvatar";
 
-export { workspaceMonogram } from "./WorkspaceAvatar";
-
 function roleLabel(
   role: "owner" | "admin" | "member",
   t: (key: string) => string,

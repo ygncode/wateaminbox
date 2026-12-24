@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { listWhatsAppConnections } from "@/lib/api/whatsapp";
-import type { WhatsAppConnection } from "@/lib/api/types";
 import { queryKeys } from "../query-keys";
 
 /**
@@ -20,5 +19,3 @@ export function useWhatsAppConnectionsList() {
         : 60000,
   });
 }
-
-export type { WhatsAppConnection };

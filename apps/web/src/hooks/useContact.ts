@@ -22,30 +22,23 @@ export {
   useCreateContact,
   useBlockContact,
   type ContactDetail,
-  type CreateContactInput,
-  type CreateContactResponse,
   // Private notes
   usePrivateNotes,
-  useUpdatePrivateNotes,
   useCreatePrivateNote,
   useUpdatePrivateNote,
   useDeletePrivateNote,
-  type PrivateNote,
   // Shared notes
   useSharedNotes,
   useCreateSharedNote,
   useUpdateSharedNote,
   useDeleteSharedNote,
-  type SharedNote,
   // Tags
   useAddContactTag,
   useRemoveContactTag,
   useTags,
   useCreateTag,
-  type Tag,
   // Assignment
   useAssignContact,
   useUnassignContact,
   useAssignmentHistory,
-  type AssignmentHistoryEntry,
 } from "./contact";

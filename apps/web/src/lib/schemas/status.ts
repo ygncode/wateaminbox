@@ -54,6 +54,3 @@ export const postStatusSchema = z
       }
     }
   });
-
-export type PostStatusFormData = z.infer<typeof postStatusSchema>;
-export type StatusType = (typeof statusTypeValues)[number];

@@ -143,20 +143,6 @@ export function useAuditActors() {
 }
 
 /**
- * Get export URL for audit logs
- */
-export function getAuditExportUrl(
-  startDate?: string,
-  endDate?: string,
-): string {
-  const params = new URLSearchParams();
-  if (startDate) params.set("startDate", startDate);
-  if (endDate) params.set("endDate", endDate);
-  const queryString = params.toString();
-  return `/api/audit/export${queryString ? `?${queryString}` : ""}`;
-}
-
-/**
  * Format action for display
  */
 export function formatAuditAction(action: AuditAction): string {
@@ -164,11 +150,4 @@ export function formatAuditAction(action: AuditAction): string {
     .split(".")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" - ");
-}
-
-/**
- * Get action category for grouping/filtering
- */
-export function getActionCategory(action: AuditAction): string {
-  return action.split(".")[0];
 }

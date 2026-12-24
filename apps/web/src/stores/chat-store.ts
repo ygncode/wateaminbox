@@ -13,18 +13,10 @@
  */
 
 export {
-  // Types
-  type ChatState,
-  selectDraftMessage,
-  selectIsMessageSelected,
-  selectLastReadMessageId,
-  selectSelectedContact,
   // Selectors
-  selectSelectedConversation,
   selectSelectedMessageCount,
   selectSelectedMessageIds,
   selectSelectionMode,
-  selectTypingIndicators,
   type TypingIndicator,
   // Store hook
   useChatStore,

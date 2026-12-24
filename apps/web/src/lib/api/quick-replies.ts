@@ -3,7 +3,7 @@
  * Quick reply template management API functions
  */
 
-import { ApiRequestError, buildQueryString, fetchWithAuth } from "./client.js";
+import { buildQueryString, fetchWithAuth } from "./client.js";
 import type {
   AutoReplySettings,
   CreateQuickReplyInput,
@@ -37,27 +37,6 @@ export async function getQuickReplyLibrary(): Promise<QuickReply[]> {
     }
 
     offset += limit;
-  }
-}
-
-export async function getQuickReplyById(
-  quickReplyId: string,
-): Promise<QuickReply> {
-  return fetchWithAuth<QuickReply>(`/quick-replies/${quickReplyId}`);
-}
-
-export async function getQuickReplyByShortcut(
-  shortcut: string,
-): Promise<QuickReply | null> {
-  try {
-    return await fetchWithAuth<QuickReply>(
-      `/quick-replies/search/${encodeURIComponent(shortcut)}`,
-    );
-  } catch (error) {
-    if (error instanceof ApiRequestError && error.statusCode === 404) {
-      return null;
-    }
-    throw error;
   }
 }
 
