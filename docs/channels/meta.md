@@ -259,8 +259,8 @@ server:
 
 1. asks Meta which app the token belongs to and refuses one issued for a
    different app (it could send but would never receive);
-2. refuses a token Meta reports as lacking `pages_messaging` or
-   `pages_manage_metadata`, and one that expires within a day;
+2. requires Meta to report both `pages_messaging` and
+   `pages_manage_metadata`, and refuses a token that expires within a day;
 3. reads the Page the token speaks for and refuses the pair if it is not the
    Page whose ID you gave;
 4. refuses a Page that is already connected to another workspace;
@@ -270,6 +270,12 @@ server:
 
 **Disconnect** pauses delivery, removes the Page's subscription and keeps the
 token. **Archive & unlink** erases the token and frees the Page.
+
+If Meta reports a revoked or expired token, the account shows an error. In
+**Settings → Connections**, connect the same Page again with a new Page token.
+Do not archive first: replacing the token on the existing account preserves
+its conversations, assignments and notes. Re-enter the Human Agent setting
+if the Page was using it.
 
 ### What is received
 
@@ -329,7 +335,7 @@ team may answer for up to **7 days**. Tick **Reply for up to 7 days (Human
 Agent)** when connecting the Page: replies between 24 hours and 7 days are
 then sent with `messaging_type: MESSAGE_TAG` and `tag: HUMAN_AGENT`. The
 choice is stored on the account (`provider_metadata.humanAgent`); to change
-it, archive the account and connect it again. Turn it on only if the
+it, disconnect the Page and connect the same Page again without archiving it. Turn it on only if the
 permission was granted: without it Meta refuses every tagged message and
 those sends fail. Meta's policy allows the tag only for a human answering a
 person's enquiry, never for automated or promotional messages.
@@ -342,8 +348,10 @@ person's enquiry, never for automated or promotional messages.
   apart from a message somebody sent from the Page inbox. Other tools sending
   for the same Page should not use metadata starting with `wateaminbox:`.
 - **A send whose answer was lost** cannot be retried (the Send API has no
-  idempotency key) and is shown as "unconfirmed". If its echo arrives, the
-  message is marked sent after all.
+  idempotency key) and is shown as "unconfirmed". The webhook saves the echo
+  before acknowledging it; even after a restart it can confirm the original
+  message. Delivery and read receipts are saved the same way. A receipt for
+  an unknown message can wait up to ten minutes for that message to appear.
 - **Handover protocol.** If another app is the Page's primary receiver, this
   server still reads the conversation through the `standby` channel, but
   Meta may refuse sends until the thread is passed to this app.
@@ -352,8 +360,10 @@ person's enquiry, never for automated or promotional messages.
   `messenger_recipient_unavailable` (the person blocked the Page or deleted
   the conversation), `messenger_permission_denied`,
   `messenger_token_invalid`, `messenger_media_rejected`,
-  `messenger_media_too_large`, `messenger_rate_limited` (retried),
-  `messenger_send_outcome_unknown`.
+  `messenger_media_too_large`, `messenger_rate_limited` (throughput;
+  retryable), `messenger_sending_restricted` (policy restriction; not
+  retried), `messenger_send_outcome_unknown`. A recipient who cannot receive
+  messages right now is not reported as having a closed reply window.
 
 <!--
 instagram-section-slot

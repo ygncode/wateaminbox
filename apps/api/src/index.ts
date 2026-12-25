@@ -1,4 +1,9 @@
 import { app } from "./app.js";
+import {
+  initializeMessengerFollowUp,
+  shutdownMessengerFollowUp,
+} from "./channel-spine/providers/meta/messenger.js";
+import { metaApp } from "./channel-spine/providers/meta/modules.js";
 import { MAX_UPLOAD_BODY_SIZE } from "./config/media.config.js";
 import { setVerifiedRequestIp } from "./lib/client-ip.js";
 import { env } from "./lib/env.js";
@@ -10,10 +15,6 @@ import {
   initializeAbandonedPairingSessions,
   shutdownAbandonedPairingSessions,
 } from "./services/abandoned-pairing-session.service.js";
-import {
-  initializeTelegramWebhookWatch,
-  shutdownTelegramWebhookWatch,
-} from "./services/telegram-webhook-watch.service.js";
 import {
   initializeChannelAttachmentFetch,
   shutdownChannelAttachmentFetch,
@@ -70,6 +71,10 @@ import {
   initializeScheduledMessages,
   shutdownScheduledMessages,
 } from "./services/scheduled-message.service.js";
+import {
+  initializeTelegramWebhookWatch,
+  shutdownTelegramWebhookWatch,
+} from "./services/telegram-webhook-watch.service.js";
 import { shutdownTenantConnections } from "./services/tenant.service.js";
 
 const logger = createLogger("Startup");
@@ -112,6 +117,7 @@ if (!isTestEnvironment) {
   initializeCommandOutbox();
   initializeChannelOutbound();
   initializeChannelEventRetry();
+  if (metaApp) initializeMessengerFollowUp();
   initializeChannelAttachmentFetch();
   initializeChannelEndpointAvatars();
   initializeChannelMessageDelivery();
@@ -177,6 +183,7 @@ function shutdownSteps(): ShutdownStep[] {
     { name: "telegram-webhook-watch", run: shutdownTelegramWebhookWatch },
     { name: "channel-outbound", run: shutdownChannelOutbound },
     { name: "channel-event-retry", run: shutdownChannelEventRetry },
+    { name: "messenger-follow-up", run: shutdownMessengerFollowUp },
     {
       name: "channel-attachment-fetch",
       run: shutdownChannelAttachmentFetch,

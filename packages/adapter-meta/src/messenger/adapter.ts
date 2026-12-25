@@ -11,8 +11,6 @@ import {
 import type { MetaRoutedDelivery, MetaWebhookEntry } from "../core/webhook.js";
 import { MESSENGER_ATTACHMENT_LIMIT_BYTES } from "./api.js";
 import {
-  type MessengerOwnEcho,
-  type MessengerReceipt,
   normalizeMessengerDelivery,
   splitMessengerEntry,
 } from "./normalize.js";
@@ -23,24 +21,9 @@ import {
   messengerSendWindow,
 } from "./window.js";
 
-/**
- * What a delivery told us that is not an event yet.
- *
- * Acting on any part needs the host: a receipt has to be matched against
- * the messages actually sent, a person's name comes from the profile API,
- * and the echo of our own send settles a send whose answer was lost. All
- * three are best effort and self-healing - the next receipt covers the same
- * messages again, a name can be fetched at any later time - so they are
- * handed over without holding the delivery up.
- */
-export interface MessengerObservation {
-  receipts: MessengerReceipt[];
-  /** Page-scoped IDs of the people who wrote. */
-  senders: string[];
-  ownEchoes: MessengerOwnEcho[];
-}
-
 export interface MessengerAdapterDependencies extends MetaAdapterDependencies {
+  /** Distinguishes echoes from other apps on the Page. */
+  appId?: string;
   /**
    * When the person of a conversation last wrote, and whether the account
    * may use the `HUMAN_AGENT` tag. Called only for a capability request that
@@ -54,24 +37,19 @@ export interface MessengerAdapterDependencies extends MetaAdapterDependencies {
     lastInboundAt: string | Date | null | undefined;
     humanAgent: boolean;
   }>;
-  /** See {@link MessengerObservation}. Must not throw; must not block. */
-  observe?: (
-    context: MetaNormalizationContext,
-    observation: MessengerObservation,
-  ) => void;
 }
 
 export class MessengerAdapter extends MetaChannelAdapter {
   readonly channel = "messenger" as const;
   readonly webhookObject = "page" as const;
 
+  readonly #appId?: string;
   readonly #resolveConversationWindow?: MessengerAdapterDependencies["resolveConversationWindow"];
-  readonly #observe?: MessengerAdapterDependencies["observe"];
 
   constructor(dependencies: MessengerAdapterDependencies) {
     super(dependencies);
+    this.#appId = dependencies.appId;
     this.#resolveConversationWindow = dependencies.resolveConversationWindow;
-    this.#observe = dependencies.observe;
   }
 
   splitEntry(entry: MetaWebhookEntry): MetaRoutedDelivery[] {
@@ -82,23 +60,8 @@ export class MessengerAdapter extends MetaChannelAdapter {
     delivery: MetaRoutedDelivery,
     context: MetaNormalizationContext,
   ): NormalizedChannelEvent[] {
-    const { events, ...observation } = normalizeMessengerDelivery(
-      delivery,
-      context,
-    );
-    if (
-      this.#observe &&
-      (observation.receipts.length > 0 ||
-        observation.senders.length > 0 ||
-        observation.ownEchoes.length > 0)
-    ) {
-      try {
-        this.#observe(context, observation);
-      } catch {
-        // An observer's fault must never cost the delivery its events.
-      }
-    }
-    return events;
+    return normalizeMessengerDelivery(delivery, context, { appId: this.#appId })
+      .events;
   }
 
   async resolveCapabilities(

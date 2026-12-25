@@ -23,7 +23,7 @@ const { dispatchNextChannelAttachmentFetch } = await import(
 const { dispatchNextEndpointAvatar } = await import(
   "../services/channel-endpoint-avatar.service.js"
 );
-const { settleMessengerBackgroundWork } = await import(
+const { dispatchMessengerFollowUp } = await import(
   "../channel-spine/providers/meta/messenger.js"
 );
 const { uploadMedia } = await import("../lib/storage.js");
@@ -276,17 +276,32 @@ function echoOf(
     sender: { id: pageId },
     recipient: { id: psid },
     timestamp,
-    message: { is_echo: true, app_id: 263902037430900, ...message },
+    message: {
+      is_echo: true,
+      app_id:
+        typeof message.metadata === "string"
+          ? META_TEST_APP.appId
+          : 263902037430900,
+      ...message,
+    },
   };
 }
 
-/** Deliver a webhook and wait for the follow-up work it started. */
+/** Run the same durable inbox poller production uses, without starting timers. */
+async function drainMessengerFollowUp(): Promise<void> {
+  for (let pass = 0; pass < 30; pass += 1) {
+    if (!(await dispatchMessengerFollowUp()).worked) return;
+  }
+  throw new Error("Messenger inbox did not drain");
+}
+
+/** Deliver a webhook, then process due follow-ups independently of the ACK. */
 async function deliver(pageId: string, ...messaging: unknown[]) {
   const response = await postMetaWebhook(
     loaded,
     pageDelivery(pageId, ...messaging),
   );
-  await settleMessengerBackgroundWork();
+  await drainMessengerFollowUp();
   return response;
 }
 
@@ -294,7 +309,7 @@ async function drainOutbound(): Promise<void> {
   while ((await dispatchNextChannelOutbound()) > 0) {
     // Drain this workspace's intents.
   }
-  await settleMessengerBackgroundWork();
+  await drainMessengerFollowUp();
 }
 
 async function conversationOf(workspace: MetaTestWorkspace): Promise<string> {
@@ -697,6 +712,7 @@ describe("Messenger: receiving", () => {
         expect((await deliver(pageId, item)).status).toBe(200);
         // Meta redelivers.
         expect((await deliver(pageId, item)).status).toBe(200);
+        expect(await dispatchNextEndpointAvatar()).toBe(1);
 
         const stored = await messages(workspace);
         expect(stored).toHaveLength(1);
@@ -743,8 +759,8 @@ describe("Messenger: receiving", () => {
           last_message_preview: "Do you deliver?",
         });
 
-        // A second message is named without another profile lookup, and a
-        // name a teammate would have typed is not overwritten.
+        // A later profile refresh fills the next message's name and does
+        // not overwrite the customer record's chosen name.
         const lookups = () =>
           graph.calls.filter((call) => call.path === customer).length;
         const before = lookups();
@@ -760,6 +776,11 @@ describe("Messenger: receiving", () => {
           }),
         );
         expect(lookups()).toBe(before);
+        await workspace.tenantDb
+          .updateTable("contact_endpoints")
+          .set({ avatar_fetched_at: null })
+          .execute();
+        expect(await dispatchNextEndpointAvatar()).toBe(1);
         expect((await messages(workspace))[1]?.sender_name).toBe(
           "Ada Lovelace",
         );
@@ -1097,7 +1118,7 @@ describe("Messenger: receiving", () => {
             ],
           });
           expect(response.status).toBe(200);
-          await settleMessengerBackgroundWork();
+          await drainMessengerFollowUp();
           expect((await messages(first)).map((m) => m.content)).toEqual([
             "for the first",
           ]);
@@ -1269,20 +1290,34 @@ describe("Messenger: sending", () => {
           }),
         );
         expect((await statuses()).at(-1)).toEqual(["three", "sent"]);
-        // Nothing waits in the retry queue for a message that never existed.
+        // Unknown named messages get a bounded dependency wait, then a
+        // terminal row, rather than retrying forever.
         await deliver(
           pageId,
           fromCustomer(pageId, customer, {
             delivery: { mids: ["m_never_sent"] },
           }),
         );
+        const missing = workspace.tenantDb
+          .selectFrom("channel_event_inbox")
+          .where("external_event_scope", "=", "messenger:follow-up:v1")
+          .where("last_error_code", "=", "message_dependency_missing");
         expect(
-          await workspace.tenantDb
-            .selectFrom("channel_event_inbox")
-            .select("external_event_id")
-            .where("status", "!=", "applied")
-            .execute(),
-        ).toEqual([]);
+          (await missing.select("status").executeTakeFirstOrThrow()).status,
+        ).toBe("pending");
+        await workspace.tenantDb
+          .updateTable("channel_event_inbox")
+          .set({
+            received_at: new Date(Date.now() - 60 * 60_000),
+            next_attempt_at: new Date(0),
+          })
+          .where("external_event_scope", "=", "messenger:follow-up:v1")
+          .where("last_error_code", "=", "message_dependency_missing")
+          .execute();
+        await drainMessengerFollowUp();
+        expect(
+          (await missing.select("status").executeTakeFirstOrThrow()).status,
+        ).toBe("quarantined");
       });
     },
   );
@@ -1647,13 +1682,6 @@ describe("Messenger: sending", () => {
           message_status: "failed",
         });
 
-        meta.nextSend = () =>
-          Response.json({ error: { code: 190 } }, { status: 401 });
-        expect(await outcome("revoked")).toMatchObject({
-          intent_status: "failed",
-          last_error_code: "messenger_token_invalid",
-        });
-
         // No answer at all: it may have been delivered, so it is neither
         // failed nor sent again.
         meta.nextSend = () => {
@@ -1670,8 +1698,9 @@ describe("Messenger: sending", () => {
         await drainOutbound();
         expect(meta.sends).toHaveLength(sendsBefore);
 
-        // Its echo arrives: proof it went out.
-        await deliver(
+        // Its echo is committed before ACK, without a background task or
+        // a running poller. The next process can settle it independently.
+        const echo = pageDelivery(
           pageId,
           echoOf(pageId, customer, {
             mid: "m_recovered",
@@ -1679,6 +1708,20 @@ describe("Messenger: sending", () => {
             metadata: `wateaminbox:${lost.intent_id}`,
           }),
         );
+        expect((await postMetaWebhook(loaded, echo)).status).toBe(200);
+        expect((await postMetaWebhook(loaded, echo)).status).toBe(200);
+        expect(
+          await workspace.tenantDb
+            .selectFrom("channel_event_inbox")
+            .select(["kind", "status"])
+            .where("external_event_scope", "=", "messenger:follow-up:v1")
+            .execute(),
+        ).toEqual([{ kind: "messenger.echo", status: "pending" }]);
+        expect(
+          (await messages(workspace)).find((m) => m.id === lost.message_id)
+            ?.status,
+        ).toBe("pending");
+        await drainMessengerFollowUp();
         const settled = await workspace.tenantDb
           .selectFrom("outbound_message_intents as intent")
           .innerJoin("messages as message", "message.id", "intent.message_id")
@@ -1726,6 +1769,170 @@ describe("Messenger: sending", () => {
             (m) => m.external_message_id === "m_forged",
           ),
         ).toBe(false);
+      });
+    },
+  );
+
+  integration(
+    "durable echo can confirm an in-flight send without a second message",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId } = await connect(workspace);
+        const customer = newCustomer();
+        await deliver(
+          pageId,
+          fromCustomer(pageId, customer, {
+            message: { mid: "m_in", text: "hello" },
+          }),
+        );
+        const conversationId = await conversationOf(workspace);
+        meta.nextSend = async (sent) => {
+          // Receipt arrives before either the send response or the echo.
+          const stamp = Date.now();
+          await deliver(
+            pageId,
+            fromCustomer(pageId, customer, { read: { watermark: stamp } }),
+          );
+          await deliver(
+            pageId,
+            echoOf(
+              pageId,
+              customer,
+              {
+                mid: "m_fast_echo",
+                text: "reply",
+                metadata: (sent.body.message as { metadata: string }).metadata,
+              },
+              stamp,
+            ),
+          );
+          throw new Error("send response lost");
+        };
+        expect(
+          (
+            await send(workspace, conversationId, "fast-echo", {
+              content: "reply",
+            })
+          ).status,
+        ).toBe(202);
+        await drainOutbound();
+        expect(
+          (await messages(workspace)).filter((m) => m.direction === "outbound"),
+        ).toMatchObject([
+          {
+            external_message_id: "m_fast_echo",
+            status: "sent",
+            sent_by_user_id: workspace.userId,
+          },
+        ]);
+        await workspace.tenantDb
+          .updateTable("channel_event_inbox")
+          .set({ next_attempt_at: new Date(0) })
+          .where("external_event_scope", "=", "messenger:follow-up:v1")
+          .where("status", "=", "pending")
+          .execute();
+        await drainMessengerFollowUp();
+        expect(
+          (await messages(workspace)).filter((m) => m.direction === "outbound"),
+        ).toMatchObject([
+          {
+            external_message_id: "m_fast_echo",
+            status: "read",
+            sent_by_user_id: workspace.userId,
+          },
+        ]);
+      });
+    },
+  );
+
+  integration(
+    "an invalid Page token flags the account and replacement preserves history",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId, accountId } = await connect(workspace);
+        const customer = newCustomer();
+        await deliver(
+          pageId,
+          fromCustomer(pageId, customer, {
+            message: { mid: "m_in", text: "hello" },
+          }),
+        );
+        const conversationId = await conversationOf(workspace);
+        meta.nextSend = () =>
+          Response.json({ error: { code: 190 } }, { status: 401 });
+        expect(
+          (
+            await send(workspace, conversationId, "revoked", {
+              content: "reply",
+            })
+          ).status,
+        ).toBe(202);
+        await drainOutbound();
+        const account = workspace.tenantDb
+          .selectFrom("channel_accounts")
+          .select(["status", "provider_status"])
+          .where("id", "=", accountId);
+        expect(await account.executeTakeFirst()).toEqual({
+          status: "error",
+          provider_status: "messenger_token_invalid",
+        });
+        const replacement = await connectRequest(workspace, pageId, {
+          accessToken: `${TOKEN}_replacement`,
+        });
+        expect(replacement.status).toBe(201);
+        expect(await json(replacement)).toMatchObject({
+          data: { id: accountId, status: "connected" },
+        });
+        expect(await conversationOf(workspace)).toBe(conversationId);
+        expect(await messages(workspace)).toHaveLength(2);
+      });
+    },
+  );
+
+  integration(
+    "a late token error cannot disable a replacement token",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId, accountId } = await connect(workspace);
+        const customer = newCustomer();
+        await deliver(
+          pageId,
+          fromCustomer(pageId, customer, {
+            message: { mid: "m_in", text: "hello" },
+          }),
+        );
+        const conversationId = await conversationOf(workspace);
+        let replaced = false;
+        meta.nextSend = async () => {
+          const pause = await app.request(
+            `/api/channel-accounts/${accountId}/disconnect`,
+            {
+              method: "POST",
+              headers: workspace.headers,
+            },
+          );
+          const replacement = await connectRequest(workspace, pageId, {
+            accessToken: `${TOKEN}_replacement`,
+          });
+          replaced = pause.status === 200 && replacement.status === 201;
+          return Response.json({ error: { code: 190 } }, { status: 401 });
+        };
+        expect(
+          (
+            await send(workspace, conversationId, "revoked", {
+              content: "reply",
+            })
+          ).status,
+        ).toBe(202);
+        await drainOutbound();
+        expect(replaced).toBe(true);
+        expect(
+          await workspace.tenantDb
+            .selectFrom("channel_accounts")
+            .select(["status", "provider_status"])
+            .where("id", "=", accountId)
+            .executeTakeFirst(),
+        ).toEqual({ status: "connected", provider_status: null });
       });
     },
   );

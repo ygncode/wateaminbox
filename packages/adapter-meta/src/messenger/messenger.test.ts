@@ -6,11 +6,7 @@ import type {
 import { MetaLocalFailureError } from "../core/errors";
 import { type MetaFetch, MetaGraphClient } from "../core/graph";
 import { signMetaPayload } from "../core/signature";
-import {
-  MessengerAdapter,
-  type MessengerObservation,
-  messengerCapabilities,
-} from "./adapter";
+import { MessengerAdapter, messengerCapabilities } from "./adapter";
 import {
   downloadMessengerAttachment,
   downloadMessengerProfilePicture,
@@ -121,7 +117,7 @@ describe("Messenger webhook routing", () => {
 
 describe("Messenger inbound normalization", () => {
   test("text becomes endpoint, conversation and message events", () => {
-    const { events, senders } = normalize(
+    const { events } = normalize(
       inbound({ message: { mid: "m_1", text: "hello" } }),
     );
     expect(events.map((event) => event.kind)).toEqual([
@@ -153,7 +149,6 @@ describe("Messenger inbound normalization", () => {
         endpointKind: "person",
       },
     });
-    expect(senders).toEqual([PSID]);
   });
 
   test("a redelivery produces the same event identities, once each", () => {
@@ -410,7 +405,7 @@ describe("Messenger inbound normalization", () => {
   });
 
   test("a referral is readable context, not a customer message", () => {
-    const { events, senders } = normalize(
+    const { events } = normalize(
       inbound({
         referral: {
           source: "ADS",
@@ -434,7 +429,6 @@ describe("Messenger inbound normalization", () => {
     });
     // Following a link is not writing: it must not look them up or open
     // the reply window.
-    expect(senders).toEqual([]);
   });
 
   test("a reaction and its removal address the same reaction", () => {
@@ -548,6 +542,29 @@ describe("Messenger inbound normalization", () => {
       "kept",
     ]);
   });
+
+  test("validates the item's Page and bounds messaging plus standby", () => {
+    const items = Array.from({ length: 1001 }, (_, index) =>
+      inbound({ message: { mid: `m_${index}`, text: "hello" } }),
+    );
+    const result = normalizeMessengerDelivery(
+      {
+        externalAccountId: PAGE,
+        payload: {
+          messaging: [
+            { ...items[0], recipient: { id: "100000000000001" } },
+            ...items,
+          ],
+          standby: [
+            inbound({ message: { mid: "m_standby", text: "not in batch" } }),
+          ],
+        },
+      },
+      context,
+    );
+    expect(upserts(result.events)).toHaveLength(999);
+    expect(upserts(result.events).at(-1)?.externalMessageId).toBe("m_998");
+  });
 });
 
 describe("Messenger echoes", () => {
@@ -565,13 +582,13 @@ describe("Messenger echoes", () => {
         psid: PSID,
         messageId: "m_ours",
         reference: "33333333-3333-4333-8333-333333333333",
+        occurredAt: "2026-09-08T12:00:00.000Z",
       },
     ]);
-    expect(result.senders).toEqual([]);
   });
 
   test("a message sent from the Page inbox appears as outbound", () => {
-    const { events, senders } = normalize(
+    const { events } = normalize(
       echo({
         mid: "m_human",
         text: "from the Page inbox",
@@ -594,12 +611,24 @@ describe("Messenger echoes", () => {
     });
     // The business is not its own customer.
     expect(message?.sender).toBeUndefined();
-    expect(senders).toEqual([]);
   });
 
-  test("another app's metadata does not pass for ours", () => {
-    const { events, ownEchoes } = normalize(
-      echo({ mid: "m_bot", text: "bot says", metadata: "some-bot:42" }),
+  test("another app cannot claim our intent reference", () => {
+    const { events, ownEchoes } = normalizeMessengerDelivery(
+      {
+        externalAccountId: PAGE,
+        payload: {
+          messaging: [
+            echo({
+              mid: "m_bot",
+              text: "bot says",
+              metadata: `${MESSENGER_SEND_METADATA_PREFIX}33333333-3333-4333-8333-333333333333`,
+            }),
+          ],
+        },
+      },
+      context,
+      { appId: "9999999999999999" },
     );
     expect(ownEchoes).toEqual([]);
     expect(upserts(events)[0]?.direction).toBe("outbound");
@@ -758,16 +787,13 @@ describe("Messenger adapter ingress", () => {
   });
 
   test("reads only the trusted account's Page, after the signature", async () => {
-    const observed: MessengerObservation[] = [];
     const adapter = new MessengerAdapter({
       resolveAppSecret: () => SECRET,
       resolveExternalAccountId: async () => PAGE,
-      observe: (_context, observation) => observed.push(observation),
     });
     await expect(
       adapter.verifyAndNormalizeIngress(ingress(`sha256=${"0".repeat(64)}`)),
     ).rejects.toThrow("Meta webhook verification failed");
-    expect(observed).toEqual([]);
     const events = await adapter.verifyAndNormalizeIngress(
       ingress(signMetaPayload(body, SECRET)),
     );
@@ -777,24 +803,6 @@ describe("Messenger adapter ingress", () => {
       "message.upsert",
     ]);
     expect(JSON.stringify(events)).not.toContain("another tenant's");
-    expect(observed).toHaveLength(1);
-    expect(observed[0]?.senders).toEqual([PSID]);
-    expect(observed[0]?.receipts).toHaveLength(1);
-  });
-
-  test("an observer that throws does not cost the delivery its events", async () => {
-    const adapter = new MessengerAdapter({
-      resolveAppSecret: () => SECRET,
-      resolveExternalAccountId: async () => PAGE,
-      observe: () => {
-        throw new Error("observer down");
-      },
-    });
-    expect(
-      await adapter.verifyAndNormalizeIngress(
-        ingress(signMetaPayload(body, SECRET)),
-      ),
-    ).toHaveLength(3);
   });
 
   test("answers unwired sends and unsupported blocking without a transport", async () => {
@@ -1126,6 +1134,22 @@ describe("Messenger outbound", () => {
       outcome: "permanent_failure",
       errorCode: "messenger_recipient_unavailable",
     });
+    expect(await graphError(403, { code: 10, error_subcode: 2018108 })).toEqual(
+      {
+        outcome: "permanent_failure",
+        errorCode: "messenger_recipient_unavailable",
+      },
+    );
+    for (const error of [
+      { code: 613 },
+      { code: 613, error_subcode: 2018338 },
+      { code: 613, error_subcode: 1893016 },
+    ]) {
+      expect(await graphError(429, error)).toEqual({
+        outcome: "permanent_failure",
+        errorCode: "messenger_sending_restricted",
+      });
+    }
     expect(await graphError(403, { code: 200 })).toEqual({
       outcome: "permanent_failure",
       errorCode: "messenger_permission_denied",
@@ -1135,7 +1159,11 @@ describe("Messenger outbound", () => {
       errorCode: "messenger_token_invalid",
     });
     expect(
-      await graphError(429, { code: 613 }, { "retry-after": "30" }),
+      await graphError(
+        429,
+        { code: 613, error_subcode: 2534040 },
+        { "retry-after": "30" },
+      ),
     ).toEqual({
       outcome: "transient_failure",
       errorCode: "messenger_rate_limited",
@@ -1183,45 +1211,21 @@ describe("Messenger outbound", () => {
     ).toBe("uncertain");
   });
 
-  test("an unanswered send whose echo already arrived is confirmed", async () => {
+  test("a revoked token notifies the host without affecting send classification", async () => {
     const asked: string[] = [];
     const { transport } = harness({
-      respond: () => {
-        throw new Error("socket hang up");
-      },
+      respond: () => Response.json({ error: { code: 190 } }, { status: 401 }),
       ports: {
-        findEchoedMessageId: async (_target, intentId) => {
-          asked.push(intentId);
-          return "m_echoed";
+        onTokenInvalid: async (_target, accessToken) => {
+          asked.push(accessToken);
         },
       },
     });
-    expect(
-      await transport.send(intent({ messageType: "text", textContent: "hi" })),
-    ).toEqual({
-      outcome: "confirmed",
-      externalMessageId: "m_echoed",
-      externalIdentityScope: MESSENGER_MESSAGE_SCOPE,
+    expect(await transport.send(intent({ textContent: "hi" }))).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "messenger_token_invalid",
     });
-    expect(asked).toEqual([INTENT_ID]);
-    // A lookup that fails leaves the honest answer in place.
-    const broken = harness({
-      respond: () => {
-        throw new Error("socket hang up");
-      },
-      ports: {
-        findEchoedMessageId: async () => {
-          throw new Error("database down");
-        },
-      },
-    });
-    expect(
-      (
-        await broken.transport.send(
-          intent({ messageType: "text", textContent: "hi" }),
-        )
-      ).outcome,
-    ).toBe("uncertain");
+    expect(asked).toEqual([TOKEN]);
   });
 
   test("a file refused after its caption went out is not retried", async () => {
@@ -1230,7 +1234,7 @@ describe("Messenger outbound", () => {
         index === 0
           ? Response.json({ message_id: "m_caption" })
           : Response.json(
-              { error: { code: 613 } },
+              { error: { code: 613, error_subcode: 2534040 } },
               { status: 429, headers: { "retry-after": "5" } },
             ),
     });

@@ -10,14 +10,19 @@ import {
   MetaLocalFailureError,
   toMetaActionFailure,
 } from "../core/errors.js";
-import { type MetaGraphClient, MetaGraphError } from "../core/graph.js";
+import {
+  isMetaObjectId,
+  type MetaGraphClient,
+  MetaGraphError,
+  metaRetryAfterMs,
+} from "../core/graph.js";
 import { isRecord } from "../core/webhook.js";
 import {
   MESSENGER_ATTACHMENT_LIMIT_BYTES,
   type MessengerAttachmentType,
   type MessengerMessagingType,
-  type MessengerSendRequest,
   type MessengerSenderAction,
+  type MessengerSendRequest,
   sendMessengerAttachment,
   sendMessengerSenderAction,
   sendMessengerText,
@@ -69,15 +74,11 @@ export interface MessengerTransportPorts {
     companyId: string,
     attachment: Record<string, unknown> | undefined,
   ): Promise<MessengerOutboundFile>;
-  /**
-   * The `mid` of the echo Messenger delivered for a send of this intent, if
-   * one has arrived. Asked only when a send got no answer: the echo is then
-   * the proof that the message went out after all.
-   */
-  findEchoedMessageId?(
+  /** The host checks the token is still current before disabling the account. */
+  onTokenInvalid?(
     target: MessengerOutboundTarget,
-    intentId: string,
-  ): Promise<string | null | undefined>;
+    accessToken: string,
+  ): Promise<void>;
 }
 
 /** Messenger refuses a text longer than this (UTF-8 characters). */
@@ -98,13 +99,13 @@ export const MESSENGER_SEND_ERROR_CODES: Readonly<Record<number, string>> = {
 };
 
 /**
- * Subcodes that say more than their code does. 2018278 and 2018108: outside
- * the allowed window after all (clocks differ, or the Human Agent permission
- * is missing). 1545041 and 2018001: the person cannot be reached.
+ * https://developers.facebook.com/docs/messenger-platform/error-codes/
+ * Policy enforcement and recipient unavailability are not throughput errors.
  */
 const MESSENGER_SEND_ERROR_SUBCODES: Readonly<Record<number, string>> = {
   2018278: MESSENGER_WINDOW_CLOSED_CODE,
-  2018108: MESSENGER_WINDOW_CLOSED_CODE,
+  2018108: "messenger_recipient_unavailable",
+  1893063: "messenger_account_restricted",
   1545041: "messenger_recipient_unavailable",
   2018001: "messenger_recipient_unavailable",
   2018109: "messenger_media_rejected",
@@ -143,9 +144,14 @@ export class MessengerTransport implements MetaOutboundTransport {
     // after one, a blind retry could deliver it twice.
     let sendAttempted = false;
     let captionDelivered = false;
+    let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(intent);
-      if (!isMessengerPsid(context.recipient)) {
+      accessToken = context.accessToken;
+      if (
+        !isMessengerPsid(context.recipient) ||
+        !isMetaObjectId(context.pageId)
+      ) {
         throw new MetaLocalFailureError("messenger_conversation_invalid");
       }
       // Enforced here as well as where the message was composed: a scheduled
@@ -182,7 +188,9 @@ export class MessengerTransport implements MetaOutboundTransport {
           text,
         );
       } else {
-        const type = ATTACHMENT_TYPES[messageType];
+        const type = Object.hasOwn(ATTACHMENT_TYPES, messageType)
+          ? ATTACHMENT_TYPES[messageType]
+          : undefined;
         if (!type) {
           throw new MetaLocalFailureError("messenger_message_type_unsupported");
         }
@@ -237,6 +245,7 @@ export class MessengerTransport implements MetaOutboundTransport {
         externalIdentityScope: MESSENGER_MESSAGE_SCOPE,
       };
     } catch (error) {
+      await this.#reportInvalidToken(error, intent, accessToken);
       const failure = classifyMessengerFailure(error, sendAttempted);
       if (captionDelivered && failure.outcome === "transient_failure") {
         // Retrying would deliver the caption a second time. The message is
@@ -245,16 +254,6 @@ export class MessengerTransport implements MetaOutboundTransport {
           outcome: "permanent_failure",
           errorCode: "messenger_attachment_failed_after_caption",
         };
-      }
-      if (failure.outcome === "uncertain") {
-        const echoed = await this.#echoedMessageId(intent);
-        if (echoed) {
-          return {
-            outcome: "confirmed",
-            externalMessageId: echoed,
-            externalIdentityScope: MESSENGER_MESSAGE_SCOPE,
-          };
-        }
       }
       return failure;
     }
@@ -269,9 +268,14 @@ export class MessengerTransport implements MetaOutboundTransport {
         errorCode: "messenger_action_unsupported",
       };
     }
+    let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(action);
-      if (!isMessengerPsid(context.recipient)) {
+      accessToken = context.accessToken;
+      if (
+        !isMessengerPsid(context.recipient) ||
+        !isMetaObjectId(context.pageId)
+      ) {
         throw new MetaLocalFailureError("messenger_conversation_invalid");
       }
       // Sender actions are allowed only inside the standard window; the
@@ -294,6 +298,7 @@ export class MessengerTransport implements MetaOutboundTransport {
       );
       return { outcome: "confirmed" };
     } catch (error) {
+      await this.#reportInvalidToken(error, action, accessToken);
       return toMetaActionFailure(
         // Showing "typing" or "seen" twice changes nothing, so an unanswered
         // request is simply retried.
@@ -302,24 +307,15 @@ export class MessengerTransport implements MetaOutboundTransport {
     }
   }
 
-  /**
-   * Whether the echo of an unanswered send has already come back.
-   *
-   * There is no idempotency key to retry with, so without this an answer
-   * lost on the way back leaves a delivered message marked "unconfirmed".
-   * The echo usually lands within a second, well inside the time the
-   * request took to give up.
-   */
-  async #echoedMessageId(
-    intent: OutboundMessageIntent,
-  ): Promise<string | undefined> {
-    try {
-      return (
-        (await this.#ports.findEchoedMessageId?.(intent, intent.id)) ??
-        undefined
-      );
-    } catch {
-      return undefined;
+  async #reportInvalidToken(
+    error: unknown,
+    target: MessengerOutboundTarget,
+    accessToken: string | undefined,
+  ): Promise<void> {
+    if (accessToken && error instanceof MetaGraphError && error.tokenInvalid) {
+      await this.#ports
+        .onTokenInvalid?.(target, accessToken)
+        .catch(() => undefined);
     }
   }
 
@@ -341,8 +337,25 @@ function classifyMessengerFailure(error: unknown, sendAttempted: boolean) {
   if (
     error instanceof MetaGraphError &&
     error.kind === "http" &&
+    error.code === 613
+  ) {
+    // Only 2534040 explicitly means throttle and retry. Bare 613 and unknown
+    // subcodes are ambiguous; fail closed rather than resending indefinitely.
+    return error.subcode === 2534040
+      ? {
+          outcome: "transient_failure" as const,
+          errorCode: "messenger_rate_limited",
+          retryAfterMs: metaRetryAfterMs(error),
+        }
+      : {
+          outcome: "permanent_failure" as const,
+          errorCode: "messenger_sending_restricted",
+        };
+  }
+  if (
+    error instanceof MetaGraphError &&
+    error.kind === "http" &&
     error.subcode !== undefined &&
-    !error.rateLimited &&
     !error.tokenInvalid
   ) {
     const named = MESSENGER_SEND_ERROR_SUBCODES[error.subcode];
