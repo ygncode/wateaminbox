@@ -112,7 +112,11 @@ export function getErrorMessage(
   if (customErrorMessage) return customErrorMessage;
   const code =
     error && /^messenger_error_\d+$/.test(error) ? "messenger_error" : error;
-  const [key, fallback] = ERROR_MESSAGES[code || ""] ?? ERROR_MESSAGES.unknown;
+  const wording =
+    code && Object.hasOwn(ERROR_MESSAGES, code)
+      ? ERROR_MESSAGES[code]
+      : undefined;
+  const [key, fallback] = wording ?? ERROR_MESSAGES.unknown;
   return t(key, fallback);
 }
 
