@@ -7,6 +7,7 @@ import {
   purgeChannelAccount,
   getChannelAccountCapabilities,
   getChannelAccounts,
+  getChannelAccountTemplates,
   getChannelProviderAvailability,
   getMetaChannelSetup,
   pauseChannelAccount,
@@ -257,5 +258,25 @@ export function useChannelAccountCapabilities(
       ),
     enabled: Boolean(channelAccountId),
     staleTime: 30_000,
+    // A reply window closes with the clock, not with an event, so an answer
+    // about one conversation is checked again while its thread stays open.
+    refetchInterval: conversationId ? 60_000 : false,
+  });
+}
+
+/** The approved message templates of an account, fetched when asked for. */
+export function useChannelAccountTemplates(
+  channelAccountId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.channelAccounts.list({
+      view: "templates",
+      channelAccountId: channelAccountId ?? "",
+    }),
+    queryFn: () => getChannelAccountTemplates(channelAccountId!),
+    enabled: enabled && Boolean(channelAccountId),
+    staleTime: 60_000,
+    retry: false,
   });
 }

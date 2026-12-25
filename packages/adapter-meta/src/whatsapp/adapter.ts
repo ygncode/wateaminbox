@@ -8,10 +8,19 @@ import {
   MetaChannelAdapter,
   type MetaNormalizationContext,
 } from "../core/adapter.js";
-import type { MetaRoutedDelivery, MetaWebhookEntry } from "../core/webhook.js";
+import type {
+  MetaRoutedDelivery,
+  MetaSkipReporter,
+  MetaWebhookEntry,
+} from "../core/webhook.js";
 import { metaMessagingWindow } from "../core/window.js";
 import { normalizeWhatsAppDelivery, splitWhatsAppEntry } from "./normalize.js";
-import { WHATSAPP_CAPTION_LIMIT, WHATSAPP_TEXT_LIMIT } from "./transport.js";
+import {
+  WHATSAPP_CAPTION_LIMIT,
+  WHATSAPP_MEDIA_LIMIT_BYTES,
+  WHATSAPP_MEDIA_TYPES,
+  WHATSAPP_TEXT_LIMIT,
+} from "./transport.js";
 
 export interface WhatsAppCloudAdapterDependencies
   extends MetaAdapterDependencies {
@@ -28,6 +37,20 @@ export interface WhatsAppCloudAdapterDependencies
 }
 
 export const WHATSAPP_WINDOW_CLOSED_CODE = "whatsapp_window_closed";
+/** Bumped when what the adapter advertises changes. */
+export const WHATSAPP_CAPABILITIES_VERSION = "whatsapp-cloud:v2";
+
+/** Only what Meta documents for the type; see `WHATSAPP_MEDIA_TYPES`. */
+function media(type: string) {
+  return {
+    maxCount: 1,
+    maxBytes: WHATSAPP_MEDIA_LIMIT_BYTES[type],
+    acceptedContentTypes: [...(WHATSAPP_MEDIA_TYPES[type] ?? [])],
+  };
+}
+const ALL_MEDIA_TYPES = [
+  ...new Set(Object.values(WHATSAPP_MEDIA_TYPES).flat()),
+];
 
 export class WhatsAppCloudAdapter extends MetaChannelAdapter {
   readonly channel = "whatsapp" as const;
@@ -40,8 +63,11 @@ export class WhatsAppCloudAdapter extends MetaChannelAdapter {
     this.#resolveLastInboundAt = dependencies.resolveLastInboundAt;
   }
 
-  splitEntry(entry: MetaWebhookEntry): MetaRoutedDelivery[] {
-    return splitWhatsAppEntry(entry);
+  splitEntry(
+    entry: MetaWebhookEntry,
+    report?: MetaSkipReporter,
+  ): MetaRoutedDelivery[] {
+    return splitWhatsAppEntry(entry, report);
   }
 
   normalizeDelivery(
@@ -115,33 +141,33 @@ export function whatsAppCloudCapabilities(
         type: "image",
         enabled: true,
         caption: { enabled: true, maxLength: WHATSAPP_CAPTION_LIMIT },
-        attachment: { maxCount: 1, maxBytes: 5 * 1024 * 1024 },
+        attachment: media("image"),
         ...closed,
       },
       {
         type: "video",
         enabled: true,
         caption: { enabled: true, maxLength: WHATSAPP_CAPTION_LIMIT },
-        attachment: { maxCount: 1, maxBytes: 16 * 1024 * 1024 },
+        attachment: media("video"),
         ...closed,
       },
       {
         type: "audio",
         enabled: true,
-        attachment: { maxCount: 1, maxBytes: 16 * 1024 * 1024 },
+        attachment: media("audio"),
         ...closed,
       },
       {
         type: "document",
         enabled: true,
         caption: { enabled: true, maxLength: WHATSAPP_CAPTION_LIMIT },
-        attachment: { maxCount: 1, maxBytes: 100 * 1024 * 1024 },
+        attachment: media("document"),
         ...closed,
       },
       {
         type: "sticker",
         enabled: true,
-        attachment: { maxCount: 1, maxBytes: 500 * 1024 },
+        attachment: media("sticker"),
         ...closed,
       },
       { type: "template", enabled: true },
@@ -157,7 +183,11 @@ export function whatsAppCloudCapabilities(
       groupMentions: false,
       remoteHistory: false,
     },
-    attachment: { enabled: windowOpen, maxCount: 1 },
+    attachment: {
+      enabled: windowOpen,
+      maxCount: 1,
+      acceptedContentTypes: ALL_MEDIA_TYPES,
+    },
     // Blocking exists on the Cloud API but is not wired; the workspace's own
     // suppression is the only defence, and a customer blocking the business
     // is not reported.
@@ -172,6 +202,8 @@ export function whatsAppCloudCapabilities(
       messagingWindowHours: 24,
       messagingWindowOpen: windowOpen,
       contactLookup: ["phone"],
+      // Opening a conversation tells the customer their messages were read.
+      readReceiptAction: "mark_read",
       providerSideScheduling: false,
     },
     unavailableReasons: {
@@ -205,6 +237,6 @@ export function whatsAppCloudCapabilities(
         message: "Each Cloud API send targets one WhatsApp number",
       },
     },
-    version: "whatsapp-cloud:v1",
+    version: WHATSAPP_CAPABILITIES_VERSION,
   };
 }

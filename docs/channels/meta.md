@@ -45,6 +45,52 @@ Meta ──POST /api/channel-ingress/meta──▶ API
   connected account offline.
 - Events are idempotent. Meta redelivers; a message is stored once.
 
+### What the webhook answers
+
+Meta treats every answer other than `200` as a failure of the whole app, so
+the route answers `503` only for a fault that will pass:
+
+| Situation | Answer |
+| --- | --- |
+| Events stored (applied, or queued in the event inbox) | `200` |
+| Asset not connected here, paused, or its account is not connected | `200`, dropped |
+| Workspace deleted | `200`, dropped; its binding is released |
+| Workspace suspended | `200`, dropped; the binding is kept (see below) |
+| An item that cannot be read, or an event the database will never accept | `200`; the item is dropped, counted and logged, the rest of the delivery is kept |
+| Database unreachable, workspace flags unreadable, tenant indexes not ready | `503`, Meta redelivers |
+| The account is being connected at this moment (binding `pending` for under 2 minutes) | `503`, Meta redelivers |
+| Bad or missing signature | `401` |
+
+Every event of a delivery is written to the workspace's event inbox in one
+statement before anything is applied. The request then applies events for up
+to 4 seconds and answers; whatever is left is applied by the event retry
+queue, in delivery order, within seconds. A large batch therefore cannot keep
+Meta waiting, and a crash after the answer loses nothing.
+
+Nothing is skipped silently. Each request logs one line
+(`Meta webhook delivery had items that were not stored`) with a count per
+reason, for example `whatsapp:message:sender_missing` or
+`whatsapp:delivery:account_paused`. Each array of a delivery is read up to
+1000 items; anything beyond that is counted as `over_delivery_limit`.
+
+Text from a webhook is cleaned before it is stored: NUL characters are
+removed, an unpaired UTF-16 surrogate becomes U+FFFD, and a text that is cut
+to its length limit is never cut inside a character. PostgreSQL rejects the
+first two, and a rejected message would otherwise fail on every redelivery.
+
+**Suspended and deleted workspaces.** Deleting a workspace releases its
+Meta bindings, erases the stored access tokens and removes the webhook
+subscription when no other account uses it, so the same number or Page can
+be connected to another workspace. A suspended workspace keeps its accounts
+and bindings, but messages that arrive while it is suspended are
+acknowledged and **not stored**; they are not delivered again when the
+workspace is reactivated.
+
+**Rate limiting.** The callback URL is exempt from the API's global
+per-address limit, because every workspace's traffic arrives from the same
+few Meta addresses. Requests with a valid signature are never limited.
+Requests that fail verification are limited to 60 per minute per address.
+
 Accounts are connected with **credentials you paste** (IDs and an access
 token). Embedded Signup and Facebook Login are not implemented.
 
@@ -76,7 +122,15 @@ answers `404`.
 | `META_APP_SECRET` | The app secret. Verifies webhook signatures and is sent as `appsecret_proof` on Graph calls. |
 | `META_WEBHOOK_VERIFY_TOKEN` | The verify token you chose. |
 | `META_GRAPH_API_VERSION` | Optional pinned Graph API version (`v24.0` style). Empty uses the version this release was written against. |
-| `CHANNEL_INGRESS_PUBLIC_URL` | Optional. The public HTTPS origin Meta calls back on, when that is not `APP_URL`. |
+| `META_WEBHOOK_PUBLIC_URL` | Optional. The public HTTPS origin Meta calls back on, when that is not `CHANNEL_INGRESS_PUBLIC_URL` or `APP_URL`. Affects only Meta. |
+| `CHANNEL_INGRESS_PUBLIC_URL` | Optional. The public HTTPS origin every provider calls back on, when that is not `APP_URL`. Also used by Telegram: see the warning below. |
+
+> **Changing `CHANNEL_INGRESS_PUBLIC_URL` on a deployment with connected
+> Telegram bots moves their webhooks too.** Each bot's webhook is registered
+> under that origin. After a change, the Telegram webhook watch reports every
+> connected bot as taken over until it is reconnected. To give Meta a
+> different origin, set `META_WEBHOOK_PUBLIC_URL` and leave
+> `CHANNEL_INGRESS_PUBLIC_URL` as it is.
 
 The first three must be set together. A partial or malformed configuration
 stops the API at startup with a message naming the variable, rather than
@@ -100,9 +154,9 @@ META_WEBHOOK_VERIFY_TOKEN_FILE=/absolute/path/to/secrets/meta_webhook_verify_tok
 ```
 
 **Local development**: set `META_APP_ID`, `META_APP_SECRET` and
-`META_WEBHOOK_VERIFY_TOKEN` in `.env`, and point
-`CHANNEL_INGRESS_PUBLIC_URL` at an HTTPS tunnel to the API. Meta will not
-call `localhost`.
+`META_WEBHOOK_VERIFY_TOKEN` in `.env`, and point `META_WEBHOOK_PUBLIC_URL`
+(or `CHANNEL_INGRESS_PUBLIC_URL`, if Telegram should use the tunnel as well)
+at an HTTPS tunnel to the API. Meta will not call `localhost`.
 
 ## 3. Point Meta's webhooks at the server
 
@@ -152,7 +206,7 @@ workspace that may not use it sees the tile disabled with the reason.
   with full control, and generate a token for **your app** with the
   permissions `whatsapp_business_messaging` and
   `whatsapp_business_management`. The temporary token on the API Setup page
-  works for a first test but expires within a day.
+  expires within a day and is refused at connect.
 - The **WhatsApp Business Account ID** and the **Phone number ID**, both
   shown on the app's WhatsApp → API Setup page. The phone number ID is not
   the phone number.
@@ -165,11 +219,14 @@ Choose **WhatsApp Business**, paste the two IDs and the token. The server:
 
 1. asks Meta which app the token belongs to and refuses one issued for a
    different app (it could send but would never receive);
-2. reads the number through the business account, which proves the pair
+2. refuses a token that Meta reports as lacking `whatsapp_business_messaging`
+   or `whatsapp_business_management` (`WHATSAPP_PERMISSION_MISSING`), or as
+   expiring within 24 hours (`WHATSAPP_TOKEN_SHORT_LIVED`);
+3. reads the number through the business account, which proves the pair
    belongs together;
-3. refuses a number that is already connected to another workspace, or
+4. refuses a number that is already connected to another workspace, or
    already linked to this workspace as WhatsApp Web;
-4. stores the token encrypted, creates the account under the workspace's
+5. stores the token encrypted, creates the account under the workspace's
    connection-slot limit, and subscribes the app to the business account
    (`POST /{waba-id}/subscribed_apps`).
 
@@ -181,17 +238,184 @@ receives nothing; fix the token's permissions and choose **Reconnect**.
 erases the token and frees the number. The app's subscription to the business
 account is removed only when the last number of that account is gone.
 
+Connect, resume, pause and removal are safe to run at the same time. If an
+account is paused or removed while a connect or resume is still waiting for
+Meta, the pause or removal wins and the connect or resume answers `409` with
+`code: "META_ACCOUNT_STATE_CHANGED"`.
+
+**Replacing an access token.** When Meta stops accepting an account's token
+(Graph error 190), the account moves to an error state and the connections
+page shows **Replace token**. Paste the same IDs with a new token: the
+existing account is updated in place and keeps its conversations. Do not
+archive the account to replace a token; that creates a new account and
+leaves the old conversations on the archived one. While the token is
+invalid the account cannot send, but incoming messages are still stored.
+
+### What works
+
+| Direction | Supported |
+| --- | --- |
+| Inbound | Text, image, video, audio and voice notes, documents, stickers, locations, shared contacts, replies to interactive buttons and lists, template button replies, reactions (added and removed), replies (the quoted message is linked). Anything else, including what WhatsApp itself reports as unsupported, arrives as a readable placeholder instead of being dropped. |
+| Delivery | `sent`, `delivered`, `read` and `failed` statuses update the message. A failure keeps WhatsApp's error code and explanation, and the sender sees the reason. |
+| Outbound | Text, image, video, audio, documents and stickers (uploaded to WhatsApp, then sent by media ID), replies, reactions, read receipts, and approved templates. |
+| Not supported | Editing or deleting a sent message (the Cloud API has neither), typing indicators, groups, blocking from the inbox, interactive messages and catalogs as outbound types, and templates with a media or location header or with copy-code, catalog, flow or one-time-password buttons. |
+
+Only the file types Meta documents for the Cloud API can be sent:
+
+| Sent as | Content types | Limit |
+| --- | --- | --- |
+| Image | `image/jpeg`, `image/png` | 5 MB |
+| Video | `video/mp4`, `video/3gpp` | 16 MB |
+| Audio | `audio/aac`, `audio/amr`, `audio/mpeg`, `audio/mp4`, `audio/ogg` | 16 MB |
+| Sticker | `image/webp` | 500 KB |
+| Document | `text/plain`, PDF, Word (`.doc`, `.docx`), Excel (`.xls`, `.xlsx`), PowerPoint (`.ppt`, `.pptx`) | 100 MB |
+
+A file of any other type, such as a GIF, a ZIP archive, a CSV file or a WebM
+voice note recorded in a browser, is refused when it is sent, with HTTP
+`400` and `code: "ATTACHMENT_TYPE_UNSUPPORTED"`, before anything is stored.
+A file that is too large is refused with `ATTACHMENT_TOO_LARGE`. A document
+type attached as an image (a PDF, for example) is sent as a document. The
+accepted types are also reported per message type in
+`GET /api/channel-accounts/:id/capabilities` (`attachment.acceptedContentTypes`).
+WebP is accepted only as a sticker: Meta accepts a static WebP as an image
+and rejects an animated one, and the two cannot be told apart without
+decoding the file.
+
+Inbound media is downloaded after the message arrives: the media ID is
+resolved to a short-lived URL with the account's token, and that URL is then
+fetched with the same token. A media ID that has expired is recorded as a
+failed attachment rather than retried for ever.
+
+Opening a conversation in the inbox sends WhatsApp a read receipt for the
+newest message, which marks it and everything before it as read on the
+customer's phone.
+
+### The 24-hour customer-service window
+
+WhatsApp lets a business send a free-form message only within 24 hours of the
+customer's last message. Outside that window it accepts only a template that
+Meta approved in advance.
+
+- The window is measured from the customer's most recent inbound message in
+  the conversation.
+- It is enforced on the server, twice. Every way to send (the conversation
+  route, the older `POST /api/messages` route, **Retry** on a failed
+  message, and the MCP `send_message` tool) refuses a free-form message with
+  `code: "MESSAGING_WINDOW_CLOSED"` (HTTP `409`) before anything is stored.
+  The answer also carries `templatesAvailable`, which is `true` for
+  WhatsApp. The adapter checks again at dispatch, so a scheduled message or
+  one queued just before the window closed fails with
+  `whatsapp_window_closed` instead of reaching Meta.
+- A notice from WhatsApp itself, such as "this customer changed their
+  number", is stored as a system message. It does not open the window, does
+  not count as unread and does not open a case.
+- In the inbox the composer is replaced by a notice with a **Send a
+  template** button. The window reopens as soon as the customer writes.
+- `GET /api/channel-accounts/:id/capabilities?conversationId=<id>` reports
+  the state for one conversation (`constraints.messagingWindowOpen`, and
+  `templateRequired` on the text type).
+
+### Template messages
+
+Templates are created and approved in WhatsApp Manager, not here.
+
+- `GET /api/channel-accounts/:id/templates` lists the account's **approved**
+  templates with their text, variables and buttons. The list is read from
+  Meta and cached for one minute per account. Templates this version cannot
+  send are listed with `sendable: false` and a reason. The list holds up to
+  500 templates. A template beyond that is not listed, but it can still be
+  sent: the send route asks Meta for it by name.
+- To send one, post to the usual send route with `messageType: "template"`:
+
+  ```json
+  {
+    "messageType": "template",
+    "template": {
+      "name": "order_update",
+      "language": "en_US",
+      "header": { "1": "#1042" },
+      "body": { "1": "Ada", "2": "Friday" },
+      "buttons": { "1": "abc123" }
+    }
+  }
+  ```
+
+  `header` and `body` map each variable (`{{1}}`, or a named parameter) to
+  its value; `buttons` maps a URL button's index to the dynamic end of its
+  link. Only the groups the template uses are needed. Numbered values are
+  sent to Meta in numeric order, whatever order the template text uses them
+  in, so a translated template such as `Bestellung {{2}} für {{1}}` receives
+  the right value in each place.
+- The request names a template and fills it in; it cannot supply the text.
+  The server looks the template up on Meta's side, checks that every variable
+  has a value WhatsApp will accept (not empty, no line breaks or tabs), and
+  stores the resulting text as the message, so the thread shows what the
+  customer actually received.
+- A template can also start a conversation with a number that has never
+  written: **Add contact** on a WhatsApp Business account opens the
+  conversation by phone number, and the first message must be a template.
+  The Cloud API cannot check beforehand whether a number is on WhatsApp; if
+  it is not, the template fails with a delivery error that says so.
+- WhatsApp's own ID for a customer can differ from the number that was
+  typed (Brazilian numbers with or without the ninth digit, Mexican `521`
+  and Argentinian `549` prefixes). The ID that Meta returns for a send is
+  recorded as another identifier of the same customer, so the reply arrives
+  in the conversation the template was sent from.
+- A message that WhatsApp accepted and later reported as failed can be sent
+  again with **Retry**. The same message is queued again; no second message
+  is added to the conversation.
+
+### Customers without a phone number (usernames and BSUIDs)
+
+WhatsApp users can adopt a username. Meta then stops including the phone
+number in webhooks for a customer who has had no contact with the business
+number in the last 30 days, and identifies them by a **business-scoped user
+ID** (BSUID, for example `US.13491208655302741918`) instead. Meta has sent
+BSUIDs in webhooks since April 2026.
+
+- A message that carries only a BSUID (`from_user_id`, no `from`) is stored
+  like any other. The customer is shown by their profile name and
+  `@username`.
+- A customer is one endpoint. It is keyed by the first identifier the
+  account saw: the phone number when Meta shared it, otherwise the BSUID.
+  Every other identifier of the same customer (the BSUID of a customer known
+  by number, the number of a customer known by BSUID, a new number after a
+  number change) is recorded as an alias of that endpoint. Later webhooks
+  that carry only one of the identifiers arrive in the same conversation.
+- Identifiers are learned from messages (`from` with `from_user_id`), from
+  the status webhooks of sent messages (`recipient_id` with
+  `recipient_user_id`), from send answers, and from WhatsApp's
+  `user_changed_number` and `user_changed_user_id` system messages.
+- Replies are addressed to the phone number when it is known (`to`), and
+  otherwise to the BSUID (`recipient`). Meta does not accept a BSUID for
+  one-tap, zero-tap and copy-code authentication templates; such a send
+  fails with `whatsapp_recipient_needs_phone_number` (Meta error 131062).
+- If a customer wrote once with only a BSUID and once with only a phone
+  number before any webhook carried both, the account holds two
+  conversations for them. When a later webhook shows they are the same
+  person, both endpoints receive the phone number, and the contact profile
+  suggests merging the two customers. The conversations are not merged
+  automatically.
+- Parent BSUIDs (`US.ENT.…`, for businesses with several portfolios) are
+  stored on the endpoint but are not used to identify or address a customer.
+
+Template sends are subject to Meta's own messaging limits, quality rating
+and per-conversation pricing, none of which this application tracks.
+
 ### Two ways to connect WhatsApp
 
 `whatsapp` is one channel with two providers. They are different products and
 are kept apart:
 
-- The same number cannot be connected both ways in one workspace. A Cloud API
-  connect is refused while the number is linked as WhatsApp Web, with a
-  message saying which connection to remove first.
+- The same number cannot be connected both ways in one workspace, in either
+  order. A Cloud API connect is refused while the number is linked as
+  WhatsApp Web, and a QR pairing is refused for a number that is connected as
+  WhatsApp Business; each says which connection to remove first. (Meta
+  itself only allows a number on one of the two at a time, except through
+  its coexistence onboarding, which is not implemented here.)
 - Identities are scoped per account, as everywhere in the spine. A customer
   of a Business Platform number is the endpoint
-  `(whatsapp, meta_cloud, account, "whatsapp-cloud-user", <wa_id>)`; a
+  `(whatsapp, meta_cloud, account, "whatsapp-cloud-user", <wa_id or BSUID>)`; a
   customer of a linked phone is keyed by their JID under that connection.
   Nothing merges them automatically: the spine auto-links only on an exact,
   previously verified endpoint identity, and treats a matching phone number
@@ -372,22 +596,53 @@ instagram-section-slot
 ## Operations
 
 - **Token expired or revoked**: sends fail with `whatsapp_token_invalid` (or
-  the channel's equivalent). Archive & unlink the account and connect it
-  again with a new token.
+  the channel's equivalent). For WhatsApp the account then shows an error
+  with **Replace token**. Connect the same asset again with a new token; the
+  existing account is updated and keeps its conversations. Do not archive
+  the account first.
 - **Rotating the app secret**: Meta signs with the new secret immediately.
   Update `META_APP_SECRET` and restart the API; deliveries in between fail
   verification with `401` and Meta retries them.
 - **Rate limits**: Graph rate-limit answers are retried with the delay Meta
-  asks for. Other failures are not retried blindly: Meta's send APIs have no
-  idempotency key, so a send that got no answer is marked "unconfirmed"
-  instead of being sent twice.
+  asks for, for at most 24 hours from when the message was queued (or last
+  retried by a person). After that the message is marked failed with the
+  rate-limit reason. This limit applies to every channel provider's
+  transient failures, not only to Meta. WhatsApp error 131048 ("spam rate
+  limit") is a restriction on the business number, not a throughput limit:
+  it is not retried, and the message fails with
+  `whatsapp_spam_rate_limited`. Other failures are not retried blindly:
+  Meta's send APIs have no idempotency key, so a send that got no answer is
+  marked "unconfirmed" instead of being sent twice.
+- **Slow sends**: a media upload to Meta is given 45 seconds. The outbound
+  dispatcher sends for up to 4 channel accounts at once, one message at a
+  time per account and in order, and extends the lease of a send that is
+  still running. A slow upload therefore delays later messages of the same
+  account only.
+- **Statuses for unknown messages**: a status or reaction that names a
+  message this workspace does not hold (sent by another tool on the same
+  number, or before the account was connected) is retried for at most one
+  hour or 12 attempts and then quarantined in the event inbox with
+  `message_dependency_expired`. This limit applies to every channel
+  provider.
 - **Media**: inbound files are fetched after the message arrives, through the
   attachment queue, with the account's token, only over HTTPS and only from
   Meta's own hosts (`*.fbcdn.net`, `*.fbsbx.com`, `*.cdninstagram.com`,
   `*.facebook.com`, `*.instagram.com`, `*.whatsapp.net`, `*.whatsapp.com`).
   The API container needs outbound HTTPS to those and to
   `graph.facebook.com`.
-- **Logs** never contain an access token, the app secret or the verify token.
+- **Logs**: the application never logs an access token or the app secret.
+  Meta sends the verify token in the query string of the webhook handshake
+  (`hub.verify_token`); the API request log and the bundled HAProxy log
+  replace the query string of `/api/channel-ingress/meta` with a
+  placeholder. A proxy or CDN of your own in front of the deployment logs
+  that URL according to its own configuration. The verify token only
+  protects the handshake; deliveries are authenticated by the app secret.
+- **Outbound proxies**: at connect, the server asks Meta's `debug_token`
+  endpoint about the pasted access token, and that endpoint takes the token
+  as a query parameter. Every other Graph call sends the token only in the
+  `Authorization` header. If outbound HTTPS from the API passes through a
+  TLS-inspecting proxy that logs URLs, that proxy records the token at
+  connect time.
 
 ## Adding another Meta channel (for contributors)
 

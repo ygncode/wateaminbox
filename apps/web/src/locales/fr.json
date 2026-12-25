@@ -208,7 +208,23 @@
       "deliveryTimeout": "Délai d’envoi du message dépassé",
       "networkError": "Une erreur réseau s’est produite",
       "rateLimit": "Trop de messages. Veuillez réessayer plus tard",
-      "unknown": "Échec de l’envoi du message"
+      "unknown": "Échec de l’envoi du message",
+      "windowClosed": "La fenêtre de réponse de 24 heures est fermée. Envoyez un modèle",
+      "recipientUnreachable": "Ce numéro est injoignable sur WhatsApp",
+      "recipientOptedOut": "Ce client a refusé les messages marketing",
+      "marketingLimit": "WhatsApp limite pour l'instant les messages marketing vers ce client",
+      "tokenInvalid": "Le jeton d'accès du compte n'est plus valide. Reconnectez le compte",
+      "mediaRejected": "WhatsApp n'a pas accepté ce fichier",
+      "mediaTooLarge": "Ce fichier est trop volumineux pour WhatsApp",
+      "paymentIssue": "Le compte WhatsApp Business a un problème de facturation",
+      "templateUnavailable": "Ce modèle est suspendu ou désactivé par WhatsApp",
+      "templateParameters": "Les valeurs ne correspondent pas aux variables de ce modèle",
+      "windowClosedNoTemplate": "La fenêtre de réponse de cette conversation est fermée. Vous pourrez écrire à nouveau dès que le client vous enverra un message",
+      "businessNumberNotRegistered": "Votre numéro WhatsApp Business n'est pas entièrement enregistré. Terminez sa configuration dans WhatsApp Manager",
+      "accountRestricted": "WhatsApp a temporairement restreint les envois depuis ce numéro. Vérifiez sa qualité dans WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Ce type de message nécessite le numéro de téléphone du client, que WhatsApp n'a pas communiqué",
+      "mediaTypeUnsupported": "Ce canal ne peut pas envoyer ce type de fichier. Convertissez-le en PDF, JPEG, PNG ou MP4",
+      "attachmentTooLarge": "Ce fichier est trop volumineux pour ce canal"
     },
     "addCaption": "Ajouter une légende…",
     "allCaughtUp": "Tout est à jour !",
@@ -572,7 +588,38 @@
     "awaitingAcceptance": "{{name}} n’a pas encore accepté. Vous pourrez lui écrire une fois que ce sera fait.",
     "waitingForOlder": "Chargement des messages précédents…",
     "messagingWindowClosed": "La fenêtre de réponse de cette conversation est fermée. {{channel}} n'autorise une réponse que pendant une durée limitée après le dernier message du client. Vous pourrez écrire à nouveau dès qu'il vous enverra un message.",
-    "messagingWindowChannel": "Ce canal"
+    "messagingWindowChannel": "Ce canal",
+    "messagingWindowClosedTemplate": "La fenêtre de réponse de 24 heures de cette conversation est fermée. Tant que le client n'a pas réécrit, {{channel}} n'accepte qu'un modèle approuvé.",
+    "templates": {
+      "open": "Envoyer un modèle",
+      "title": "Envoyer un modèle",
+      "hint": "Les modèles sont approuvés à l'avance par WhatsApp. C'est le seul message que vous pouvez envoyer une fois la fenêtre de réponse de 24 heures fermée.",
+      "search": "Rechercher des modèles",
+      "loading": "Chargement des modèles",
+      "loadFailed": "Impossible de charger les modèles de ce compte",
+      "retry": "Réessayer",
+      "emptyTitle": "Aucun modèle approuvé",
+      "emptyBody": "Créez un modèle dans le Gestionnaire WhatsApp. Il apparaîtra ici dès que WhatsApp l'aura approuvé.",
+      "noMatch": "Aucun modèle ne correspond à « {{query}} ».",
+      "unsupported": "Utilise un en-tête multimédia ou un type de bouton qui ne peut pas encore être envoyé d'ici.",
+      "fillTitle": "Compléter le modèle",
+      "fillHint": "Le texte est fixe. Renseignez les valeurs mises en évidence, puis vérifiez l'aperçu avant d'envoyer.",
+      "preview": "Aperçu",
+      "noVariables": "Ce modèle n'a rien à compléter.",
+      "headerField": "Valeur d'en-tête {{name}}",
+      "bodyField": "Valeur {{name}}",
+      "buttonField": "Fin du lien de « {{button}} »",
+      "problems": {
+        "empty": "Cette valeur est obligatoire.",
+        "lineBreak": "Les sauts de ligne, les tabulations et les longues suites d'espaces ne sont pas autorisés.",
+        "space": "La fin d'un lien ne peut pas contenir d'espaces.",
+        "tooLong": "Cette valeur est trop longue."
+      },
+      "back": "Retour",
+      "send": "Envoyer le modèle",
+      "sending": "Envoi",
+      "sendFailed": "Impossible d'envoyer le modèle"
+    }
   },
   "settings": {
     "title": "Paramètres",
@@ -1905,7 +1952,9 @@
         "humanAgent": "Répondre pendant 7 jours maximum (Human Agent)",
         "humanAgentHint": "Envoie les réponses entre 24 heures et 7 jours après le dernier message du client avec la balise HUMAN_AGENT. À activer uniquement si Meta a approuvé l'autorisation Human Agent pour votre application ; sinon ces réponses échouent.",
         "helpLink": "Ouvrir le guide de Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Envoi interrompu : Meta n'accepte plus le jeton d'accès de ce compte. Remplacez-le pour envoyer à nouveau. Les messages entrants et toutes les conversations sont conservés.",
+      "replaceToken": "Remplacer le jeton"
     }
   },
   "sla": {

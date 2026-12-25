@@ -41,6 +41,21 @@ describe("production API horizontal-scaling contract", () => {
     expect(caddy).toContain("trusted_proxies_strict");
   });
 
+  test("the router's log never carries the Meta webhook verify token", () => {
+    // `option httplog` prints the request line with its query string, and
+    // Meta's handshake puts the verify token there.
+    expect(haproxy).not.toContain("option httplog");
+    expect(haproxy).toContain(
+      "acl meta_webhook path /api/channel-ingress/meta",
+    );
+    expect(haproxy).toContain(
+      "http-request set-var(txn.log_uri) path,concat(?redacted) if meta_webhook { query -m found }",
+    );
+    expect(haproxy).toContain("%[var(txn.log_uri)]");
+    // The raw request line (`%r`) would bring the query back.
+    expect(haproxy).not.toMatch(/log-format.*%(\{[^}]*\})?r\b/);
+  });
+
   test("keeps only the health namespace outside the PostgreSQL limiter", () => {
     expect(appSource).toContain('path === "/api/health"');
     expect(appSource).toContain('path.startsWith("/api/health/")');

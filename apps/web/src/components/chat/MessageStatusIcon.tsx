@@ -101,8 +101,116 @@ const ERROR_MESSAGES: Record<string, [key: string, fallback: string]> = {
     "chat.sendErrors.rateLimit",
     "Too many messages. Please try again later",
   ],
+  // Channel-neutral sends report the adapter's own code. The ones an
+  // operator can act on get wording; the rest fall back to "unknown".
+  whatsapp_window_closed: [
+    "chat.sendErrors.windowClosed",
+    "The 24-hour reply window has closed. Send a template instead",
+  ],
+  whatsapp_recipient_unreachable: [
+    "chat.sendErrors.recipientUnreachable",
+    "This number cannot be reached on WhatsApp",
+  ],
+  // About the business's own number, not the customer's.
+  whatsapp_phone_not_registered: [
+    "chat.sendErrors.businessNumberNotRegistered",
+    "Your WhatsApp Business number is not fully registered. Finish its setup in WhatsApp Manager",
+  ],
+  whatsapp_spam_rate_limited: [
+    "chat.sendErrors.accountRestricted",
+    "WhatsApp has restricted this number from sending for now. Check its quality in WhatsApp Manager",
+  ],
+  whatsapp_account_locked: [
+    "chat.sendErrors.accountRestricted",
+    "WhatsApp has restricted this number from sending for now. Check its quality in WhatsApp Manager",
+  ],
+  whatsapp_recipient_needs_phone_number: [
+    "chat.sendErrors.recipientNeedsPhoneNumber",
+    "This message type needs the customer's phone number, which WhatsApp has not shared",
+  ],
+  whatsapp_media_type_unsupported: [
+    "chat.sendErrors.mediaTypeUnsupported",
+    "This channel cannot send this type of file. Convert it to PDF, JPEG, PNG or MP4",
+  ],
+  whatsapp_recipient_opted_out: [
+    "chat.sendErrors.recipientOptedOut",
+    "This customer has opted out of marketing messages",
+  ],
+  whatsapp_marketing_limit_reached: [
+    "chat.sendErrors.marketingLimit",
+    "WhatsApp is limiting marketing messages to this customer for now",
+  ],
+  whatsapp_token_invalid: [
+    "chat.sendErrors.tokenInvalid",
+    "The account's access token is no longer valid. Reconnect the account",
+  ],
+  whatsapp_rate_limited: [
+    "chat.sendErrors.rateLimit",
+    "Too many messages. Please try again later",
+  ],
+  whatsapp_media_rejected: [
+    "chat.sendErrors.mediaRejected",
+    "WhatsApp did not accept this file",
+  ],
+  whatsapp_media_too_large: [
+    "chat.sendErrors.mediaTooLarge",
+    "This file is too large for WhatsApp",
+  ],
+  whatsapp_payment_issue: [
+    "chat.sendErrors.paymentIssue",
+    "The WhatsApp Business account has a billing problem",
+  ],
+  whatsapp_template_paused: [
+    "chat.sendErrors.templateUnavailable",
+    "This template is paused or disabled by WhatsApp",
+  ],
+  whatsapp_template_disabled: [
+    "chat.sendErrors.templateUnavailable",
+    "This template is paused or disabled by WhatsApp",
+  ],
+  whatsapp_template_missing: [
+    "chat.sendErrors.templateUnavailable",
+    "This template is paused or disabled by WhatsApp",
+  ],
+  whatsapp_template_parameter_mismatch: [
+    "chat.sendErrors.templateParameters",
+    "The values did not match this template's variables",
+  ],
   unknown: ["chat.sendErrors.unknown", "Failed to send message"],
 };
+
+/**
+ * What to tell someone whose send the server refused before storing it.
+ *
+ * The server's sentence is English; the refusals a person meets while
+ * writing (a closed reply window, a file the channel cannot carry) have a
+ * code, and the code is what gets translated. Anything else falls back to
+ * the server's own message.
+ */
+export function getSendRefusalMessage(
+  t: TFunction,
+  error: unknown,
+  options: { templates?: boolean } = {},
+): string {
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "";
+  if (code === "MESSAGING_WINDOW_CLOSED") {
+    return options.templates
+      ? t("chat.sendErrors.windowClosed")
+      : t("chat.sendErrors.windowClosedNoTemplate");
+  }
+  if (code === "ATTACHMENT_TYPE_UNSUPPORTED") {
+    return t("chat.sendErrors.mediaTypeUnsupported");
+  }
+  if (code === "ATTACHMENT_TOO_LARGE") {
+    return t("chat.sendErrors.attachmentTooLarge");
+  }
+  return error instanceof Error && error.message
+    ? error.message
+    : t("chat.sendErrors.unknown");
+}
 
 export function getErrorMessage(
   t: TFunction,

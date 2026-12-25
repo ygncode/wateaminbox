@@ -24,11 +24,16 @@ const MAX_RETRY_AFTER_MS = 60 * 60_000;
 /**
  * Graph error codes that mean "slow down", not "this request is wrong".
  * 4/17/32/613: app, user, page and custom rate limits. 80007: WhatsApp
- * Business Account rate limit. 130429/131048/131056: Cloud API throughput,
- * spam and pair rate limits.
+ * Business Account rate limit. 130429/131056: Cloud API throughput and pair
+ * rate limits.
+ *
+ * 131048 is deliberately absent. Meta calls it a spam rate limit, but it is
+ * a restriction placed on a number whose messages were blocked or flagged,
+ * and it lifts in days, not seconds: retrying it every minute only adds to
+ * the count against the account.
  */
 const RATE_LIMIT_CODES: ReadonlySet<number> = new Set([
-  4, 17, 32, 613, 80007, 130429, 131048, 131056,
+  4, 17, 32, 613, 80007, 130429, 131056,
 ]);
 
 export function isMetaGraphVersion(value: string): boolean {
@@ -142,9 +147,11 @@ export interface MetaGraphClientOptions {
 /**
  * A minimal Graph API client.
  *
- * The access token travels only in the `Authorization` header, never in a
- * URL, so it cannot end up in a proxy or access log. Errors carry Meta's
- * codes and wording but nothing we sent.
+ * The access token of a request travels only in the `Authorization` header,
+ * never in its URL. Errors carry Meta's codes and wording but nothing we
+ * sent. One call is the exception, because Meta's API leaves no choice:
+ * `debug_token` (see `token.ts`) takes the token being inspected as a query
+ * parameter.
  */
 export class MetaGraphClient {
   readonly version: string;

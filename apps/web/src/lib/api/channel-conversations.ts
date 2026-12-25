@@ -235,6 +235,17 @@ export function sendChannelMessage(
     messageType?: string;
     mediaUrl?: string;
     replyToMessageId?: string;
+    /**
+     * With `messageType: "template"`: the template to send and the values
+     * for its variables. The text itself is the provider's.
+     */
+    template?: {
+      name: string;
+      language: string;
+      header?: Record<string, string>;
+      body?: Record<string, string>;
+      buttons?: Record<string, string>;
+    };
   },
 ): Promise<{ messageId: string; intentStatus: string }> {
   return fetchApi(

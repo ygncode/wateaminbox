@@ -2,7 +2,7 @@
 
 An open-source, multi-user omnichannel team inbox for managing customer conversations, assignments, contacts, and team workflows from one web application.
 
-WATeamInbox supports **WhatsApp linked devices** and **Telegram Bot accounts** today. Its channel-neutral messaging spine is designed for additional providers without forcing every channel into WhatsApp-specific identities, capabilities, or delivery semantics.
+WATeamInbox supports **WhatsApp linked devices**, the official **WhatsApp Business Platform (Cloud API)**, and **Telegram Bot accounts** today. Its channel-neutral messaging spine is designed for additional providers without forcing every channel into WhatsApp-specific identities, capabilities, or delivery semantics.
 
 It also ships a built-in **MCP server**, so AI agents you authorize — such as ChatGPT, Claude, Gemini, or Cursor — can work the same inbox through scoped API tokens, bounded by the live roles, permissions, and audit trail that apply to every other actor.
 
@@ -25,7 +25,7 @@ WATeamInbox is an independent project and is not affiliated with, endorsed by, o
 | Telegram | Bot API (`telegram_bot`) | Available when configured | BotFather token, verified webhooks, and HTTPS Bot API calls |
 | WhatsApp | Business Platform / Cloud API (`meta_cloud`) | Available when configured | Your own Meta app; phone number ID and system-user token, signed webhooks ([setup](docs/channels/meta.md)) |
 | Email | Gmail, Microsoft Graph, IMAP/SMTP | Planned | Provider-specific OAuth or mailbox credentials |
-| Messenger | Meta | Planned | Meta OAuth and webhooks |
+| Messenger | Meta (`meta_cloud`) | Available when configured | Your own Meta app; Page ID and Page access token, signed webhooks ([setup](docs/channels/meta.md)) |
 | Instagram | Meta | Planned | Meta OAuth and webhooks |
 
 “Planned” describes architectural direction, not a release date or compatibility promise. Available channels can expose different capabilities because the inbox follows each provider's actual contract rather than pretending every network behaves the same way.
@@ -62,7 +62,7 @@ flowchart TB
     worker["WhatsApp linked-device worker<br/>(whatsmeow)"]
     whatsapp["WhatsApp linked device"]
 
-    planned["Planned adapters<br/>WhatsApp Cloud · Email<br/>Messenger · Instagram"]
+    planned["Planned adapters<br/>Email · Instagram"]
 
     web <-->|authenticated REST| api
     web <-->|WebSocket| centrifugo
@@ -96,7 +96,7 @@ Telegram runs through the Bun API as a webhook/HTTPS adapter. Linked-device What
 | `apps/web` | React 19, Vite, Tailwind CSS, TanStack Query |
 | `apps/api` | Hono API, channel ingress, normalized messaging services, and provider dispatch running on Bun |
 | `packages/adapter-telegram` | Telegram Bot normalization, capability contract, and outbound transport |
-| `packages/adapter-meta` | Meta channel adapters (WhatsApp Business Platform): webhook signature verification, Graph API client, normalization, and outbound transport |
+| `packages/adapter-meta` | Meta channel adapters (WhatsApp Business Platform, Messenger): webhook signature verification, Graph API client, normalization, and outbound transport |
 | `packages/database` | Kysely database client and migrations |
 | `packages/shared` | Shared types, including versioned channel and provider contracts |
 | `packages/ui` | Shared React components |
@@ -111,7 +111,7 @@ Telegram runs through the Bun API as a webhook/HTTPS adapter. Linked-device What
 - Channel capabilities are provider-specific. Telegram bots, linked-device WhatsApp accounts, and future providers do not have identical rules for initiation, groups, receipts, typing, reactions, media, editing, or deletion.
 - WhatsApp history depends on what the primary device and protocol make available. Protocol changes can interrupt pairing, sync, or delivery.
 - Durable messaging is at-least-once. A crash after a provider accepts a send but before the result is recorded can leave delivery outcome uncertain and require operator reconciliation.
-- WhatsApp Cloud API, email, Messenger, and Instagram are roadmap items, not available integrations in this repository today.
+- Email and Instagram are roadmap items, not available integrations in this repository today. The WhatsApp Business Platform (Cloud API) and Messenger are available once an operator configures a Meta app; see [docs/channels/meta.md](docs/channels/meta.md) for what each supports and does not.
 - Scheduled and bulk sends are paced and capped, but those controls do not establish recipient consent or guarantee account safety. Media uploads are capped at 50 MiB.
 - Operators remain responsible for backups, restores, monitoring, retention, privacy/compliance, abuse prevention, provider terms, dependency updates, and incident response.
 

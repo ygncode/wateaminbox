@@ -208,7 +208,23 @@
       "deliveryTimeout": "Waktu pengiriman pesan habis",
       "networkError": "Terjadi kesalahan jaringan",
       "rateLimit": "Terlalu banyak pesan. Silakan coba lagi nanti",
-      "unknown": "Gagal mengirim pesan"
+      "unknown": "Gagal mengirim pesan",
+      "windowClosed": "Jendela balasan 24 jam telah ditutup. Kirim templat sebagai gantinya",
+      "recipientUnreachable": "Nomor ini tidak dapat dihubungi di WhatsApp",
+      "recipientOptedOut": "Pelanggan ini memilih untuk tidak menerima pesan pemasaran",
+      "marketingLimit": "WhatsApp sedang membatasi pesan pemasaran ke pelanggan ini",
+      "tokenInvalid": "Token akses akun sudah tidak berlaku. Hubungkan ulang akun",
+      "mediaRejected": "WhatsApp tidak menerima file ini",
+      "mediaTooLarge": "File ini terlalu besar untuk WhatsApp",
+      "paymentIssue": "Akun WhatsApp Business memiliki masalah penagihan",
+      "templateUnavailable": "Templat ini dijeda atau dinonaktifkan oleh WhatsApp",
+      "templateParameters": "Nilai tidak cocok dengan variabel templat ini",
+      "windowClosedNoTemplate": "Jendela balasan untuk percakapan ini sudah ditutup. Anda dapat menulis lagi setelah pelanggan mengirim pesan",
+      "businessNumberNotRegistered": "Nomor WhatsApp Business Anda belum terdaftar sepenuhnya. Selesaikan penyiapannya di WhatsApp Manager",
+      "accountRestricted": "WhatsApp membatasi pengiriman dari nomor ini untuk sementara. Periksa kualitasnya di WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Jenis pesan ini memerlukan nomor telepon pelanggan, yang belum dibagikan WhatsApp",
+      "mediaTypeUnsupported": "Kanal ini tidak dapat mengirim jenis file ini. Ubah ke PDF, JPEG, PNG, atau MP4",
+      "attachmentTooLarge": "File ini terlalu besar untuk kanal ini"
     },
     "addCaption": "Tambahkan keterangan…",
     "allCaughtUp": "Semua sudah terbaca!",
@@ -548,7 +564,38 @@
     "awaitingAcceptance": "{{name}} belum menerima. Anda dapat menulis kepadanya setelah ia menerima.",
     "waitingForOlder": "Memuat pesan sebelumnya…",
     "messagingWindowClosed": "Jendela balasan untuk percakapan ini telah ditutup. {{channel}} hanya mengizinkan balasan dalam waktu terbatas setelah pesan terakhir pelanggan. Anda dapat menulis lagi setelah mereka mengirim pesan.",
-    "messagingWindowChannel": "Saluran ini"
+    "messagingWindowChannel": "Saluran ini",
+    "messagingWindowClosedTemplate": "Jendela balasan 24 jam untuk percakapan ini telah ditutup. Sampai pelanggan menulis lagi, {{channel}} hanya menerima templat yang disetujui.",
+    "templates": {
+      "open": "Kirim templat",
+      "title": "Kirim templat",
+      "hint": "Templat disetujui WhatsApp terlebih dahulu. Hanya templat yang dapat Anda kirim setelah jendela balasan 24 jam ditutup.",
+      "search": "Cari templat",
+      "loading": "Memuat templat",
+      "loadFailed": "Tidak dapat memuat templat akun ini",
+      "retry": "Coba lagi",
+      "emptyTitle": "Tidak ada templat yang disetujui",
+      "emptyBody": "Buat templat di WhatsApp Manager. Templat akan muncul di sini setelah disetujui WhatsApp.",
+      "noMatch": "Tidak ada templat yang cocok dengan “{{query}}”.",
+      "unsupported": "Menggunakan header media atau jenis tombol yang belum dapat dikirim dari sini.",
+      "fillTitle": "Isi templat",
+      "fillHint": "Kata-katanya tetap. Isi nilai yang disorot, lalu periksa pratinjau sebelum mengirim.",
+      "preview": "Pratinjau",
+      "noVariables": "Templat ini tidak perlu diisi.",
+      "headerField": "Nilai header {{name}}",
+      "bodyField": "Nilai {{name}}",
+      "buttonField": "Akhiran tautan untuk “{{button}}”",
+      "problems": {
+        "empty": "Nilai ini wajib diisi.",
+        "lineBreak": "Baris baru, tab, dan deretan spasi panjang tidak diperbolehkan.",
+        "space": "Akhiran tautan tidak boleh mengandung spasi.",
+        "tooLong": "Nilai ini terlalu panjang."
+      },
+      "back": "Kembali",
+      "send": "Kirim templat",
+      "sending": "Mengirim",
+      "sendFailed": "Tidak dapat mengirim templat"
+    }
   },
   "settings": {
     "title": "Pengaturan",
@@ -1857,7 +1904,9 @@
         "humanAgent": "Balas hingga 7 hari (Human Agent)",
         "humanAgentHint": "Mengirim balasan antara 24 jam dan 7 hari setelah pesan terakhir pelanggan dengan tag HUMAN_AGENT. Aktifkan hanya jika Meta telah menyetujui izin Human Agent untuk aplikasi Anda; jika tidak, balasan tersebut gagal.",
         "helpLink": "Buka panduan Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Tidak mengirim: Meta tidak lagi menerima token akses akun ini. Ganti token untuk mengirim lagi. Pesan masuk dan semua percakapan tetap tersimpan.",
+      "replaceToken": "Ganti token"
     }
   },
   "sla": {

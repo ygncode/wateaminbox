@@ -208,7 +208,23 @@
       "deliveryTimeout": "消息投递超时",
       "networkError": "发生网络错误",
       "rateLimit": "消息发送过于频繁，请稍后再试",
-      "unknown": "消息发送失败"
+      "unknown": "消息发送失败",
+      "windowClosed": "24 小时回复窗口已关闭，请改为发送模板",
+      "recipientUnreachable": "无法通过 WhatsApp 联系此号码",
+      "recipientOptedOut": "此客户已选择不接收营销消息",
+      "marketingLimit": "WhatsApp 目前限制向此客户发送营销消息",
+      "tokenInvalid": "该账号的访问令牌已失效，请重新连接账号",
+      "mediaRejected": "WhatsApp 未接受此文件",
+      "mediaTooLarge": "此文件对 WhatsApp 来说过大",
+      "paymentIssue": "该 WhatsApp Business 账号存在账单问题",
+      "templateUnavailable": "此模板已被 WhatsApp 暂停或停用",
+      "templateParameters": "填写的值与此模板的变量不匹配",
+      "windowClosedNoTemplate": "此会话的回复时限已过。客户再次发来消息后，您即可继续回复",
+      "businessNumberNotRegistered": "您的 WhatsApp Business 号码尚未完成注册。请在 WhatsApp Manager 中完成设置",
+      "accountRestricted": "WhatsApp 已暂时限制此号码发送消息。请在 WhatsApp Manager 中查看其质量评级",
+      "recipientNeedsPhoneNumber": "此类消息需要客户的手机号码，而 WhatsApp 未提供该号码",
+      "mediaTypeUnsupported": "此渠道无法发送这种类型的文件。请将其转换为 PDF、JPEG、PNG 或 MP4",
+      "attachmentTooLarge": "此文件对该渠道来说过大"
     },
     "addCaption": "添加说明…",
     "allCaughtUp": "全部处理完毕！",
@@ -548,7 +564,38 @@
     "awaitingAcceptance": "{{name}} 尚未接受。对方接受后您即可发送消息。",
     "waitingForOlder": "正在加载更早的消息…",
     "messagingWindowClosed": "此会话的回复窗口已关闭。{{channel}} 仅允许在客户最后一条消息后的有限时间内回复。客户再次发来消息后即可继续回复。",
-    "messagingWindowChannel": "此渠道"
+    "messagingWindowChannel": "此渠道",
+    "messagingWindowClosedTemplate": "此会话的 24 小时回复窗口已关闭。在客户再次发来消息之前，{{channel}} 只接受已获批准的模板。",
+    "templates": {
+      "open": "发送模板",
+      "title": "发送模板",
+      "hint": "模板需事先获得 WhatsApp 批准。24 小时回复窗口关闭后，只能发送模板消息。",
+      "search": "搜索模板",
+      "loading": "正在加载模板",
+      "loadFailed": "无法加载此账号的模板",
+      "retry": "重试",
+      "emptyTitle": "没有已批准的模板",
+      "emptyBody": "请在 WhatsApp Manager 中创建模板。WhatsApp 批准后会显示在这里。",
+      "noMatch": "没有与“{{query}}”匹配的模板。",
+      "unsupported": "使用了目前无法在此发送的媒体标题或按钮类型。",
+      "fillTitle": "填写模板",
+      "fillHint": "模板措辞固定。请填写标出的值，并在发送前检查预览。",
+      "preview": "预览",
+      "noVariables": "此模板无需填写任何内容。",
+      "headerField": "标题值 {{name}}",
+      "bodyField": "值 {{name}}",
+      "buttonField": "“{{button}}”的链接结尾",
+      "problems": {
+        "empty": "此值为必填项。",
+        "lineBreak": "不允许换行、制表符或连续多个空格。",
+        "space": "链接结尾不能包含空格。",
+        "tooLong": "此值过长。"
+      },
+      "back": "返回",
+      "send": "发送模板",
+      "sending": "正在发送",
+      "sendFailed": "无法发送模板"
+    }
   },
   "settings": {
     "title": "设置",
@@ -1857,7 +1904,9 @@
         "humanAgent": "最长 7 天内回复（Human Agent）",
         "humanAgentHint": "在客户最后一条消息后的 24 小时至 7 天内，使用 HUMAN_AGENT 标签发送回复。仅当 Meta 已为你的应用批准 Human Agent 权限时才开启，否则这些回复会失败。",
         "helpLink": "打开 Messenger Platform 指南"
-      }
+      },
+      "tokenInvalidNotice": "无法发送：Meta 已不再接受此账号的访问令牌。请更换令牌以恢复发送。收到的消息和所有会话都会保留。",
+      "replaceToken": "更换令牌"
     }
   },
   "sla": {

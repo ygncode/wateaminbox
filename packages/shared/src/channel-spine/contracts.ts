@@ -409,6 +409,8 @@ export type ProviderSendResult =
 /**
  * Operations an adapter may receive through `perform`. Message operations are
  * dispatched through the outbound intent queue as `action:<operation>`.
+ * `mark_read` is queued when a conversation is opened, not by a person
+ * pressing a button.
  * `endpoint.*` payloads carry `{ endpoint: ExternalEndpointReference }`; an
  * adapter without provider blocking answers `unsupported`.
  */
@@ -416,6 +418,10 @@ export const CHANNEL_ACTION_OPERATIONS = [
   "delete",
   "edit",
   "reaction",
+  // Tell the sender their message was read. Payload carries
+  // `externalMessageId`, the newest message read. An adapter without read
+  // receipts answers `unsupported`.
+  "mark_read",
   "endpoint.block",
   "endpoint.unblock",
 ] as const;
