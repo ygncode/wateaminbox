@@ -202,7 +202,7 @@ async function deliver(
 
   let events: NormalizedChannelEvent[];
   try {
-    events = module.adapter.normalizeDelivery(delivery, {
+    events = await module.adapter.normalizeDelivery(delivery, {
       companyId: binding.company_id,
       channelAccountId: account.id,
       receivedAt,

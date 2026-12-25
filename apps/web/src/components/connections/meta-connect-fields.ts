@@ -10,6 +10,11 @@ export interface MetaConnectField {
   placeholder?: string;
   /** Rendered as a password input and never echoed back. */
   secret?: boolean;
+  /**
+   * An opt-in rendered as a checkbox, off by default. Its value is sent as
+   * `"true"` or `"false"`; `pattern` and `invalidKey` are not consulted.
+   */
+  checkbox?: boolean;
   /** Mirrors the server's check so a typo fails before a network call. */
   pattern: RegExp;
   /** Shown when `pattern` does not match. */
@@ -40,7 +45,38 @@ const ACCESS_TOKEN = /^[A-Za-z0-9_|.-]{20,1024}$/;
  */
 export const META_CONNECT_DEFINITIONS: Record<string, MetaConnectDefinition> = {
   // instagram:
-  // (slot: instagram: { channel: "instagram", i18nKey: "instagram", ... },)
+  instagram: {
+    channel: "instagram",
+    i18nKey: "instagram",
+    helpUrl:
+      "https://developers.facebook.com/docs/messenger-platform/instagram/get-started",
+    fields: [
+      {
+        name: "pageId",
+        labelKey: "connections.meta.instagram.pageId",
+        hintKey: "connections.meta.instagram.pageIdHint",
+        placeholder: "104567890123456",
+        pattern: NUMERIC_ID,
+        invalidKey: "connections.meta.idInvalid",
+      },
+      {
+        name: "accessToken",
+        labelKey: "connections.meta.accessToken",
+        hintKey: "connections.meta.instagram.accessTokenHint",
+        secret: true,
+        pattern: ACCESS_TOKEN,
+        invalidKey: "connections.meta.tokenInvalid",
+      },
+      {
+        name: "humanAgent",
+        labelKey: "connections.meta.instagram.humanAgent",
+        hintKey: "connections.meta.instagram.humanAgentHint",
+        checkbox: true,
+        pattern: /^(true|false)?$/,
+        invalidKey: "connections.meta.idInvalid",
+      },
+    ],
+  },
   // messenger:
   // (slot: messenger: { channel: "messenger", i18nKey: "messenger", ... },)
   // whatsapp_cloud_api:
