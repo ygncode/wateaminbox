@@ -193,6 +193,18 @@
       "unconfirmed": "Entrega não confirmada. Confira a conversa antes de enviar de novo."
     },
     "sendErrors": {
+      "messengerWindowClosed": "O prazo para responder no Messenger acabou. Aguarde o cliente escrever novamente.",
+      "messengerRecipientUnavailable": "Esta pessoa não pode receber suas mensagens do Messenger no momento.",
+      "messengerTokenInvalid": "O token da Página não é mais válido. Conecte a mesma Página com um novo token em Configurações → Conexões.",
+      "messengerSendingRestricted": "A Meta restringiu o envio no Messenger. Verifique o status da Página antes de tentar novamente.",
+      "messengerPermissionDenied": "A Meta não permitiu esta ação. Verifique as permissões do app e o token da Página.",
+      "messengerMediaRejected": "O Messenger não aceitou este arquivo. Tente outro formato.",
+      "messengerMediaTooLarge": "Este arquivo excede o limite de 25 MB do Messenger.",
+      "messengerAttachmentMissing": "O arquivo não está mais disponível. Anexe-o novamente.",
+      "messengerAttachmentFailedAfterCaption": "A legenda foi enviada, mas o arquivo não. Envie o arquivo sem a legenda.",
+      "messengerConversationUnavailable": "Esta conversa do Messenger está indisponível. Verifique a conexão e tente novamente.",
+      "messengerTextTooLong": "Mensagens do Messenger podem conter até 2.000 caracteres.",
+      "messengerRequestRejected": "O Messenger rejeitou esta mensagem. Confira o conteúdo antes de tentar novamente.",
       "deliveryTimeout": "Tempo esgotado na entrega da mensagem",
       "networkError": "Ocorreu um erro de rede",
       "rateLimit": "Mensagens demais. Tente novamente mais tarde",

@@ -193,6 +193,18 @@
       "unconfirmed": "Delivery unconfirmed. Check the conversation before sending again."
     },
     "sendErrors": {
+      "messengerWindowClosed": "The Messenger reply window has closed. Wait for the customer to write again.",
+      "messengerRecipientUnavailable": "This person can’t receive your Messenger messages right now.",
+      "messengerTokenInvalid": "The Page token is no longer valid. Connect the same Page with a new token in Settings → Connections.",
+      "messengerSendingRestricted": "Meta has restricted sending on Messenger. Check the Page’s status before trying again.",
+      "messengerPermissionDenied": "Meta denied this action. Check the app’s permissions and the Page token.",
+      "messengerMediaRejected": "Messenger did not accept this file. Try a different format.",
+      "messengerMediaTooLarge": "This file exceeds Messenger’s 25 MB limit.",
+      "messengerAttachmentMissing": "The file is no longer available. Attach it again.",
+      "messengerAttachmentFailedAfterCaption": "The caption was sent, but the file wasn’t. Send the file without the caption.",
+      "messengerConversationUnavailable": "This Messenger conversation is unavailable. Check the connection and try again.",
+      "messengerTextTooLong": "Messenger messages can contain up to 2,000 characters.",
+      "messengerRequestRejected": "Messenger rejected this message. Check its contents before trying again.",
       "deliveryTimeout": "Message delivery timed out",
       "networkError": "Network error occurred",
       "rateLimit": "Too many messages. Please try again later",

@@ -193,6 +193,18 @@
       "unconfirmed": "Penghantaran tidak disahkan. Semak perbualan sebelum menghantar semula."
     },
     "sendErrors": {
+      "messengerWindowClosed": "Tempoh membalas di Messenger telah tamat. Tunggu sehingga pelanggan menghantar mesej lagi.",
+      "messengerRecipientUnavailable": "Orang ini tidak boleh menerima mesej Messenger anda buat masa ini.",
+      "messengerTokenInvalid": "Token Halaman tidak lagi sah. Sambungkan Halaman yang sama dengan token baharu dalam Tetapan → Sambungan.",
+      "messengerSendingRestricted": "Meta telah menyekat penghantaran di Messenger. Semak status Halaman sebelum mencuba lagi.",
+      "messengerPermissionDenied": "Meta menolak tindakan ini. Semak kebenaran aplikasi dan token Halaman.",
+      "messengerMediaRejected": "Messenger tidak menerima fail ini. Cuba format lain.",
+      "messengerMediaTooLarge": "Fail ini melebihi had 25 MB Messenger.",
+      "messengerAttachmentMissing": "Fail tidak lagi tersedia. Lampirkan semula.",
+      "messengerAttachmentFailedAfterCaption": "Kapsyen dihantar, tetapi fail tidak. Hantar fail tanpa kapsyen.",
+      "messengerConversationUnavailable": "Perbualan Messenger ini tidak tersedia. Semak sambungan dan cuba lagi.",
+      "messengerTextTooLong": "Mesej Messenger boleh mengandungi sehingga 2,000 aksara.",
+      "messengerRequestRejected": "Messenger menolak mesej ini. Semak kandungannya sebelum mencuba lagi.",
       "deliveryTimeout": "Penghantaran mesej tamat masa",
       "networkError": "Ralat rangkaian berlaku",
       "rateLimit": "Terlalu banyak mesej. Sila cuba lagi kemudian",
