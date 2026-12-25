@@ -20,20 +20,54 @@ const independentlyRateLimitedAuthPaths = new Set([
   "/api/auth/refresh",
 ]);
 
+/**
+ * Meta's one webhook URL for the whole deployment. Every workspace's traffic
+ * arrives here from the same few Meta addresses, so the per-address bucket
+ * would answer a busy hour with 429 - which Meta counts as failure for every
+ * account. The route authenticates each request by its signature and limits
+ * the ones that fail (see `routes/meta-webhook.ts`).
+ */
+const META_WEBHOOK_PATH = "/api/channel-ingress/meta";
+
 export function shouldSkipGlobalRateLimit(path: string): boolean {
   const isHealthProbe =
     path === "/api/health" || path.startsWith("/api/health/");
   return (
     !path.startsWith("/api") ||
     isHealthProbe ||
+    path === META_WEBHOOK_PATH ||
     independentlyRateLimitedAuthPaths.has(path)
   );
+}
+
+/**
+ * Paths whose query string must never reach the request log. Meta's webhook
+ * handshake carries the verify token as `hub.verify_token`.
+ */
+const QUERY_REDACTED_PATHS = [META_WEBHOOK_PATH];
+
+/**
+ * A request-log line with the query string of a sensitive path removed.
+ * Hono's logger prints the path with its query; everything else is kept.
+ */
+export function redactRequestLogLine(line: string): string {
+  for (const path of QUERY_REDACTED_PATHS) {
+    const at = line.indexOf(`${path}?`);
+    if (at === -1) continue;
+    const queryStart = at + path.length;
+    const queryEnd = line.indexOf(" ", queryStart);
+    return `${line.slice(0, queryStart)}?[redacted]${queryEnd === -1 ? "" : line.slice(queryEnd)}`;
+  }
+  return line;
 }
 
 export const app = new Hono();
 
 // Middleware
-app.use("*", logger());
+app.use(
+  "*",
+  logger((line, ...rest) => console.log(redactRequestLogLine(line), ...rest)),
+);
 app.use(
   "*",
   cors({

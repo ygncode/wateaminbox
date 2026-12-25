@@ -34,11 +34,16 @@ const PASSWORD = "Meta-test-123!";
 
 /** Load the application after the environment above is in place. */
 export async function loadMetaTestApp() {
-  const [{ app }, tenant, password] = await Promise.all([
+  const [{ app }, tenant, password, ingest] = await Promise.all([
     import("../../../app.js"),
     import("../../../services/tenant.service.js"),
     import("../../../lib/password.js"),
+    import("../../../services/meta-ingest.service.js"),
   ]);
+  // A webhook normally applies events for a few seconds and leaves the rest
+  // to the retry queue. Tests read what a delivery stored as soon as it is
+  // answered, so here every event is applied before the answer.
+  ingest.metaIngestSettings.applyBudgetMs = 120_000;
   return { app, ...tenant, hashPassword: password.hashPassword };
 }
 

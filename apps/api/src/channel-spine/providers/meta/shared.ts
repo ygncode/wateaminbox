@@ -3,14 +3,19 @@ import {
   MetaGraphClient,
   MetaGraphError,
   MetaLocalFailureError,
+  type MetaOutboundTransport,
+  type MetaTokenInfo,
 } from "@wateaminbox/adapter-meta";
 import {
   ChannelCredentialKeyError,
   readChannelCredential,
 } from "../../../services/channel-credential.service.js";
+import { createLogger, formatError } from "../../../lib/logger.js";
 import { getTenantConnection } from "../../../services/tenant.service.js";
 import { META_ACCESS_TOKEN_CREDENTIAL, type MetaAppConfig } from "./config.js";
 import { MetaConnectError } from "./module.js";
+
+const logger = createLogger("MetaAccounts");
 
 /** The Graph client every Meta channel of this deployment shares. */
 export function createMetaGraphClient(app: MetaAppConfig): MetaGraphClient {
@@ -67,7 +72,7 @@ export async function assertTokenBelongsToApp(
   graph: MetaGraphClient,
   app: MetaAppConfig,
   accessToken: string,
-): Promise<void> {
+): Promise<MetaTokenInfo> {
   let info;
   try {
     info = await inspectMetaAccessToken(graph, app, accessToken);
@@ -98,6 +103,81 @@ export async function assertTokenBelongsToApp(
       "META_TOKEN_WRONG_APP",
     );
   }
+  return info;
+}
+
+/** A token that will stop working sooner than this is refused at connect. */
+export const MIN_META_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
+
+/**
+ * Refuse a token that lacks a permission the channel needs, or that expires
+ * within a day.
+ *
+ * Both connect without complaint and then fail in the least helpful way: a
+ * token without the messaging permission receives and cannot send, and the
+ * temporary token Meta's setup page offers dies within hours while the
+ * account still reads "connected". Meta lists a token's permissions only for
+ * some token types; when it lists none, nothing is concluded from that.
+ */
+export function assertMetaTokenUsable(
+  token: MetaTokenInfo,
+  requiredPermissions: readonly string[],
+  codes: { missing: string; shortLived: string },
+  tokenName: string,
+): void {
+  const missing = requiredPermissions.filter(
+    (permission) => !token.scopes.includes(permission),
+  );
+  if (token.scopes.length > 0 && missing.length > 0) {
+    throw new MetaConnectError(
+      400,
+      `This access token is missing the ${missing.join(" and ")} permission${missing.length > 1 ? "s" : ""}. Generate a new ${tokenName} with the permissions listed in the setup guide.`,
+      codes.missing,
+    );
+  }
+  if (
+    token.expiresAt &&
+    token.expiresAt - Date.now() / 1000 < MIN_META_TOKEN_LIFETIME_SECONDS
+  ) {
+    throw new MetaConnectError(
+      400,
+      `This access token expires within a day. Generate a long-lived ${tokenName} as the setup guide describes.`,
+      codes.shortLived,
+    );
+  }
+}
+
+/**
+ * Wrap a channel's transport so a send Meta refuses because the token is
+ * dead (Graph code 190) is also recorded on the account.
+ *
+ * The transport only knows the message failed. Without this the account
+ * keeps reading "connected" while every send fails for the same reason.
+ */
+export function watchMetaTokenFailures(
+  transport: MetaOutboundTransport,
+  onTokenInvalid: (target: {
+    companyId: string;
+    channelAccountId: string;
+  }) => Promise<void>,
+): MetaOutboundTransport {
+  const watch = async <T extends { outcome: string; errorCode?: string }>(
+    target: { companyId: string; channelAccountId: string },
+    result: T,
+  ): Promise<T> => {
+    if (
+      result.outcome === "permanent_failure" &&
+      result.errorCode?.endsWith("_token_invalid")
+    ) {
+      // Best effort: the send's own result must still be recorded.
+      await onTokenInvalid(target).catch(() => undefined);
+    }
+    return result;
+  };
+  return {
+    send: async (intent) => watch(intent, await transport.send(intent)),
+    perform: async (action) => watch(action, await transport.perform(action)),
+  };
 }
 
 /** Turn a Graph failure during connect into something to show an operator. */
@@ -151,4 +231,48 @@ export async function lastInboundAt(
     .where("direction", "=", "inbound")
     .executeTakeFirst();
   return row?.at ? new Date(row.at) : null;
+}
+
+/** `channel_accounts.provider_status` of an account whose token Meta refuses. */
+export const META_TOKEN_INVALID_STATUS = "token_invalid";
+
+/**
+ * Record that Meta no longer accepts an account's access token.
+ *
+ * Without this the account keeps reading "connected" while every send
+ * fails. The account moves to `error`, where the connections page offers to
+ * replace the token; connecting the same asset again with a new token
+ * updates this account in place and keeps its conversations. Incoming
+ * messages are still accepted meanwhile: Meta keeps delivering them, and
+ * they must not be lost because the sending credential expired.
+ */
+export async function markMetaTokenInvalid(
+  companyId: string,
+  accountId: string,
+): Promise<void> {
+  try {
+    const updated = await getTenantConnection(companyId)
+      .updateTable("channel_accounts")
+      .set({
+        status: "error",
+        provider_status: META_TOKEN_INVALID_STATUS,
+        updated_at: new Date(),
+      })
+      .where("id", "=", accountId)
+      .where("provider", "=", "meta_cloud")
+      .where("status", "=", "connected")
+      .where("archived_at", "is", null)
+      .executeTakeFirst();
+    if (Number(updated.numUpdatedRows ?? 0n) > 0) {
+      logger.warn(
+        { companyId, channelAccountId: accountId },
+        "Meta rejected an account's access token; the account needs a new one",
+      );
+    }
+  } catch (error) {
+    logger.warn(
+      { err: formatError(error), companyId, channelAccountId: accountId },
+      "Could not record an invalid Meta access token",
+    );
+  }
 }

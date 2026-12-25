@@ -1,5 +1,7 @@
 import type {
   MetaChannelAdapter,
+  MetaNormalizationContext,
+  MetaRoutedDelivery,
   MetaWebhookObject,
 } from "@wateaminbox/adapter-meta";
 import type { TenantDatabase } from "@wateaminbox/database";
@@ -127,6 +129,22 @@ export interface MetaChannelModule {
     tenant: Transaction<TenantDatabase>,
     identity: MetaConnectIdentity,
   ): Promise<void>;
+
+  /**
+   * Look up what the normalizer needs from the workspace before it reads a
+   * delivery (WhatsApp: which stored customer each identifier in the
+   * delivery belongs to). The result is merged into the normalization
+   * context. Omit when the channel needs nothing. A database failure may
+   * be thrown as it is; the delivery is then retried.
+   */
+  prepareNormalization?(
+    route: {
+      companyId: string;
+      channelAccountId: string;
+      tenantDb: Kysely<TenantDatabase>;
+    },
+    delivery: MetaRoutedDelivery,
+  ): Promise<Partial<Pick<MetaNormalizationContext, "identities">>>;
 
   /** Subscribe the app to this asset's webhooks. Idempotent. */
   subscribe(account: MetaAccountRef, accessToken: string): Promise<void>;

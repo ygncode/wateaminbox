@@ -1,4 +1,8 @@
 import {
+  attachmentRefusal,
+  messagingWindowRefusal,
+} from "../../services/channel-send-policy.service.js";
+import {
   wakeChannelMessageDelivery,
   wakeChannelOutbound,
 } from "../../services/channel-poller.js";
@@ -722,30 +726,25 @@ messageRoutes.post(
       const descriptor = capabilities.messageTypes.find(
         ({ type }) => type === messageType,
       );
-      // The channel's messaging window is closed for this conversation: only
-      // a template may be sent. Refused here, before anything is stored,
-      // with a code the composer can act on. The adapter enforces the same
-      // rule again at dispatch for sends that arrive by another road.
-      if (
-        descriptor?.templateRequired ||
-        (descriptor &&
-          !descriptor.enabled &&
-          descriptor.unavailableReasonCode &&
-          capabilities.constraints.messagingWindowOpen === false)
-      ) {
-        return c.json(
-          {
-            error:
-              "This customer has not written recently enough for a free-form message. Send a template instead.",
-            code: "MESSAGING_WINDOW_CLOSED",
-            reason: descriptor.unavailableReasonCode ?? null,
-          },
-          409,
-        );
+      // The channel's messaging window is closed for this conversation.
+      // Refused here, before anything is stored, with a code the composer
+      // can act on. The adapter enforces the same rule again at dispatch.
+      const windowRefusal = messagingWindowRefusal(capabilities, messageType);
+      if (windowRefusal) {
+        return c.json(windowRefusal.body, windowRefusal.status);
       }
       if (!descriptor?.enabled) {
         return badRequest(c, "Message type is not supported by this channel");
       }
+      // A file the channel documents no way to send is refused now, with
+      // the reason, rather than accepted and failed at dispatch.
+      const fileRefusal = await attachmentRefusal(
+        capabilities,
+        messageType,
+        mediaUrl,
+        companyId,
+      );
+      if (fileRefusal) return c.json(fileRefusal.body, fileRefusal.status);
       // Group mentions are a capability, not a channel-wide prohibition.
       // Rejecting them outright made the neutral path unusable for WhatsApp
       // groups, which is where mentions are the whole point.

@@ -2,31 +2,85 @@ import {
   MAX_META_WEBHOOK_BYTES,
   META_SIGNATURE_HEADER,
   type MetaRoutedDelivery,
+  type MetaSkippedItem,
   MetaWebhookPayloadError,
   parseMetaWebhook,
   verifyMetaChallenge,
   verifyMetaSignature,
 } from "@wateaminbox/adapter-meta";
-import { db } from "@wateaminbox/database";
-import type { NormalizedChannelEvent } from "@wateaminbox/shared";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { applyNormalizedChannelEvent } from "../channel-spine/application/event-processor.js";
-import type { MetaChannelModule } from "../channel-spine/providers/meta/module.js";
 import {
   metaApp,
   metaChannelModuleForWebhookObject,
 } from "../channel-spine/providers/meta/modules.js";
 import { createLogger, formatError } from "../lib/logger.js";
-import {
-  getChannelSpineWorkspaceAuthority,
-  isChannelProviderEnabled,
-} from "../services/channel-spine-authority.service.js";
-import { isChannelSpineTenantReady } from "../services/channel-spine-readiness.service.js";
-import { META_PROVIDER } from "../services/meta-account.service.js";
-import { getTenantConnection } from "../services/tenant.service.js";
+import { rateLimitConfig, rateLimitStore } from "../lib/rate-limit-store.js";
+import { getClientIp } from "../middleware/rate-limit.js";
+import { MetaIngestRequest } from "../services/meta-ingest.service.js";
 
 const logger = createLogger("MetaWebhook");
+
+/** Where this route is mounted. The global rate limiter leaves it alone. */
+export const META_WEBHOOK_PATH = "/api/channel-ingress/meta";
+
+/**
+ * Requests per minute one address may make that fail verification.
+ *
+ * The global per-address limiter does not apply to this path: every
+ * workspace's traffic arrives from the same few Meta addresses, so a busy
+ * hour would be answered 429, which Meta counts as failure for the whole
+ * app. A good signature is the proof a request is Meta's and is never
+ * limited. What is limited is the only thing an outsider can do here: send
+ * requests that fail the check.
+ */
+export const BAD_REQUEST_LIMIT = 60;
+const BAD_REQUEST_WINDOW_SECONDS = 60;
+
+/**
+ * Count one failed verification against its sender, and refuse when there
+ * have been too many. A limiter that cannot answer never blocks: failing
+ * closed here would turn a limiter outage into an outage of the check that
+ * tells Meta its callback URL is still good.
+ */
+export interface UnverifiedRequestLimiter {
+  enabled: boolean;
+  store: {
+    increment(
+      key: string,
+      limit: number,
+      windowSeconds: number,
+    ): Promise<{ allowed: boolean }>;
+  };
+}
+
+export async function limitUnverifiedMetaRequest(
+  clientIp: string,
+  limiter: UnverifiedRequestLimiter = {
+    enabled: rateLimitConfig.enabled,
+    store: rateLimitStore,
+  },
+): Promise<void> {
+  if (!limiter.enabled) return;
+  let allowed = true;
+  try {
+    allowed = (
+      await limiter.store.increment(
+        `meta-webhook-unverified:ip:${clientIp}`,
+        BAD_REQUEST_LIMIT,
+        BAD_REQUEST_WINDOW_SECONDS,
+      )
+    ).allowed;
+  } catch {
+    return;
+  }
+  if (!allowed) {
+    throw new HTTPException(429, { message: "Too many requests" });
+  }
+}
+
+const limitUnverified = (c: Context) =>
+  limitUnverifiedMetaRequest(getClientIp(c));
 
 /**
  * The one callback URL of this deployment's Meta app.
@@ -48,7 +102,7 @@ const logger = createLogger("MetaWebhook");
 export const metaWebhookRoutes = new Hono();
 
 /** The subscription handshake Meta performs when the callback URL is saved. */
-metaWebhookRoutes.get("/", (c) => {
+metaWebhookRoutes.get("/", async (c) => {
   if (!metaApp) {
     throw new HTTPException(404, { message: "Not Found" });
   }
@@ -61,6 +115,7 @@ metaWebhookRoutes.get("/", (c) => {
     metaApp.verifyToken,
   );
   if (challenge === null) {
+    await limitUnverified(c);
     throw new HTTPException(403, { message: "Verification failed" });
   }
   // Echoed as plain text, never as HTML: the value came from the query.
@@ -79,10 +134,12 @@ metaWebhookRoutes.post("/", async (c) => {
     Number.isFinite(contentLength) &&
     contentLength > MAX_META_WEBHOOK_BYTES
   ) {
+    await limitUnverified(c);
     throw new HTTPException(413, { message: "Webhook body is too large" });
   }
   const rawBody = new Uint8Array(await c.req.arrayBuffer());
   if (rawBody.byteLength === 0 || rawBody.byteLength > MAX_META_WEBHOOK_BYTES) {
+    await limitUnverified(c);
     throw new HTTPException(413, { message: "Webhook body is invalid" });
   }
   // Before anything in the body is read.
@@ -93,12 +150,16 @@ metaWebhookRoutes.post("/", async (c) => {
       metaApp.appSecret,
     )
   ) {
+    await limitUnverified(c);
     throw new HTTPException(401, { message: "Webhook verification failed" });
   }
 
+  const request = new MetaIngestRequest(new Date().toISOString());
+  const skipEnvelope = (skipped: MetaSkippedItem) =>
+    request.skip("envelope", skipped);
   let envelope;
   try {
-    envelope = parseMetaWebhook(rawBody);
+    envelope = parseMetaWebhook(rawBody, skipEnvelope);
   } catch (error) {
     if (!(error instanceof MetaWebhookPayloadError)) throw error;
     // Authentic but unreadable. Meta would only send the same bytes again.
@@ -106,147 +167,49 @@ metaWebhookRoutes.post("/", async (c) => {
     return c.json({ ok: true });
   }
   const module = metaChannelModuleForWebhookObject(envelope.object);
-  if (!module) return c.json({ ok: true });
+  if (!module) {
+    // A product this deployment has no channel for (or not yet).
+    logger.warn(
+      {
+        object: envelope.object.slice(0, 64),
+        entries: envelope.entries.length,
+      },
+      "Meta webhook delivery for an unserved product dropped",
+    );
+    return c.json({ ok: true });
+  }
 
-  const receivedAt = new Date().toISOString();
   let undelivered = false;
   for (const entry of envelope.entries) {
     let deliveries: MetaRoutedDelivery[];
     try {
-      deliveries = module.adapter.splitEntry(entry);
+      deliveries = module.adapter.splitEntry(entry, (skipped) =>
+        request.skip(module.channel, skipped),
+      );
     } catch (error) {
       logger.warn(
         { err: formatError(error), channel: module.channel },
         "Meta webhook entry could not be read",
       );
+      request.skip(module.channel, { item: "entry", reason: "unreadable" });
       continue;
     }
     for (const delivery of deliveries) {
-      try {
-        if (!(await deliver(module, delivery, receivedAt))) undelivered = true;
-      } catch (error) {
-        // One account's failure must not cost the others their events.
+      // One account's failure must not cost the others their events;
+      // `deliver` does not throw.
+      if ((await request.deliver(module, delivery)) === "retry") {
         undelivered = true;
-        logger.error(
-          { err: formatError(error), channel: module.channel },
-          "Meta webhook delivery failed",
-        );
       }
     }
   }
-  // Only when something was neither applied nor durably queued: Meta then
-  // sends the whole delivery again, and what was applied is deduplicated.
+  request.report();
+  // Only for a fault that passes (the database is unreachable, an account
+  // is half-way through connecting): Meta then sends the whole delivery
+  // again, and what was stored is deduplicated. Anything that would fail the
+  // same way next time was logged and dropped instead, because Meta
+  // disables a subscription that keeps failing.
   if (undelivered) {
     throw new HTTPException(503, { message: "Webhook could not be stored" });
   }
   return c.json({ ok: true });
 });
-
-/**
- * Hand one account's share of a delivery to the event processor.
- *
- * Returns false only when an event could not even be recorded for retry.
- */
-async function deliver(
-  module: MetaChannelModule,
-  delivery: MetaRoutedDelivery,
-  receivedAt: string,
-): Promise<boolean> {
-  const binding = await db
-    .selectFrom("channel_external_bindings")
-    .select(["company_id", "channel_account_id"])
-    .where("provider", "=", META_PROVIDER)
-    .where("channel", "=", module.channel)
-    .where("external_account_id", "=", delivery.externalAccountId)
-    .where("state", "=", "active")
-    .executeTakeFirst();
-  // An asset nobody here has connected, or one that is paused. Dropped.
-  if (!binding) return true;
-
-  const authority = await getChannelSpineWorkspaceAuthority(binding.company_id);
-  if (
-    authority.writeAuthority !== "neutral" ||
-    !isChannelProviderEnabled(authority, META_PROVIDER)
-  ) {
-    return true;
-  }
-  const tenantDb = getTenantConnection(binding.company_id);
-  // Not ready is a state that passes; let Meta send it again.
-  if (!(await isChannelSpineTenantReady(tenantDb, binding.company_id))) {
-    return false;
-  }
-  const account = await tenantDb
-    .selectFrom("channel_accounts")
-    .select([
-      "id",
-      "channel",
-      "provider",
-      "status",
-      "archived_at",
-      "external_account_id",
-    ])
-    .where("id", "=", binding.channel_account_id)
-    .executeTakeFirst();
-  // The binding is the route; the account row must agree with it in every
-  // respect before a single event is written to this workspace.
-  if (
-    !account ||
-    account.archived_at ||
-    account.status !== "connected" ||
-    account.provider !== META_PROVIDER ||
-    account.channel !== module.channel ||
-    account.external_account_id !== delivery.externalAccountId
-  ) {
-    return true;
-  }
-
-  let events: NormalizedChannelEvent[];
-  try {
-    events = module.adapter.normalizeDelivery(delivery, {
-      companyId: binding.company_id,
-      channelAccountId: account.id,
-      receivedAt,
-    });
-  } catch (error) {
-    logger.warn(
-      {
-        err: formatError(error),
-        companyId: binding.company_id,
-        channel: module.channel,
-      },
-      "Meta webhook delivery could not be normalized",
-    );
-    return true;
-  }
-
-  let stored = true;
-  for (const event of events) {
-    try {
-      await applyNormalizedChannelEvent(tenantDb, event);
-    } catch (error) {
-      // The processor reserves the event before applying it, so a failure
-      // usually leaves it queued for its own retry (a status that arrived
-      // before the send was recorded, say). That is as good as stored.
-      const queued = await tenantDb
-        .selectFrom("channel_event_inbox")
-        .select("status")
-        .where("channel_account_id", "=", account.id)
-        .where("external_event_scope", "=", event.provider)
-        .where("external_event_id", "=", event.eventId)
-        .executeTakeFirst()
-        .catch(() => undefined);
-      if (!queued) {
-        stored = false;
-        logger.error(
-          {
-            err: formatError(error),
-            companyId: binding.company_id,
-            eventId: event.eventId,
-          },
-          "Meta webhook event could not be stored",
-        );
-      }
-    }
-  }
-  return stored;
-}

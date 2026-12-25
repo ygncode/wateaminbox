@@ -10,6 +10,7 @@ import type { TenantDatabase } from "@wateaminbox/database";
 import type { Kysely } from "kysely";
 import { META_ACCESS_TOKEN_CREDENTIAL } from "../channel-spine/providers/meta/config.js";
 import { metaGraph } from "../channel-spine/providers/meta/modules.js";
+import { markMetaTokenInvalid } from "../channel-spine/providers/meta/shared.js";
 import {
   ChannelCredentialKeyError,
   readChannelCredential,
@@ -50,6 +51,7 @@ export function clearWhatsAppTemplateCache(): void {
 
 interface TemplateAccount {
   id: string;
+  companyId: string;
   wabaId: string;
   accessToken: string;
 }
@@ -97,7 +99,7 @@ async function resolveAccount(
   if (typeof wabaId !== "string" || !/^\d{5,32}$/.test(wabaId)) {
     throw new ChannelTemplateError(
       409,
-      "This account has no WhatsApp Business Account on record. Remove it and connect it again.",
+      "This account has no WhatsApp Business Account on record. Connect it again with its IDs and access token; its conversations are kept.",
       "ACCOUNT_INCOMPLETE",
     );
   }
@@ -120,15 +122,25 @@ async function resolveAccount(
       "CREDENTIAL_UNAVAILABLE",
     );
   }
-  return { id: account.id, wabaId, accessToken };
+  return { id: account.id, companyId, wabaId, accessToken };
 }
 
 async function fetchTemplates(
   account: TemplateAccount,
   fresh: boolean,
+  /**
+   * Ask Meta for one template by name instead of the account's first pages.
+   * How a template beyond those pages is found; never cached.
+   */
+  name?: string,
 ): Promise<WhatsAppTemplate[]> {
   const cached = templateCache.get(account.id);
-  if (!fresh && cached && Date.now() - cached.at < TEMPLATE_CACHE_TTL_MS) {
+  if (
+    !name &&
+    !fresh &&
+    cached &&
+    Date.now() - cached.at < TEMPLATE_CACHE_TTL_MS
+  ) {
     return cached.templates;
   }
   let templates: WhatsAppTemplate[];
@@ -138,13 +150,15 @@ async function fetchTemplates(
       metaGraph!,
       account.accessToken,
       account.wabaId,
+      name ? { name } : {},
     );
   } catch (error) {
     if (error instanceof MetaGraphError && error.kind === "http") {
       if (error.tokenInvalid) {
+        await markMetaTokenInvalid(account.companyId, account.id);
         throw new ChannelTemplateError(
           409,
-          "Meta rejected this account's access token. Remove the account and connect it again with a new token.",
+          "Meta rejected this account's access token. Connect the account again with a new access token; its conversations are kept.",
           "META_TOKEN_INVALID",
         );
       }
@@ -169,6 +183,7 @@ async function fetchTemplates(
       "META_UNAVAILABLE",
     );
   }
+  if (name) return templates;
   if (templateCache.size >= TEMPLATE_CACHE_MAX_ACCOUNTS) {
     // Oldest first: a Map iterates in insertion order.
     const oldest = templateCache.keys().next().value;
@@ -220,10 +235,13 @@ export async function prepareTemplateSend(
       (template) =>
         template.name === input.name && template.language === input.language,
     );
-  // A template approved a moment ago is not in a cached list yet.
+  // Not in the cached list: either approved a moment ago, or beyond the
+  // pages the list holds (an account can have more approved templates than
+  // are listed). Asking Meta for it by name finds it in both cases, without
+  // fetching the same first pages again.
   const template =
     find(await fetchTemplates(account, false)) ??
-    find(await fetchTemplates(account, true));
+    find(await fetchTemplates(account, true, input.name));
   if (!template) {
     throw new ChannelTemplateError(
       404,
