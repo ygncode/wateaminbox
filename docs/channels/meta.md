@@ -348,8 +348,10 @@ Requests folder older than 30 days, and comments (a different product).
   and **audio** (AAC, M4A, WAV; 25 MB). A caption is sent as a text message
   just before the file. Other formats, and documents such as PDF, are
   refused before Meta is contacted.
-- A **heart reaction** on a customer's message, and its removal. The API
-  lets an account send no other reaction.
+- A **heart reaction** on a customer's message. The API lets an account
+  send no other reaction. Taking the heart back in the inbox removes it
+  here only: the inbox does not forward a removed reaction to any
+  channel-neutral provider yet, although the adapter can send it.
 - A **"seen"** mark when a teammate opens the conversation.
 
 Not available through this API: quoting the message being answered, editing
@@ -376,8 +378,8 @@ contacting Meta.
 **Human Agent (optional, off by default).** Tick "Reply for up to 7 days"
 when connecting and replies between 24 hours and 7 days after the customer's
 last message are sent with the `HUMAN_AGENT` tag. This needs the **Human
-Agent** permission (`human_agent`) approved for your app in App Review; without
-it Meta refuses every tagged message. Only messages are covered: reactions
+Agent** permission approved for your app in App Review; without it Meta
+refuses every tagged message. Only messages are covered: reactions
 and "seen" stay limited to the 24 hours. The choice is stored on the account
 (`provider_metadata.humanAgent`); to change it, archive the account and
 connect it again.
