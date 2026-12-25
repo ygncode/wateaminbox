@@ -1,4 +1,12 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
+import { sql } from "kysely";
 import {
   installFakeMetaGraph,
   loadMetaTestApp,
@@ -863,6 +871,51 @@ describe("a message type the channel cannot send", () => {
 });
 
 describe("the follow-up lane", () => {
+  integration(
+    "a job is due for a poller pass that starts in the millisecond it was written",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId } = newPage();
+        const accountId = await connect(workspace, "instagram", { pageId });
+        const scope = `test:follow-up:${unique("s")}`;
+        let applied = 0;
+        const lane = createMetaFollowUpLane({
+          scope,
+          channel: "instagram",
+          apply: async () => {
+            applied += 1;
+            return "done";
+          },
+        });
+        try {
+          await lane.reserve(workspace.tenantDb, accountId, [
+            { key: "now", kind: "now", payload: {} },
+          ]);
+          const row = await workspace.tenantDb
+            .selectFrom("channel_event_inbox")
+            .select(
+              sql<string>`to_char(next_attempt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`.as(
+                "due_ms",
+              ),
+            )
+            .where("external_event_scope", "=", scope)
+            .executeTakeFirstOrThrow();
+          // The pass reads its clock in milliseconds. A row stamped by the
+          // database carries microseconds, so within the same millisecond it
+          // read as "due in 0.4 ms" and the pass ended without it. On a
+          // fast machine that is every few passes.
+          setSystemTime(new Date(row.due_ms));
+          await lane.dispatch();
+          expect(applied).toBe(1);
+        } finally {
+          setSystemTime();
+          await lane.stop();
+        }
+      });
+    },
+    120_000,
+  );
+
   integration(
     "retries a constraint violation until the job's time is up, and never retries bad data",
     async () => {

@@ -346,6 +346,12 @@ export function createMetaFollowUpLane(
               applied_at: null,
               // A millisecond apart, which is what orders them when applied.
               received_at: new Date(base + index),
+              // Due at once, by this process's clock. Left to the column's
+              // default, the row is stamped by the database in microseconds,
+              // and a poller pass in the same millisecond compares it with a
+              // time cut to milliseconds: the job reads as not due yet and
+              // the pass ends without it.
+              next_attempt_at: new Date(base),
             };
           }),
         )
