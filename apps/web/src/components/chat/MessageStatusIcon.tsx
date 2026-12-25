@@ -204,7 +204,11 @@ export function getErrorMessage(
   if (customErrorMessage) return customErrorMessage;
   // `<channel>_error_<n>`: a Meta error code this application has no name for.
   const code = error?.replace(/^(messenger|instagram)_error_\d+$/, "$1_error");
-  const [key, fallback] = ERROR_MESSAGES[code || ""] ?? ERROR_MESSAGES.unknown;
+  const wording =
+    code && Object.hasOwn(ERROR_MESSAGES, code)
+      ? ERROR_MESSAGES[code]
+      : undefined;
+  const [key, fallback] = wording ?? ERROR_MESSAGES.unknown;
   return t(key, fallback);
 }
 
