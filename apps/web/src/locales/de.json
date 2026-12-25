@@ -206,7 +206,13 @@
       "mediaTooLarge": "Diese Datei ist für WhatsApp zu groß",
       "paymentIssue": "Beim WhatsApp-Business-Konto besteht ein Abrechnungsproblem",
       "templateUnavailable": "Diese Vorlage wurde von WhatsApp pausiert oder deaktiviert",
-      "templateParameters": "Die Werte passen nicht zu den Variablen dieser Vorlage"
+      "templateParameters": "Die Werte passen nicht zu den Variablen dieser Vorlage",
+      "windowClosedNoTemplate": "Das Antwortfenster für diese Unterhaltung ist geschlossen. Sie können wieder schreiben, sobald der Kunde Ihnen schreibt",
+      "businessNumberNotRegistered": "Ihre WhatsApp-Business-Nummer ist nicht vollständig registriert. Schließen Sie die Einrichtung im WhatsApp Manager ab",
+      "accountRestricted": "WhatsApp hat das Senden von dieser Nummer vorübergehend eingeschränkt. Prüfen Sie ihre Qualität im WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Dieser Nachrichtentyp benötigt die Telefonnummer des Kunden, die WhatsApp nicht freigegeben hat",
+      "mediaTypeUnsupported": "Dieser Kanal kann diesen Dateityp nicht senden. Wandeln Sie die Datei in PDF, JPEG, PNG oder MP4 um",
+      "attachmentTooLarge": "Diese Datei ist für diesen Kanal zu groß"
     },
     "addCaption": "Beschriftung hinzufügen…",
     "allCaughtUp": "Alles erledigt!",
@@ -1910,7 +1916,9 @@
         "humanAgent": "Bis zu 7 Tage lang antworten (Human Agent)",
         "humanAgentHint": "Sendet Antworten zwischen 24 Stunden und 7 Tagen nach der letzten Nachricht des Kunden mit dem Tag HUMAN_AGENT. Nur aktivieren, wenn Meta die Berechtigung „Human Agent“ für deine App genehmigt hat, sonst schlagen diese Antworten fehl.",
         "helpLink": "Leitfaden zur Messenger Platform öffnen"
-      }
+      },
+      "tokenInvalidNotice": "Kein Versand: Meta akzeptiert das Zugriffstoken dieses Kontos nicht mehr. Ersetzen Sie es, um wieder zu senden. Eingehende Nachrichten und alle Unterhaltungen bleiben erhalten.",
+      "replaceToken": "Token ersetzen"
     }
   },
   "sla": {

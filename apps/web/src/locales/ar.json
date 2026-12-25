@@ -206,7 +206,13 @@
       "mediaTooLarge": "هذا الملف كبير جدًا على واتساب",
       "paymentIssue": "يوجد في حساب WhatsApp Business مشكلة في الفوترة",
       "templateUnavailable": "أوقف واتساب هذا القالب مؤقتًا أو عطّله",
-      "templateParameters": "القيم لا تطابق متغيرات هذا القالب"
+      "templateParameters": "القيم لا تطابق متغيرات هذا القالب",
+      "windowClosedNoTemplate": "انتهت مهلة الرد لهذه المحادثة. يمكنك الكتابة مجددًا عندما يراسلك العميل",
+      "businessNumberNotRegistered": "رقم واتساب للأعمال الخاص بك غير مسجّل بالكامل. أكمل إعداده في مدير واتساب",
+      "accountRestricted": "قيّد واتساب هذا الرقم عن الإرسال مؤقتًا. تحقق من جودته في مدير واتساب",
+      "recipientNeedsPhoneNumber": "يتطلب هذا النوع من الرسائل رقم هاتف العميل، ولم يشاركه واتساب",
+      "mediaTypeUnsupported": "لا يمكن لهذه القناة إرسال هذا النوع من الملفات. حوّله إلى PDF أو JPEG أو PNG أو MP4",
+      "attachmentTooLarge": "هذا الملف كبير جدًا لهذه القناة"
     },
     "addCaption": "أضف تعليقًا…",
     "allCaughtUp": "لا شيء متبقٍ!",
@@ -2006,7 +2012,9 @@
         "humanAgent": "الرد لمدة تصل إلى 7 أيام (Human Agent)",
         "humanAgentHint": "يرسل الردود بين 24 ساعة و7 أيام بعد آخر رسالة من العميل مع الوسم HUMAN_AGENT. فعّله فقط إذا وافقت Meta على إذن Human Agent لتطبيقك، وإلا ستفشل تلك الردود.",
         "helpLink": "فتح دليل Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "الإرسال متوقف: لم تعد Meta تقبل رمز الوصول لهذا الحساب. استبدله للإرسال مجددًا. الرسائل الواردة وجميع المحادثات محفوظة.",
+      "replaceToken": "استبدال الرمز"
     }
   },
   "sla": {

@@ -23,9 +23,26 @@ const ERROR_MESSAGES: Record<string, [key: string, fallback: string]> = {
     "chat.sendErrors.recipientUnreachable",
     "This number cannot be reached on WhatsApp",
   ],
+  // About the business's own number, not the customer's.
   whatsapp_phone_not_registered: [
-    "chat.sendErrors.recipientUnreachable",
-    "This number cannot be reached on WhatsApp",
+    "chat.sendErrors.businessNumberNotRegistered",
+    "Your WhatsApp Business number is not fully registered. Finish its setup in WhatsApp Manager",
+  ],
+  whatsapp_spam_rate_limited: [
+    "chat.sendErrors.accountRestricted",
+    "WhatsApp has restricted this number from sending for now. Check its quality in WhatsApp Manager",
+  ],
+  whatsapp_account_locked: [
+    "chat.sendErrors.accountRestricted",
+    "WhatsApp has restricted this number from sending for now. Check its quality in WhatsApp Manager",
+  ],
+  whatsapp_recipient_needs_phone_number: [
+    "chat.sendErrors.recipientNeedsPhoneNumber",
+    "This message type needs the customer's phone number, which WhatsApp has not shared",
+  ],
+  whatsapp_media_type_unsupported: [
+    "chat.sendErrors.mediaTypeUnsupported",
+    "This channel cannot send this type of file. Convert it to PDF, JPEG, PNG or MP4",
   ],
   whatsapp_recipient_opted_out: [
     "chat.sendErrors.recipientOptedOut",
@@ -73,6 +90,39 @@ const ERROR_MESSAGES: Record<string, [key: string, fallback: string]> = {
   ],
   unknown: ["chat.sendErrors.unknown", "Failed to send message"],
 };
+
+/**
+ * What to tell someone whose send the server refused before storing it.
+ *
+ * The server's sentence is English; the refusals a person meets while
+ * writing (a closed reply window, a file the channel cannot carry) have a
+ * code, and the code is what gets translated. Anything else falls back to
+ * the server's own message.
+ */
+export function getSendRefusalMessage(
+  t: TFunction,
+  error: unknown,
+  options: { templates?: boolean } = {},
+): string {
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "";
+  if (code === "MESSAGING_WINDOW_CLOSED") {
+    return options.templates
+      ? t("chat.sendErrors.windowClosed")
+      : t("chat.sendErrors.windowClosedNoTemplate");
+  }
+  if (code === "ATTACHMENT_TYPE_UNSUPPORTED") {
+    return t("chat.sendErrors.mediaTypeUnsupported");
+  }
+  if (code === "ATTACHMENT_TOO_LARGE") {
+    return t("chat.sendErrors.attachmentTooLarge");
+  }
+  return error instanceof Error && error.message
+    ? error.message
+    : t("chat.sendErrors.unknown");
+}
 
 export function getErrorMessage(
   t: TFunction,

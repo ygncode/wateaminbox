@@ -206,7 +206,13 @@
       "mediaTooLarge": "This file is too large for WhatsApp",
       "paymentIssue": "The WhatsApp Business account has a billing problem",
       "templateUnavailable": "This template is paused or disabled by WhatsApp",
-      "templateParameters": "The values did not match this template's variables"
+      "templateParameters": "The values did not match this template's variables",
+      "windowClosedNoTemplate": "The reply window for this conversation has closed. You can write again once the customer messages you",
+      "businessNumberNotRegistered": "Your WhatsApp Business number is not fully registered. Finish its setup in WhatsApp Manager",
+      "accountRestricted": "WhatsApp has restricted this number from sending for now. Check its quality in WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "This message type needs the customer's phone number, which WhatsApp has not shared",
+      "mediaTypeUnsupported": "This channel cannot send this type of file. Convert it to PDF, JPEG, PNG or MP4",
+      "attachmentTooLarge": "This file is too large for this channel"
     },
     "addCaption": "Add a caption…",
     "allCaughtUp": "All caught up!",
@@ -1910,7 +1916,9 @@
         "humanAgent": "Reply for up to 7 days (Human Agent)",
         "humanAgentHint": "Sends replies between 24 hours and 7 days after the customer's last message with the HUMAN_AGENT tag. Turn it on only if Meta approved the Human Agent permission for your app; otherwise those replies fail.",
         "helpLink": "Open the Messenger Platform guide"
-      }
+      },
+      "tokenInvalidNotice": "Not sending: Meta no longer accepts this account's access token. Replace it to send again. Incoming messages and all conversations are kept.",
+      "replaceToken": "Replace token"
     }
   },
   "sla": {

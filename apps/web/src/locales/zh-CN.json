@@ -206,7 +206,13 @@
       "mediaTooLarge": "此文件对 WhatsApp 来说过大",
       "paymentIssue": "该 WhatsApp Business 账号存在账单问题",
       "templateUnavailable": "此模板已被 WhatsApp 暂停或停用",
-      "templateParameters": "填写的值与此模板的变量不匹配"
+      "templateParameters": "填写的值与此模板的变量不匹配",
+      "windowClosedNoTemplate": "此会话的回复时限已过。客户再次发来消息后，您即可继续回复",
+      "businessNumberNotRegistered": "您的 WhatsApp Business 号码尚未完成注册。请在 WhatsApp Manager 中完成设置",
+      "accountRestricted": "WhatsApp 已暂时限制此号码发送消息。请在 WhatsApp Manager 中查看其质量评级",
+      "recipientNeedsPhoneNumber": "此类消息需要客户的手机号码，而 WhatsApp 未提供该号码",
+      "mediaTypeUnsupported": "此渠道无法发送这种类型的文件。请将其转换为 PDF、JPEG、PNG 或 MP4",
+      "attachmentTooLarge": "此文件对该渠道来说过大"
     },
     "addCaption": "添加说明…",
     "allCaughtUp": "全部处理完毕！",
@@ -1886,7 +1892,9 @@
         "humanAgent": "最长 7 天内回复（Human Agent）",
         "humanAgentHint": "在客户最后一条消息后的 24 小时至 7 天内，使用 HUMAN_AGENT 标签发送回复。仅当 Meta 已为你的应用批准 Human Agent 权限时才开启，否则这些回复会失败。",
         "helpLink": "打开 Messenger Platform 指南"
-      }
+      },
+      "tokenInvalidNotice": "无法发送：Meta 已不再接受此账号的访问令牌。请更换令牌以恢复发送。收到的消息和所有会话都会保留。",
+      "replaceToken": "更换令牌"
     }
   },
   "sla": {

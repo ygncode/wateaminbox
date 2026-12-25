@@ -206,7 +206,13 @@
       "mediaTooLarge": "Ce fichier est trop volumineux pour WhatsApp",
       "paymentIssue": "Le compte WhatsApp Business a un problème de facturation",
       "templateUnavailable": "Ce modèle est suspendu ou désactivé par WhatsApp",
-      "templateParameters": "Les valeurs ne correspondent pas aux variables de ce modèle"
+      "templateParameters": "Les valeurs ne correspondent pas aux variables de ce modèle",
+      "windowClosedNoTemplate": "La fenêtre de réponse de cette conversation est fermée. Vous pourrez écrire à nouveau dès que le client vous enverra un message",
+      "businessNumberNotRegistered": "Votre numéro WhatsApp Business n'est pas entièrement enregistré. Terminez sa configuration dans WhatsApp Manager",
+      "accountRestricted": "WhatsApp a temporairement restreint les envois depuis ce numéro. Vérifiez sa qualité dans WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Ce type de message nécessite le numéro de téléphone du client, que WhatsApp n'a pas communiqué",
+      "mediaTypeUnsupported": "Ce canal ne peut pas envoyer ce type de fichier. Convertissez-le en PDF, JPEG, PNG ou MP4",
+      "attachmentTooLarge": "Ce fichier est trop volumineux pour ce canal"
     },
     "addCaption": "Ajouter une légende…",
     "allCaughtUp": "Tout est à jour !",
@@ -1934,7 +1940,9 @@
         "humanAgent": "Répondre pendant 7 jours maximum (Human Agent)",
         "humanAgentHint": "Envoie les réponses entre 24 heures et 7 jours après le dernier message du client avec la balise HUMAN_AGENT. À activer uniquement si Meta a approuvé l'autorisation Human Agent pour votre application ; sinon ces réponses échouent.",
         "helpLink": "Ouvrir le guide de Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Envoi interrompu : Meta n'accepte plus le jeton d'accès de ce compte. Remplacez-le pour envoyer à nouveau. Les messages entrants et toutes les conversations sont conservés.",
+      "replaceToken": "Remplacer le jeton"
     }
   },
   "sla": {

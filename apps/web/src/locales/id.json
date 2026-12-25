@@ -206,7 +206,13 @@
       "mediaTooLarge": "File ini terlalu besar untuk WhatsApp",
       "paymentIssue": "Akun WhatsApp Business memiliki masalah penagihan",
       "templateUnavailable": "Templat ini dijeda atau dinonaktifkan oleh WhatsApp",
-      "templateParameters": "Nilai tidak cocok dengan variabel templat ini"
+      "templateParameters": "Nilai tidak cocok dengan variabel templat ini",
+      "windowClosedNoTemplate": "Jendela balasan untuk percakapan ini sudah ditutup. Anda dapat menulis lagi setelah pelanggan mengirim pesan",
+      "businessNumberNotRegistered": "Nomor WhatsApp Business Anda belum terdaftar sepenuhnya. Selesaikan penyiapannya di WhatsApp Manager",
+      "accountRestricted": "WhatsApp membatasi pengiriman dari nomor ini untuk sementara. Periksa kualitasnya di WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Jenis pesan ini memerlukan nomor telepon pelanggan, yang belum dibagikan WhatsApp",
+      "mediaTypeUnsupported": "Kanal ini tidak dapat mengirim jenis file ini. Ubah ke PDF, JPEG, PNG, atau MP4",
+      "attachmentTooLarge": "File ini terlalu besar untuk kanal ini"
     },
     "addCaption": "Tambahkan keterangan…",
     "allCaughtUp": "Semua sudah terbaca!",
@@ -1886,7 +1892,9 @@
         "humanAgent": "Balas hingga 7 hari (Human Agent)",
         "humanAgentHint": "Mengirim balasan antara 24 jam dan 7 hari setelah pesan terakhir pelanggan dengan tag HUMAN_AGENT. Aktifkan hanya jika Meta telah menyetujui izin Human Agent untuk aplikasi Anda; jika tidak, balasan tersebut gagal.",
         "helpLink": "Buka panduan Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Tidak mengirim: Meta tidak lagi menerima token akses akun ini. Ganti token untuk mengirim lagi. Pesan masuk dan semua percakapan tetap tersimpan.",
+      "replaceToken": "Ganti token"
     }
   },
   "sla": {

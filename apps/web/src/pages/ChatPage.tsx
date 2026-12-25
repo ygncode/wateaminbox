@@ -61,6 +61,7 @@ import { useComposerAccess } from "../hooks/useComposerAccess";
 import { useCreateContact } from "../hooks/useContact";
 import { useGroup } from "../hooks/useGroups";
 import { useWhatsAppConnectionsList } from "../hooks/whatsapp";
+import { getSendRefusalMessage } from "../components/chat/MessageStatusIcon";
 import { sendChannelMessage } from "../lib/api/channel-conversations";
 import { ApiRequestError } from "../lib/api/client";
 import { uploadMedia } from "../lib/api/messages";
@@ -218,9 +219,9 @@ export function ChatPage() {
           // that closed while the thread was open, so what the composer
           // believes is refreshed too and it gives way to the notice.
           toast.error(
-            error instanceof Error && error.message
-              ? error.message
-              : t("chat.sendErrors.unknown"),
+            getSendRefusalMessage(t, error, {
+              templates: channelCapabilities?.templates,
+            }),
           );
           void queryClient.invalidateQueries({
             queryKey: queryKeys.channelAccountCapabilities.detail(
@@ -233,7 +234,14 @@ export function ChatPage() {
       }
       handleSendMessage(content, replyToMessageId, mentionedJids);
     },
-    [channelConversation, handleClearReply, handleSendMessage, queryClient, t],
+    [
+      channelCapabilities?.templates,
+      channelConversation,
+      handleClearReply,
+      handleSendMessage,
+      queryClient,
+      t,
+    ],
   );
   const handleChannelAttachFile = useCallback(
     async (
@@ -263,12 +271,14 @@ export function ChatPage() {
         return true;
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : "Failed to send attachment",
+          getSendRefusalMessage(t, error, {
+            templates: channelCapabilities?.templates,
+          }),
         );
         return false;
       }
     },
-    [channelConversation, handleAttachFile],
+    [channelCapabilities?.templates, channelConversation, handleAttachFile, t],
   );
 
   const handleOpenSharedContact = useCallback((contact: SharedContactCard) => {

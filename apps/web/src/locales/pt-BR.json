@@ -206,7 +206,13 @@
       "mediaTooLarge": "Este arquivo é grande demais para o WhatsApp",
       "paymentIssue": "A conta do WhatsApp Business está com um problema de cobrança",
       "templateUnavailable": "Este modelo foi pausado ou desativado pelo WhatsApp",
-      "templateParameters": "Os valores não correspondem às variáveis deste modelo"
+      "templateParameters": "Os valores não correspondem às variáveis deste modelo",
+      "windowClosedNoTemplate": "A janela de resposta desta conversa foi encerrada. Você poderá escrever novamente quando o cliente enviar uma mensagem",
+      "businessNumberNotRegistered": "Seu número do WhatsApp Business não está totalmente registrado. Conclua a configuração no WhatsApp Manager",
+      "accountRestricted": "O WhatsApp restringiu temporariamente os envios deste número. Verifique a qualidade dele no WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Este tipo de mensagem precisa do número de telefone do cliente, que o WhatsApp não compartilhou",
+      "mediaTypeUnsupported": "Este canal não consegue enviar este tipo de arquivo. Converta-o para PDF, JPEG, PNG ou MP4",
+      "attachmentTooLarge": "Este arquivo é grande demais para este canal"
     },
     "addCaption": "Adicione uma legenda…",
     "allCaughtUp": "Tudo em dia!",
@@ -1934,7 +1940,9 @@
         "humanAgent": "Responder por até 7 dias (Human Agent)",
         "humanAgentHint": "Envia respostas entre 24 horas e 7 dias após a última mensagem do cliente com a tag HUMAN_AGENT. Ative somente se a Meta aprovou a permissão Human Agent para o seu app; caso contrário, essas respostas falham.",
         "helpLink": "Abrir o guia da Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Sem envios: a Meta não aceita mais o token de acesso desta conta. Substitua-o para voltar a enviar. As mensagens recebidas e todas as conversas são mantidas.",
+      "replaceToken": "Substituir token"
     }
   },
   "sla": {

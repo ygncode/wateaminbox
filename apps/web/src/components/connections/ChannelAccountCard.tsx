@@ -1,5 +1,6 @@
 import {
   Edit2,
+  KeyRound,
   Loader2,
   MoreVertical,
   Power,
@@ -84,7 +85,15 @@ export function ChannelAccountCard({
   // A Meta account in error could not subscribe the app to its webhooks
   // (a token without the permission, usually). The token is still stored, so
   // trying again is the same call as resuming.
-  const subscriptionFailed = isMeta && account.status === "error";
+  // ...unless Meta stopped accepting the token itself. Resuming would use
+  // the same dead token; the account needs a new one, pasted into the
+  // connect form, which updates this account and keeps its conversations.
+  const tokenInvalid =
+    isMeta &&
+    account.status === "error" &&
+    account.providerStatus === "token_invalid";
+  const subscriptionFailed =
+    isMeta && account.status === "error" && !tokenInvalid;
   const canResume = isPaused || webhookLost || subscriptionFailed;
   const isBusy = isPausing || isResuming;
   const name = account.displayName?.trim() || entry?.name || account.channel;
@@ -211,6 +220,7 @@ export function ChannelAccountCard({
             !isLive &&
             !webhookLost &&
             !subscriptionFailed &&
+            !tokenInvalid &&
             !needsRelink && (
               <p className="truncate text-xs text-warning">
                 {account.providerStatus.split("_").join(" ")}
@@ -263,7 +273,7 @@ export function ChannelAccountCard({
                   <Edit2 className="h-4 w-4 text-fg-subtle" />
                   {t("connections.rename", "Rename")}
                 </button>
-                {needsRelink ? (
+                {needsRelink || tokenInvalid ? (
                   <button
                     type="button"
                     className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-start text-sm text-accent transition-colors hover:bg-accent-soft"
@@ -272,8 +282,14 @@ export function ChannelAccountCard({
                       setShowMenu(false);
                     }}
                   >
-                    <QrCode className="h-4 w-4" />
-                    {t("connections.linkAgain")}
+                    {tokenInvalid ? (
+                      <KeyRound className="h-4 w-4" />
+                    ) : (
+                      <QrCode className="h-4 w-4" />
+                    )}
+                    {tokenInvalid
+                      ? t("connections.meta.replaceToken")
+                      : t("connections.linkAgain")}
                   </button>
                 ) : canResume ? (
                   <button
@@ -345,6 +361,17 @@ export function ChannelAccountCard({
         <p className="border-t border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs leading-5 text-warning">
           {t("connections.meta.subscriptionFailed")}
         </p>
+      )}
+
+      {tokenInvalid && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-warning/30 bg-warning-soft px-3.5 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-warning">
+            {t("connections.meta.tokenInvalidNotice")}
+          </p>
+          <Button size="sm" variant="outline" onClick={onRelink}>
+            {t("connections.meta.replaceToken")}
+          </Button>
+        </div>
       )}
 
       {needsRelink && (

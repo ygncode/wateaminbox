@@ -206,7 +206,13 @@
       "mediaTooLarge": "Fail ini terlalu besar untuk WhatsApp",
       "paymentIssue": "Akaun WhatsApp Business mempunyai masalah pengebilan",
       "templateUnavailable": "Templat ini dijeda atau dinyahdayakan oleh WhatsApp",
-      "templateParameters": "Nilai tidak sepadan dengan pemboleh ubah templat ini"
+      "templateParameters": "Nilai tidak sepadan dengan pemboleh ubah templat ini",
+      "windowClosedNoTemplate": "Tetingkap balasan untuk perbualan ini telah ditutup. Anda boleh menulis semula apabila pelanggan menghantar mesej",
+      "businessNumberNotRegistered": "Nombor WhatsApp Business anda belum didaftarkan sepenuhnya. Selesaikan persediaannya dalam WhatsApp Manager",
+      "accountRestricted": "WhatsApp telah menyekat penghantaran daripada nombor ini buat sementara. Semak kualitinya dalam WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Jenis mesej ini memerlukan nombor telefon pelanggan, yang belum dikongsi oleh WhatsApp",
+      "mediaTypeUnsupported": "Saluran ini tidak dapat menghantar jenis fail ini. Tukarkannya kepada PDF, JPEG, PNG atau MP4",
+      "attachmentTooLarge": "Fail ini terlalu besar untuk saluran ini"
     },
     "addCaption": "Tambah kapsyen…",
     "allCaughtUp": "Semua sudah selesai!",
@@ -1886,7 +1892,9 @@
         "humanAgent": "Balas sehingga 7 hari (Human Agent)",
         "humanAgentHint": "Menghantar balasan antara 24 jam dan 7 hari selepas mesej terakhir pelanggan dengan tag HUMAN_AGENT. Hidupkan hanya jika Meta telah meluluskan kebenaran Human Agent untuk aplikasi anda; jika tidak, balasan tersebut gagal.",
         "helpLink": "Buka panduan Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Tidak menghantar: Meta tidak lagi menerima token akses akaun ini. Gantikannya untuk menghantar semula. Mesej masuk dan semua perbualan dikekalkan.",
+      "replaceToken": "Ganti token"
     }
   },
   "sla": {

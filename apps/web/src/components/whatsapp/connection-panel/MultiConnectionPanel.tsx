@@ -575,9 +575,18 @@ export function MultiConnectionPanel({
                   account.channel,
                   account.provider,
                 );
-                if (entry) {
-                  setGatewayPairing({ entry, accountId: account.id });
+                if (!entry) return;
+                // A Meta account is "linked again" by pasting a new token
+                // into its connect form; the server updates the same
+                // account, so its conversations stay where they are.
+                if (
+                  entry.provider === META_PROVIDER &&
+                  metaConnectDefinition(entry.key)
+                ) {
+                  setMetaConnect(entry);
+                  return;
                 }
+                setGatewayPairing({ entry, accountId: account.id });
               }}
               onPause={() => {
                 setPausingAccountId(account.id);
