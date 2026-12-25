@@ -55,7 +55,7 @@ the route answers `503` only for a fault that will pass:
 | Workspace deleted | `200`, dropped; its binding is released |
 | Workspace suspended | `200`, dropped; the binding is kept (see below) |
 | An item that cannot be read, or an event the database will never accept | `200`; the item is dropped, counted and logged, the rest of the delivery is kept |
-| Database unreachable, workspace flags unreadable, tenant indexes not ready | `503`, Meta redelivers |
+| Database unreachable, a connection lost in mid-query, workspace flags unreadable, tenant indexes not ready | `503`, Meta redelivers |
 | The account is being connected at this moment (binding `pending` for under 2 minutes) | `503`, Meta redelivers |
 | Bad or missing signature | `401` |
 
@@ -65,11 +65,15 @@ to 4 seconds and answers; whatever is left is applied by the event retry
 queue, in delivery order, within seconds. A large batch therefore cannot keep
 Meta waiting, and a crash after the answer loses nothing.
 
-Nothing is skipped silently. Each request logs one line
-(`Meta webhook delivery had items that were not stored`) with a count per
-reason, for example `whatsapp:message:sender_missing` or
+What a delivery contains but is not stored is counted. Each request logs one
+line (`Meta webhook delivery had items that were not stored`) with a count
+per reason, for example `whatsapp:message:sender_missing`,
+`messenger:messaging:kind_not_read` (a kind of event this version does not
+read, such as an opt-in or a handover notice) or
 `whatsapp:delivery:account_paused`. Each array of a delivery is read up to
-1000 items; anything beyond that is counted as `over_delivery_limit`.
+1000 items; anything beyond that is counted as well. Two things are left
+out of the count on purpose: WhatsApp webhook fields other than `messages`,
+and an item that repeats one already read in the same delivery.
 
 Text from a webhook is cleaned before it is stored: NUL characters are
 removed, an unpaired UTF-16 surrogate becomes U+FFFD, and a text that is cut
@@ -84,10 +88,20 @@ and bindings, but messages that arrive while it is suspended are
 acknowledged and **not stored**; they are not delivered again when the
 workspace is reactivated.
 
+A failure is treated as permanent only when it is certain to repeat: data
+PostgreSQL rejects (SQLSTATE classes 22, 23 and 54), an event that
+contradicts what is stored, or a normalizer that cannot read the bytes.
+Every other failure while reading or writing the database answers `503`,
+including driver errors that carry no error code, such as "Connection
+terminated unexpectedly".
+
 **Rate limiting.** The callback URL is exempt from the API's global
 per-address limit, because every workspace's traffic arrives from the same
 few Meta addresses. Requests with a valid signature are never limited.
-Requests that fail verification are limited to 60 per minute per address.
+Requests that fail verification are limited to 60 per minute per address. A
+request without a well-formed `X-Hub-Signature-256` header is counted and
+refused before its body is read; one with a well-formed header is always
+read and checked, so genuine traffic is never refused by the limit.
 
 Accounts are connected with **credentials you paste** (IDs and an access
 token). Embedded Signup and Facebook Login are not implemented.
@@ -424,9 +438,6 @@ are kept apart:
   number, the contact profile **suggests** merging the two customers. An
   operator confirms the merge; it is audited and reversible.
 
-<!-- EXTENSION POINT (sections): a channel replaces only its own slot line
-with its section. -->
-
 ## Facebook Messenger
 
 Channel `messenger`: one Facebook Page's Messenger inbox per account. People
@@ -482,7 +493,8 @@ server:
 1. asks Meta which app the token belongs to and refuses one issued for a
    different app (it could send but would never receive);
 2. requires Meta to report both `pages_messaging` and
-   `pages_manage_metadata`, and refuses a token that expires within a day;
+   `pages_manage_metadata` (`MESSENGER_PERMISSION_MISSING`), and refuses a
+   token that expires within a day (`MESSENGER_TOKEN_SHORT_LIVED`);
 3. reads the Page the token speaks for and refuses the pair if it is not the
    Page whose ID you gave;
 4. refuses a Page that is already connected to another workspace;
@@ -490,8 +502,11 @@ server:
    connection-slot limit, and subscribes the Page to the app
    (`POST /{page-id}/subscribed_apps`).
 
-**Disconnect** pauses delivery, removes the Page's subscription and keeps the
-token. **Archive & unlink** erases the token and frees the Page.
+**Disconnect** pauses delivery and keeps the token. **Archive & unlink**
+erases the token and frees the Page. The app's installation on the Page is
+shared with the Instagram account linked to the same Page: it is removed
+only when neither a Messenger account nor an Instagram account still uses
+it, in any workspace.
 
 If Meta reports a revoked or expired token, the account shows an error. In
 **Settings → Connections**, connect the same Page again with a new Page token.
@@ -530,7 +545,10 @@ name and can be renamed by hand.
 - **Image, video, audio and file** attachments up to 25 MB, uploaded with
   the message (nothing has to be publicly reachable). Messenger attachments
   carry no caption: text typed with a file is sent as a message of its own
-  just before it.
+  just before it. If the file then fails, the message is marked failed with
+  `messenger_attachment_failed_after_caption`, whatever the reason was, and
+  **Retry** sends the file alone: the customer does not get the caption a
+  second time.
 - **Seen** receipts: opening a conversation shows the person their messages
   were seen (`mark_seen`).
 - Not available: reactions from the Page (the API has none), editing or
@@ -574,6 +592,8 @@ person's enquiry, never for automated or promotional messages.
   before acknowledging it; even after a restart it can confirm the original
   message. Delivery and read receipts are saved the same way. A receipt for
   an unknown message can wait up to ten minutes for that message to appear.
+  A receipt that names a caption sent ahead of a file is complete once the
+  file's message is updated; the caption is not a stored message.
 - **Handover protocol.** If another app is the Page's primary receiver, this
   server still reads the conversation through the `standby` channel, but
   Meta may refuse sends until the thread is passed to this app.
@@ -690,9 +710,10 @@ Choose **Instagram**, paste the Page ID and the token. The server:
    above.
 
 The account is listed under its Instagram name and `@username`. **Disconnect**
-pauses delivery and keeps the token. **Archive & unlink** erases the token;
-the app is uninstalled from the Page unless a Messenger account on the same
-Page still needs it.
+pauses delivery and keeps the token. **Archive & unlink** erases the token.
+The app's installation on the Page is shared with a Messenger account on
+the same Page: it is removed only when neither still uses it, in any
+workspace. Pausing or removing either account leaves the other receiving.
 
 If Meta reports the token as revoked or expired, sends fail with
 `instagram_token_invalid` and the account shows an error with **Replace
@@ -734,6 +755,10 @@ Requests folder older than 30 days, and comments (a different product).
   and **audio** (AAC, M4A, WAV; 25 MB). A caption is sent as a text message
   just before the file. Other formats, and documents such as PDF, are
   refused before Meta is contacted.
+- When a message goes out in several parts (a caption and its file, or a
+  long text in pieces) and a later part fails, the message is marked failed
+  with `instagram_partially_sent`, whatever the reason was. **Retry** sends
+  only the parts that were not delivered.
 - A **heart reaction** on a customer's message. The API lets an account
   send no other reaction. Taking the heart back in the inbox removes it
   here only: the inbox does not forward a removed reaction to any
@@ -767,8 +792,9 @@ last message are sent with the `HUMAN_AGENT` tag. This needs the **Human
 Agent** permission approved for your app in App Review; without it Meta
 refuses every tagged message. Only messages are covered: reactions
 and "seen" stay limited to the 24 hours. The choice is stored on the account
-(`provider_metadata.humanAgent`); to change it, archive the account and
-connect it again.
+(`provider_metadata.humanAgent`); to change it, disconnect the account and
+connect the same account again without archiving it. Archiving would create
+a new account and leave the conversations on the old one.
 
 ### Known limits
 
@@ -776,12 +802,18 @@ connect it again.
   from what it has stored whether an echo is a message this inbox sent. An
   echo whose ID a send already has is that send. While a send to the same
   person is still in flight, the echo is held (a few seconds) until the
-  send has its ID, and nothing is guessed from the text. Only a send whose
-  answer was lost ("unconfirmed") is matched by conversation and text, and
-  settled by its echo, within 15 minutes; after that it stays "unconfirmed".
-  The remaining case that cannot be told apart: a send's answer is lost
-  **and** a teammate types the identical text in the Instagram app within
-  those 15 minutes. One of the two is then taken for the other.
+  send has its ID, and nothing is guessed from the text. Only a **text**
+  send whose answer was lost ("unconfirmed") is matched by conversation and
+  text, and settled by its echo, within 15 minutes; after that it stays
+  "unconfirmed". The remaining case that cannot be told apart: a text send's
+  answer is lost **and** a teammate types the identical text in the
+  Instagram app within those 15 minutes. One of the two is then taken for
+  the other.
+- A photo, video or audio send whose answer was lost is never settled by an
+  echo, because Instagram gives nothing to tell one file from another. The
+  send stays "unconfirmed" for a person to check, and the echo is stored as
+  a message of its own. If the unconfirmed file did go out, the conversation
+  shows it twice: once unconfirmed and once as the stored echo.
 - Echoes, reactions, read receipts, unsends, edits and name lookups are
   written to the workspace's event inbox before the webhook is answered and
   applied from there moments later, so a restart does not lose them. A
@@ -794,16 +826,20 @@ connect it again.
 ## Operations
 
 - **Token expired or revoked**: sends fail with `whatsapp_token_invalid` (or
-  the channel's equivalent). For WhatsApp the account then shows an error
-  with **Replace token**. Connect the same asset again with a new token; the
-  existing account is updated and keeps its conversations. Do not archive
-  the account first.
+  the channel's equivalent). On all three channels the account then shows
+  an error with **Replace token**. Connect the same asset again with a new
+  token; the existing account is updated and keeps its conversations. Do not
+  archive the account first. The account is marked only when the refused
+  request carried the token the account currently holds, so a request that
+  was still on its way with an old token cannot disable a token that
+  replaced it.
 - **Rotating the app secret**: Meta signs with the new secret immediately.
   Update `META_APP_SECRET` and restart the API; deliveries in between fail
   verification with `401` and Meta retries them.
 - **Rate limits**: Graph rate-limit answers are retried with the delay Meta
-  asks for, for at most 24 hours from when the message was queued (or last
-  retried by a person). After that the message is marked failed with the
+  asks for. A message is given up on once it is more than 24 hours old
+  (counted from when it was queued, or last retried by a person) **and** has
+  been attempted at least 5 times; it is then marked failed with the
   rate-limit reason. This limit applies to every channel provider's
   transient failures, not only to Meta. WhatsApp error 131048 ("spam rate
   limit") is a restriction on the business number, not a throughput limit:
@@ -818,9 +854,9 @@ connect it again.
   account only.
 - **Statuses for unknown messages**: a status or reaction that names a
   message this workspace does not hold (sent by another tool on the same
-  number, or before the account was connected) is retried for at most one
-  hour or 12 attempts and then quarantined in the event inbox with
-  `message_dependency_expired`. This limit applies to every channel
+  number, or before the account was connected) is retried for one hour
+  from when it was first received and then quarantined in the event inbox
+  with `message_dependency_expired`. This limit applies to every channel
   provider.
 - **Media**: inbound files are fetched after the message arrives, through the
   attachment queue, with the account's token, only over HTTPS and only from
@@ -841,6 +877,29 @@ connect it again.
   `Authorization` header. If outbound HTTPS from the API passes through a
   TLS-inspecting proxy that logs URLs, that proxy records the token at
   connect time.
+
+## Known limits and follow-ups
+
+- **Event inbox rows are never deleted.** Nothing removes `applied` or
+  `quarantined` rows from a workspace's `channel_event_inbox`, except
+  permanently deleting the channel account. This was already so for
+  Telegram and the gateways. The Meta channels add about three rows per
+  inbound message, one per delivery status, and one per follow-up job
+  (echo, receipt, reaction); follow-up rows of Instagram hold the message
+  text. The growth has not been measured. Deleting settled rows after a
+  period longer than Meta's 7-day redelivery window is planned as a
+  separate change.
+- **The quarantine query lists follow-up jobs too.** Rows whose
+  `external_event_scope` is `messenger:follow-up:v1` or
+  `instagram:follow-up:v1` are follow-up jobs, not provider events. A
+  quarantined one with `message_dependency_missing` is a receipt, reaction
+  or echo for a message this workspace does not hold.
+- **Nothing here was run against the live Meta API.** Request and response
+  shapes, error codes and the default Graph version come from Meta's
+  documentation. In particular, that removing the app from a Page
+  (`DELETE /{page-id}/subscribed_apps`) also stops the linked Instagram
+  account's deliveries is taken from that documentation; the code keeps the
+  installation while either channel uses the Page.
 
 ## Adding another Meta channel (for contributors)
 

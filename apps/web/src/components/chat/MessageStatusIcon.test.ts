@@ -22,7 +22,6 @@ class Refusal extends Error {
   }
 }
 
-// Review 1, finding 21.
 describe("send failure wording", () => {
   test("a refusal is translated by its code, not shown in the server's English", () => {
     const closed = new Refusal(

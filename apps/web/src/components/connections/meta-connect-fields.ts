@@ -37,14 +37,11 @@ const ACCESS_TOKEN = /^[A-Za-z0-9_|.-]{20,1024}$/;
 /**
  * The connect form of each Meta channel, by catalog entry key.
  *
- * EXTENSION POINT: one entry per channel, keyed by its catalog entry key.
- * The shared `MetaConnectDialog` renders whatever is listed here; a channel
- * adds its fields and its `connections.meta.<i18nKey>` strings and nothing
- * else. A channel replaces only its own slot line, so branches adding
- * different channels merge without a conflict.
+ * One entry per channel, keyed by its catalog entry key. The shared
+ * `MetaConnectDialog` renders whatever is listed here; a channel adds its
+ * fields and its `connections.meta.<i18nKey>` strings and nothing else.
  */
 export const META_CONNECT_DEFINITIONS: Record<string, MetaConnectDefinition> = {
-  // instagram:
   instagram: {
     channel: "instagram",
     i18nKey: "instagram",
@@ -77,7 +74,6 @@ export const META_CONNECT_DEFINITIONS: Record<string, MetaConnectDefinition> = {
       },
     ],
   },
-  // messenger:
   messenger: {
     channel: "messenger",
     i18nKey: "messenger",

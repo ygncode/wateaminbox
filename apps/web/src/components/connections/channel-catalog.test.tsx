@@ -31,15 +31,11 @@ const AVAILABLE: ChannelProviderAvailability[] = [
 
 describe("channel catalog", () => {
   test("offers every channel the spine models, with the built adapters live", () => {
-    // EXTENSION POINT: a new Meta channel replaces only its own slot line,
-    // so branches adding different channels merge without a conflict.
     const live = [
       "whatsapp_linked_device",
       "whatsapp_cloud_api",
       "telegram_bot",
-      // messenger:
       "messenger",
-      // instagram:
       "instagram",
     ];
     expect(

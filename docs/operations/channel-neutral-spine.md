@@ -90,8 +90,8 @@ picker; WhatsApp continues into QR pairing, Telegram asks for a BotFather
 token. A provider the workspace may not connect is shown disabled with the
 server's own reason, from `GET /channel-accounts/providers`.
 
-The Meta channels (WhatsApp Business Platform, and Messenger and Instagram
-as they land) are configured per deployment with one Meta app and enabled per
+The Meta channels (WhatsApp Business Platform, Messenger and Instagram) are
+configured per deployment with one Meta app and enabled per
 workspace with the `meta_cloud` provider; see
 [docs/channels/meta.md](../channels/meta.md).
 
@@ -400,40 +400,132 @@ Still incomplete before claiming the RFC finished:
   edit or deletion that names a message the workspace does not hold stays
   `pending` in `channel_event_inbox` with `message_dependency_missing` and is
   retried, because such an event can arrive seconds before its message. It
-  is retried for at most 60 minutes after it was received or 12 attempts,
-  whichever comes first, and is then `quarantined` with
-  `message_dependency_expired`. Before this limit such a row was retried
-  every 15 minutes without end.
+  is retried until 60 minutes after it was **first received** and is then
+  `quarantined` with `message_dependency_expired`. The number of attempts
+  does not shorten the wait: a provider that delivers the same event again
+  while it waits (a gateway resends within seconds) adds attempts only. A
+  quarantined row keeps its reason when the provider delivers the event yet
+  again. Before this limit such a row was retried every 15 minutes without
+  end.
 - **Events PostgreSQL rejects.** An event whose application fails with a
   data exception (SQLSTATE class 22) is quarantined at once: the same data
   fails the same way on every attempt.
 - **Fairness.** The event retry poller applies one event per pass and starts
   each pass after the workspace it served last, so a workspace with many due
-  events does not delay the others.
+  events does not delay the others. Within one API process; each replica
+  keeps its own position.
 - **Transient send failures.** An outbound intent that keeps failing for a
   reason that may pass (rate limit, provider or storage unavailable) is
-  retried with backoff for at most 24 hours from when it was created, or
-  from when a person last pressed Retry. It is then marked `failed`; its
-  `last_error_code` is `retry_window_expired:<last reason>` and the message
-  shows the last reason.
+  retried with backoff. It is given up on when it is more than 24 hours old
+  (from when it was created, or from when a person last pressed Retry)
+  **and** has been attempted at least 5 times. Both conditions are needed
+  because an intent is not attempted at all while its account is offline: a
+  message queued for a phone or gateway that was down for a day is a day
+  old on its first attempt, and still gets its attempts. It is then marked
+  `failed`; its `last_error_code` is `retry_window_expired:<last reason>`
+  and the message shows the last reason.
 - **Concurrent sends.** The outbound poller keeps up to 4 sends in flight,
-  never two for the same channel account, so an account's messages leave in
-  the order they were written and one slow provider call delays only that
-  account. A send in flight renews its 30-second lease every 10 seconds (for
-  at most 5 minutes), so lease recovery on this or another API replica does
-  not mark a running send as uncertain. On shutdown the API waits for sends
-  in flight, within its shutdown deadline, before it closes the database
-  pools. A send still running at the deadline is recorded as uncertain by
-  lease recovery after the restart, as before.
+  never two for the same channel account, so one slow provider call delays
+  only that account. A send in flight renews its 30-second lease every 10
+  seconds (for at most 5 minutes), so lease recovery on this or another API
+  replica does not mark a running send as uncertain. On shutdown the API
+  waits for sends in flight, within its shutdown deadline, before it closes
+  the database pools. A send still running at the deadline is recorded as
+  uncertain by lease recovery after the restart, as before.
+- **Order of an account's messages.** One API process sends an account's
+  messages one at a time, oldest due first. Order is not guaranteed in two
+  cases, both unchanged by the concurrency above: a message that gets a
+  passing failure is retried later, after messages queued behind it; and
+  two API replicas can each hold a send for the same account.
 
 To list what was given up on in one workspace:
 
 ```sql
-SELECT kind, last_error_code, count(*)
+SELECT external_event_scope, kind, last_error_code, count(*)
 FROM <tenant>.channel_event_inbox
 WHERE status = 'quarantined'
-GROUP BY 1, 2;
+GROUP BY 1, 2, 3;
 ```
+
+Rows whose `external_event_scope` ends in `:follow-up:v1` are follow-up jobs
+of the Meta channels, not provider events.
+
+## What changes for existing providers
+
+The Meta channels are off until an operator sets `META_*`: no Meta adapter
+is registered, the Meta follow-up pollers find no workspace to visit, and
+the webhook answers `404`. Migration 120 adds one empty public table and
+changes no tenant schema. The following changes to shared code take effect
+for Telegram, the gateways and linked-device WhatsApp as soon as this
+version is deployed, whether or not Meta is configured.
+
+**Sending**
+
+1. Up to 4 channel accounts send at the same time (one message at a time
+   per account), and a send in flight renews its lease. Before, one send ran
+   at a time for the whole deployment.
+2. A send that keeps getting a passing failure is given up on once it is
+   more than 24 hours old and has been attempted at least 5 times. Before,
+   it was retried without end. A message that waited a day for an offline
+   account is not failed on its first attempts.
+3. **Retry** also works for a message the provider accepted and later
+   reported as failed. The same intent is queued again with a new
+   `attemptKey`; no second message is written. Before, Retry answered `404`
+   for such a message on a channel account.
+4. A permanently failed send stores the adapter's error code in
+   `messages.metadata.error`, and Retry clears it.
+5. `POST /api/messages` (for a contact on a channel account) and Retry ask
+   the adapter for its capabilities and refuse a message the channel cannot
+   send: a closed messaging window (`409 MESSAGING_WINDOW_CLOSED`), a
+   message type the adapter does not list as enabled
+   (`400 MESSAGE_TYPE_UNSUPPORTED`), or a file outside the content types or
+   size the adapter lists (`400`). Linked-device WhatsApp is exempt from the
+   message-type rule. Telegram and linked-device WhatsApp report no
+   messaging window and no content-type list, so for Telegram only the
+   message-type rule can newly refuse anything; a gateway is held to
+   whatever its own capabilities say. When
+   capabilities cannot be read, nothing is refused here and the dispatcher
+   decides, as before. For a gateway that does not answer, the capability
+   call can add up to 20 seconds to these two routes.
+
+**Receiving**
+
+6. An event about a message that is not stored is quarantined 60 minutes
+   after it was first received. Before, it was retried every 15 minutes
+   without end. On the first passes after the upgrade, every such row that
+   is already older than 60 minutes is quarantined when its next retry
+   comes due (within 15 minutes of the deploy), one row per poller pass and
+   in turn between workspaces. The poller logs these as a count per minute
+   (`Channel events about messages that are not stored`), not one line per
+   row. To see how many rows this will be before deploying:
+
+   ```sql
+   SELECT count(*) FROM <tenant>.channel_event_inbox
+   WHERE status = 'pending'
+     AND last_error_code = 'message_dependency_missing'
+     AND received_at < now() - interval '60 minutes';
+   ```
+
+7. An event whose application fails with a PostgreSQL data exception
+   (SQLSTATE class 22) is quarantined at once instead of being retried.
+8. The event retry poller takes turns between workspaces instead of always
+   starting from the lowest workspace ID.
+9. A `failed` delivery status now overrides a message that was `sent` (it
+   already overrode `pending`), and stores the provider's error code and
+   detail in `messages.metadata`.
+10. More of an event is stored for display: `endpoint.upsert` provider
+    metadata is merged into the endpoint, and a shared location or contact
+    card in a message's provider metadata is copied into `messages.metadata`.
+
+**Small extra queries**
+
+11. Opening a conversation runs one query to decide whether to queue a
+    provider read receipt (queued only for Meta accounts).
+12. Pairing a linked-device WhatsApp number runs one query to refuse a
+    number that is already connected as WhatsApp Business in the workspace.
+13. Deleting a workspace runs one query for Meta bindings to release.
+14. Permanently deleting a channel account also deletes its Meta binding
+    rows.
 
 ## Known CI flakes
 
