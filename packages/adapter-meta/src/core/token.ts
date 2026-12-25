@@ -17,6 +17,11 @@ export interface MetaTokenInfo {
  * subscribed to it, so a token from some other app would connect an account
  * that sends but never receives. This is the only way to see that before it
  * happens.
+ *
+ * `debug_token` takes the inspected token as the `input_token` query
+ * parameter; there is no header or body form. It is sent over TLS straight to
+ * Graph and never logged here, but a deployment that routes outbound HTTPS
+ * through a TLS-inspecting proxy that logs URLs would record it there.
  */
 export async function inspectMetaAccessToken(
   graph: MetaGraphClient,

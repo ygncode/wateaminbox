@@ -129,7 +129,12 @@ export function parseWhatsAppTemplate(value: unknown): WhatsAppTemplate | null {
   return template;
 }
 
-/** The approved templates of a business account. */
+/**
+ * The approved templates of a business account: the first
+ * `MAX_TEMPLATES` of them, or with `filter.name` every language of the one
+ * template with exactly that name (how a template beyond the first pages is
+ * still found).
+ */
 export async function listWhatsAppTemplates(
   graph: MetaGraphClient,
   accessToken: string,
@@ -186,12 +191,29 @@ export class WhatsAppTemplateInputError extends Error {
 
 const MAX_PARAMETER_LENGTH = 1024;
 
+/**
+ * The order a component's parameters are sent in.
+ *
+ * Positional parameters carry no name: WhatsApp fills `{{1}}` with the first
+ * entry of the array, `{{2}}` with the second, whatever order the text uses
+ * them in. A translated template often reorders them ("Bestellung {{2}} für
+ * {{1}}"), so the order of appearance - which is right for a form - would
+ * swap the values the customer reads. Named parameters are matched by name
+ * and keep their order.
+ */
+export function templateParameterOrder(variables: readonly string[]): string[] {
+  const positional = variables.every((variable) => /^\d+$/.test(variable));
+  return positional
+    ? [...variables].sort((left, right) => Number(left) - Number(right))
+    : [...variables];
+}
+
 function parameters(
   variables: readonly string[],
   values: Readonly<Record<string, string>> | undefined,
   where: string,
 ): Record<string, unknown>[] {
-  return variables.map((variable) => {
+  return templateParameterOrder(variables).map((variable) => {
     const value = values?.[variable]?.trim();
     if (!value) {
       throw new WhatsAppTemplateInputError(`${where}_parameter_missing`);

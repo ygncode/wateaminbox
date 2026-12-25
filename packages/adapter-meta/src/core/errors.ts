@@ -67,6 +67,16 @@ export function classifyMetaSendFailure(
   }
   if (error instanceof MetaGraphError) {
     if (error.kind === "http") {
+      // The channel's own table is asked first: it can name a code that the
+      // generic rules below would otherwise read as "slow down" or as a
+      // dead token, and a named code is a final answer. The one exception
+      // is a fault on Meta's side (HTTP 5xx), which says nothing about the
+      // request whatever code comes with it; that keeps its own rule below.
+      const named =
+        error.code !== undefined ? options.knownCodes?.[error.code] : undefined;
+      if (named && !error.serverFault) {
+        return { outcome: "permanent_failure", errorCode: named };
+      }
       if (error.rateLimited) {
         return {
           outcome: "transient_failure",
@@ -80,9 +90,6 @@ export function classifyMetaSendFailure(
           errorCode: `${prefix}_token_invalid`,
         };
       }
-      const known =
-        error.code !== undefined ? options.knownCodes?.[error.code] : undefined;
-      if (known) return { outcome: "permanent_failure", errorCode: known };
       // Meta's own fault. It answered, so nothing was sent - but only a
       // request that was not the send itself is safe to repeat blindly.
       if (error.serverFault) {

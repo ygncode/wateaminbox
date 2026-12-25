@@ -19,6 +19,7 @@ import {
   uploadWhatsAppMedia,
 } from "./api.js";
 import {
+  isWhatsAppBsuid,
   isWhatsAppId,
   WHATSAPP_CLOUD_MESSAGE_SCOPE,
   WHATSAPP_ERROR_CODES,
@@ -28,7 +29,10 @@ import {
 export interface WhatsAppOutboundContext {
   accessToken: string;
   phoneNumberId: string;
-  /** The customer's WhatsApp ID (digits). */
+  /**
+   * Who the message goes to: the customer's phone number (digits) when it is
+   * known, otherwise their business-scoped user ID.
+   */
   recipient: string;
   /** When the customer last wrote, or null when they never have. */
   lastInboundAt: string | null;
@@ -59,25 +63,73 @@ export interface WhatsAppTransportPorts {
     companyId: string,
     attachment: Record<string, unknown> | undefined,
   ): Promise<WhatsAppOutboundFile>;
+  /**
+   * Told who WhatsApp says the recipient is, after a send it accepted. The
+   * WhatsApp ID can differ from the number that was dialled; the host
+   * records it so the reply lands in the conversation the message left
+   * from. Best effort: a failure here must not fail the send.
+   */
+  recordRecipient?(
+    target: WhatsAppOutboundTarget,
+    recipient: { sentTo: string; waId?: string; userId?: string },
+  ): Promise<void>;
 }
 
 export const WHATSAPP_TEXT_LIMIT = 4096;
 export const WHATSAPP_CAPTION_LIMIT = 1024;
 
-/** MIME types the Cloud API accepts for each media message type. */
-const SUPPORTED_MEDIA: Readonly<Record<string, readonly string[]>> = {
-  image: ["image/jpeg", "image/png"],
-  video: ["video/mp4", "video/3gpp"],
-  audio: ["audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"],
-  sticker: ["image/webp"],
-};
-const MEDIA_LIMIT_BYTES: Readonly<Record<string, number>> = {
+/**
+ * MIME types the Cloud API documents for each media message type
+ * ("Supported media types"). Nothing else is offered or uploaded: Meta
+ * rejects an undocumented type at upload, and a message that was accepted
+ * here only to fail there reads as the product losing it.
+ *
+ * `image/webp` is left out of `image` on purpose. Meta takes a static WebP
+ * as an image and rejects an animated one, and the two cannot be told apart
+ * without decoding the file.
+ */
+export const WHATSAPP_MEDIA_TYPES: Readonly<Record<string, readonly string[]>> =
+  {
+    image: ["image/jpeg", "image/png"],
+    video: ["video/mp4", "video/3gpp"],
+    audio: ["audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"],
+    sticker: ["image/webp"],
+    document: [
+      "text/plain",
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+  };
+export const WHATSAPP_MEDIA_LIMIT_BYTES: Readonly<Record<string, number>> = {
   image: 5 * 1024 * 1024,
   video: 16 * 1024 * 1024,
   audio: 16 * 1024 * 1024,
+  // Meta allows 500 KB for an animated sticker and 100 KB for a static one;
+  // which one a file is cannot be told without decoding it.
   sticker: 500 * 1024,
   document: 100 * 1024 * 1024,
 };
+
+/**
+ * The media message type a file is sent as, or null when WhatsApp documents
+ * no way to send it. A file of the asked-for type is sent as that type; one
+ * that is a documented document type is sent as a document whatever was
+ * asked for (a PDF attached as an "image").
+ */
+export function whatsAppMediaKind(
+  wanted: string,
+  contentType: string,
+): string | null {
+  const asked = wanted === "voice" ? "audio" : wanted;
+  if (WHATSAPP_MEDIA_TYPES[asked]?.includes(contentType)) return asked;
+  if (WHATSAPP_MEDIA_TYPES.document!.includes(contentType)) return "document";
+  return null;
+}
 
 const MESSAGE_ACTIONS: ReadonlySet<string> = new Set(["reaction", "mark_read"]);
 
@@ -102,16 +154,14 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
     let sendAttempted = false;
     try {
       const context = await this.#ports.resolveOutboundContext(intent);
-      if (!isWhatsAppId(context.recipient)) {
-        throw new MetaLocalFailureError("whatsapp_conversation_invalid");
-      }
+      const address = recipientAddress(context.recipient);
       const payload = intent.normalizedPayload;
       const messageType = stringValue(payload.messageType) ?? "text";
       const text = stringValue(payload.textContent) ?? "";
       const replyTo = stringValue(payload.replyToExternalMessageId);
       const message: Record<string, unknown> = {
         recipient_type: "individual",
-        to: context.recipient,
+        ...address,
         ...(replyTo ? { context: { message_id: replyTo } } : {}),
       };
 
@@ -150,16 +200,13 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
             firstAttachment(payload.attachments),
           );
           const contentType = baseType(file.contentType);
-          const wanted = messageType === "voice" ? "audio" : messageType;
-          // WhatsApp takes a narrow set of formats as playable media and
-          // anything at all as a document. A file outside the set (a WebM
-          // voice note, a GIF) is delivered as a document rather than lost.
-          const kind =
-            wanted === "document" ||
-            SUPPORTED_MEDIA[wanted]?.includes(contentType)
-              ? wanted
-              : "document";
-          if (file.data.byteLength > (MEDIA_LIMIT_BYTES[kind] ?? 0)) {
+          // Checked where the message was composed as well; this is the
+          // gate for a send that arrived by another road.
+          const kind = whatsAppMediaKind(messageType, contentType);
+          if (!kind) {
+            throw new MetaLocalFailureError("whatsapp_media_type_unsupported");
+          }
+          if (file.data.byteLength > (WHATSAPP_MEDIA_LIMIT_BYTES[kind] ?? 0)) {
             throw new MetaLocalFailureError("whatsapp_media_too_large");
           }
           const mediaId = await uploadWhatsAppMedia(
@@ -185,12 +232,23 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
       }
 
       sendAttempted = true;
-      const messageId = await sendWhatsAppMessage(
+      const receipt = await sendWhatsAppMessage(
         this.#graph,
         context.accessToken,
         context.phoneNumberId,
         message,
       );
+      const messageId = receipt.messageId;
+      if (this.#ports.recordRecipient && (receipt.waId || receipt.userId)) {
+        // The message is sent whatever happens here.
+        await this.#ports
+          .recordRecipient(intent, {
+            sentTo: context.recipient,
+            waId: receipt.waId,
+            userId: receipt.userId,
+          })
+          .catch(() => undefined);
+      }
       return {
         // WhatsApp has taken the message. `delivered` and `read` follow as
         // status webhooks, and so does `failed` when the number turns out
@@ -235,9 +293,7 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
         );
         return { outcome: "confirmed" };
       }
-      if (!isWhatsAppId(context.recipient)) {
-        throw new MetaLocalFailureError("whatsapp_conversation_invalid");
-      }
+      const address = recipientAddress(context.recipient);
       if (!metaMessagingWindow(context.lastInboundAt, this.#now()).open) {
         throw new MetaLocalFailureError("whatsapp_window_closed");
       }
@@ -247,7 +303,7 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
         context.phoneNumberId,
         {
           recipient_type: "individual",
-          to: context.recipient,
+          ...address,
           type: "reaction",
           reaction: {
             message_id: messageId,
@@ -269,6 +325,19 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
       );
     }
   }
+}
+
+/**
+ * How a recipient is named in a send request: `to` for a phone number,
+ * `recipient` for a business-scoped user ID (Meta: "Business-scoped user
+ * IDs", send message request).
+ */
+function recipientAddress(
+  recipient: string,
+): { to: string } | { recipient: string } {
+  if (isWhatsAppId(recipient)) return { to: recipient };
+  if (isWhatsAppBsuid(recipient)) return { recipient };
+  throw new MetaLocalFailureError("whatsapp_conversation_invalid");
 }
 
 function baseType(value: string): string {

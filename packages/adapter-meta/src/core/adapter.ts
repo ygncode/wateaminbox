@@ -18,16 +18,44 @@ import {
 } from "./signature.js";
 import {
   type MetaRoutedDelivery,
+  type MetaSkipReporter,
   type MetaWebhookEntry,
   type MetaWebhookObject,
   MetaWebhookPayloadError,
   parseMetaWebhook,
 } from "./webhook.js";
 
+/**
+ * The person an identifier in a delivery belongs to, as the host already
+ * files them.
+ *
+ * Some channels name one person by more than one identifier (WhatsApp: a
+ * phone number and a business-scoped user ID, either of which may be absent
+ * from a given webhook). The host owns the record of which identifiers are
+ * the same person; a normalizer only asks.
+ */
+export interface MetaResolvedIdentity {
+  /** The `externalId` of the person's endpoint, and their thread's ID. */
+  externalId: string;
+  /** Their phone number in international digits, when the host knows it. */
+  phone?: string;
+}
+
 export interface MetaNormalizationContext {
   companyId: string;
   channelAccountId: string;
   receivedAt: string;
+  /**
+   * Told about every item of the delivery that was not turned into an
+   * event, so the host can count and log it. Optional: without it a
+   * normalizer still skips, it just cannot say so.
+   */
+  onSkip?: MetaSkipReporter;
+  /**
+   * Identities the host resolved for this delivery, by every identifier that
+   * names the person. Absent for an identifier the host has never seen.
+   */
+  identities?: ReadonlyMap<string, MetaResolvedIdentity>;
 }
 
 export interface MetaOutboundTransport {
@@ -83,8 +111,14 @@ export abstract class MetaChannelAdapter implements ChannelAdapter {
     this.#dependencies = dependencies;
   }
 
-  /** Split one webhook entry into the accounts it concerns. Never throws. */
-  abstract splitEntry(entry: MetaWebhookEntry): MetaRoutedDelivery[];
+  /**
+   * Split one webhook entry into the accounts it concerns. Never throws.
+   * Parts that are not read at all are reported through `report`.
+   */
+  abstract splitEntry(
+    entry: MetaWebhookEntry,
+    report?: MetaSkipReporter,
+  ): MetaRoutedDelivery[];
 
   /** Normalize one account's share of an entry. */
   abstract normalizeDelivery(
