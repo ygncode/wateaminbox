@@ -257,7 +257,7 @@ export async function getMessengerUserProfile(
     .join(" ")
     .trim();
   return {
-    name: name || undefined,
+    name: optionalString(name, 200),
     pictureUrl: optionalString(result.profile_pic, 4096),
   };
 }

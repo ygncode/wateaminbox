@@ -8,8 +8,10 @@ import {
 } from "@wateaminbox/shared";
 import type { MetaNormalizationContext } from "../core/adapter.js";
 import { isMetaMediaUrl } from "../core/media.js";
+import { cleanMetaText, sanitizeMetaText } from "../core/text.js";
 import {
   isRecord,
+  MAX_META_WEBHOOK_ITEMS,
   type MetaRoutedDelivery,
   type MetaWebhookEntry,
   metaId,
@@ -37,8 +39,6 @@ const MESSENGER_REACTION_SCOPE = "messenger-reaction";
 export const MESSENGER_SEND_METADATA_PREFIX = "wateaminbox:";
 
 const MAX_TEXT = 8192;
-/** Messenger batches events; nothing legitimate comes near this. */
-const MAX_ITEMS_PER_DELIVERY = 1000;
 const MAX_ATTACHMENTS_PER_MESSAGE = 30;
 const MAX_RECEIPT_MESSAGE_IDS = 200;
 /**
@@ -162,13 +162,16 @@ export function normalizeMessengerDelivery(
   if (!isRecord(payload) || !isMessengerPsid(delivery.externalAccountId)) {
     return result;
   }
-  const messaging = Array.isArray(payload.messaging)
-    ? payload.messaging.slice(0, MAX_ITEMS_PER_DELIVERY)
-    : [];
-  const standby = Array.isArray(payload.standby)
-    ? payload.standby.slice(0, MAX_ITEMS_PER_DELIVERY - messaging.length)
-    : [];
-  const items = [...messaging, ...standby];
+  const messaging = Array.isArray(payload.messaging) ? payload.messaging : [];
+  const standby = Array.isArray(payload.standby) ? payload.standby : [];
+  if (messaging.length + standby.length > MAX_META_WEBHOOK_ITEMS) {
+    context.onSkip?.({ item: "messaging", reason: "over_delivery_limit" });
+  }
+  const primary = messaging.slice(0, MAX_META_WEBHOOK_ITEMS);
+  const items = [
+    ...primary,
+    ...standby.slice(0, MAX_META_WEBHOOK_ITEMS - primary.length),
+  ];
   const seen = new Set<string>();
   for (const item of items) {
     for (const event of normalizeItem(
@@ -454,7 +457,7 @@ function messageParts(message: Record<string, unknown>): MessagePart[] {
     }
   }
   if (referral) lines.push(referral.text);
-  const body = lines.join("\n") || undefined;
+  const body = optionalString(lines.join("\n"), MAX_TEXT);
   if (parts.length === 0) {
     if (!body) {
       const placeholder = unsupported();
@@ -569,7 +572,11 @@ export function fileNameFromUrl(value: string): string | undefined {
     const segment = decodeURIComponent(
       new URL(value).pathname.split("/").pop() ?? "",
     );
-    const clean = segment.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 200);
+    // Decoding %00 can introduce a NUL even when the webhook URL was clean.
+    const clean = cleanMetaText(
+      sanitizeMetaText(segment).replace(/[^\p{L}\p{N} ._()-]/gu, "_"),
+      200,
+    );
     return /\.[A-Za-z0-9]{1,8}$/.test(clean) ? clean : undefined;
   } catch {
     return undefined;

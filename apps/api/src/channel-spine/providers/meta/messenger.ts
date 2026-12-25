@@ -5,7 +5,6 @@ import {
   fileNameFromUrl,
   getMessengerTokenPage,
   getMessengerUserProfile,
-  inspectMetaAccessToken,
   isMessengerPsid,
   isMetaObjectId,
   isUsableMetaAccessToken,
@@ -59,6 +58,8 @@ import { type MetaChannelModule, MetaConnectError } from "./module.js";
 import {
   assertTokenBelongsToApp,
   lastInboundAt,
+  META_TOKEN_INVALID_STATUS,
+  MIN_META_TOKEN_LIFETIME_SECONDS,
   readMetaAccessTokenForSend,
 } from "./shared.js";
 
@@ -84,8 +85,6 @@ const connectSchema = z.object({
   humanAgent: optIn,
 });
 
-/** A token that dies within a day is not one to build an inbox on. */
-const MIN_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
 /** How many stored messages one receipt may move at a time. */
 const MAX_RECEIPT_MESSAGES = 250;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -211,7 +210,7 @@ async function markMessengerTokenInvalid(
         .updateTable("channel_accounts")
         .set({
           status: "error",
-          provider_status: "messenger_token_invalid",
+          provider_status: META_TOKEN_INVALID_STATUS,
           updated_at: new Date(),
         })
         .where("id", "=", target.channelAccountId)
@@ -398,6 +397,37 @@ async function applyReceipt(
     .executeTakeFirst();
   if (!conversation) return { realtime: [], missing: true };
   const watermark = receipt.watermark ? new Date(receipt.watermark) : null;
+  let queuedEcho = false;
+  if (watermark) {
+    // The shared ingress may have reserved a Page-inbox echo but left its
+    // application to the generic retry worker. Don't finish the watermark
+    // while an earlier outbound message in this thread is still queued.
+    const pending = await trx
+      .selectFrom("channel_event_inbox")
+      .select("external_event_id")
+      .where("channel_account_id", "=", channelAccountId)
+      .where("external_event_scope", "=", "meta_cloud")
+      .where("kind", "=", "message.upsert")
+      .where("status", "=", "pending")
+      .where(
+        sql<string>`normalized_event #>> '{payload,direction}'`,
+        "=",
+        "outbound",
+      )
+      .where(
+        sql<string>`normalized_event #>> '{payload,conversation,clientThreadKey}'`,
+        "=",
+        messengerThreadKey(receipt.psid),
+      )
+      .where(
+        sql<string>`COALESCE(normalized_event ->> 'providerOccurredAt', normalized_event ->> 'receivedAt')`,
+        "<=",
+        watermark.toISOString(),
+      )
+      .limit(1)
+      .executeTakeFirst();
+    queuedEcho = Boolean(pending);
+  }
   const ids = receipt.messageIds;
   const scoped = trx
     .selectFrom("messages as message")
@@ -494,7 +524,7 @@ async function applyReceipt(
       .where("message.timestamp", "<=", watermark)
       .limit(1)
       .executeTakeFirst());
-  return { realtime, missing: Boolean(outstanding) };
+  return { realtime, missing: queuedEcho || Boolean(outstanding) };
 }
 
 const followUpSchema = z.discriminatedUnion("kind", [
@@ -841,10 +871,8 @@ export function createMessengerMetaModule(
           "META_INPUT_INVALID",
         );
       }
-      await assertTokenBelongsToApp(graph, app, accessToken);
-      const token = await inspectMetaAccessToken(graph, app, accessToken);
-      // Meta lists what a token may do. When it does, a missing permission
-      // is named here rather than discovered as a silent inbox.
+      const token = await assertTokenBelongsToApp(graph, app, accessToken);
+      // Page access tokens must report both permissions before we bind.
       const missing = MESSENGER_REQUIRED_PERMISSIONS.filter(
         (permission) => !token.scopes.includes(permission),
       );
@@ -857,7 +885,7 @@ export function createMessengerMetaModule(
       }
       if (
         token.expiresAt &&
-        token.expiresAt - Date.now() / 1000 < MIN_TOKEN_LIFETIME_SECONDS
+        token.expiresAt - Date.now() / 1000 < MIN_META_TOKEN_LIFETIME_SECONDS
       ) {
         throw new MetaConnectError(
           400,

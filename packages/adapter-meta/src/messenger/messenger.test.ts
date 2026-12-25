@@ -1455,6 +1455,17 @@ describe("Messenger Graph helpers", () => {
     ).toBe(2);
   });
 
+  test("decoded file names strip NUL and use the shared code-point-safe cutoff", () => {
+    expect(fileNameFromUrl("https://cdn.fbsbx.com/v/a/re%00port.pdf")).toBe(
+      "report.pdf",
+    );
+    // The encoded non-BMP letter straddles the filename's bound.
+    const cut = `/a/${"x".repeat(195)}.pdf${encodeURIComponent("𐐀")}`;
+    expect(fileNameFromUrl(`https://cdn.fbsbx.com${cut}`)).toBe(
+      `${"x".repeat(195)}.pdf`,
+    );
+  });
+
   test("file names are taken from a URL only when they look like one", () => {
     expect(fileNameFromUrl("https://cdn.fbsbx.com/v/a/My%20Doc.pdf?x=1")).toBe(
       "My Doc.pdf",

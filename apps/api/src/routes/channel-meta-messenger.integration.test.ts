@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { MessengerAdapter } from "@wateaminbox/adapter-meta";
 import { db } from "@wateaminbox/database";
 import {
   installFakeMetaGraph,
@@ -27,6 +28,8 @@ const { dispatchMessengerFollowUp } = await import(
   "../channel-spine/providers/meta/messenger.js"
 );
 const { uploadMedia } = await import("../lib/storage.js");
+const { applyNormalizedChannelEvent, reserveNormalizedChannelEvents } =
+  await import("../channel-spine/application/event-processor.js");
 // Not a static path: the module exists only once the WhatsApp Business
 // branch is merged, and this file must load either way.
 const readReceiptModule = "../services/channel-read-receipt.service.js";
@@ -1441,6 +1444,69 @@ describe("Messenger: sending", () => {
   );
 
   integration(
+    "a read watermark survives when the Page-inbox echo is still queued",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId, accountId } = await connect(workspace);
+        const customer = newCustomer();
+        await deliver(
+          pageId,
+          fromCustomer(pageId, customer, {
+            message: { mid: "m_in", text: "hello" },
+          }),
+        );
+        const timestamp = Date.now();
+        const adapter = new MessengerAdapter({
+          resolveAppSecret: () => META_TEST_APP.appSecret,
+        });
+        const echo = echoOf(
+          pageId,
+          customer,
+          { mid: "m_deferred", text: "from Page inbox" },
+          timestamp,
+        );
+        const events = adapter.normalizeDelivery(
+          { externalAccountId: pageId, payload: { messaging: [echo] } },
+          {
+            companyId: workspace.companyId,
+            channelAccountId: accountId,
+            receivedAt: new Date(timestamp).toISOString(),
+          },
+        );
+        // Simulate the shared ingress exhausting its inline apply budget.
+        await reserveNormalizedChannelEvents(
+          workspace.tenantDb,
+          events,
+          new Date(timestamp + 60_000),
+        );
+        await deliver(
+          pageId,
+          fromCustomer(pageId, customer, { read: { watermark: timestamp } }),
+        );
+        const inbox = workspace.tenantDb
+          .selectFrom("channel_event_inbox")
+          .select("status")
+          .where("kind", "=", "messenger.receipt");
+        expect((await inbox.executeTakeFirstOrThrow()).status).toBe("pending");
+        for (const event of events)
+          await applyNormalizedChannelEvent(workspace.tenantDb, event);
+        await workspace.tenantDb
+          .updateTable("channel_event_inbox")
+          .set({ next_attempt_at: new Date(0) })
+          .where("kind", "=", "messenger.receipt")
+          .execute();
+        await drainMessengerFollowUp();
+        expect((await inbox.executeTakeFirstOrThrow()).status).toBe("applied");
+        expect(
+          (await messages(workspace)).find(
+            (m) => m.external_message_id === "m_deferred",
+          )?.status,
+        ).toBe("read");
+      });
+    },
+  );
+
+  integration(
     "a message sent from the Page's own inbox appears as outbound",
     async () => {
       await withMetaWorkspace(loaded, {}, async (workspace) => {
@@ -1992,7 +2058,7 @@ describe("Messenger: sending", () => {
           .where("id", "=", accountId);
         expect(await account.executeTakeFirst()).toEqual({
           status: "error",
-          provider_status: "messenger_token_invalid",
+          provider_status: "token_invalid",
         });
         const replacement = await connectRequest(workspace, pageId, {
           accessToken: `${TOKEN}_replacement`,
