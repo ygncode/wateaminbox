@@ -27,6 +27,13 @@ const { settleInstagramBackgroundWork } = await import(
   "../channel-spine/providers/meta/instagram.js"
 );
 const { uploadMedia } = await import("../lib/storage.js");
+// Not a static path: the module exists only once the WhatsApp Business
+// branch is merged, and this file must load either way.
+const readReceiptModule = "../services/channel-read-receipt.service.js";
+const readReceiptHookPresent = await import(readReceiptModule).then(
+  () => true,
+  () => false,
+);
 
 /**
  * Instagram messaging, end to end through the routes: the real Graph client,
@@ -2120,6 +2127,25 @@ describe("Instagram: sending", () => {
               .executeTakeFirstOrThrow()
           ).status,
         ).toBe("confirmed");
+
+        // Opening the conversation shows the person their message was seen.
+        const conversationId = await conversationOf(workspace);
+        const read = await app.request(
+          `/api/conversations/${conversationId}/read`,
+          { method: "POST", headers: workspace.headers },
+        );
+        expect(read.status).toBe(200);
+        await drainOutbound();
+        const seen = meta.sends.filter(
+          (sent) => sent.body.sender_action === "mark_seen",
+        );
+        // The hook that queues a read receipt ships with the WhatsApp
+        // Business branch. Where it is present, exactly one is sent.
+        expect(seen).toHaveLength(readReceiptHookPresent ? 1 : 0);
+        for (const action of seen) {
+          expect(action.pageId).toBe(pageId);
+          expect(action.body.recipient).toEqual({ id: customer });
+        }
 
         // "Add contact" is refused: the person has to write first.
         for (const lookup of [
