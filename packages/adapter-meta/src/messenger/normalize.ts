@@ -8,8 +8,10 @@ import {
 } from "@wateaminbox/shared";
 import type { MetaNormalizationContext } from "../core/adapter.js";
 import { isMetaMediaUrl } from "../core/media.js";
+import { cleanMetaText, sanitizeMetaText } from "../core/text.js";
 import {
   isRecord,
+  MAX_META_WEBHOOK_ITEMS,
   type MetaRoutedDelivery,
   type MetaWebhookEntry,
   metaId,
@@ -27,7 +29,6 @@ export const MESSENGER_MESSAGE_SCOPE = "messenger-message";
 /** The scope a person's Page-scoped ID (PSID) is unique in. */
 export const MESSENGER_USER_SCOPE = "messenger-user";
 const MESSENGER_REACTION_SCOPE = "messenger-reaction";
-const MESSENGER_STATUS_SCOPE = "messenger-status";
 
 /**
  * Prefix of the `metadata` string put on every message this application
@@ -38,8 +39,6 @@ const MESSENGER_STATUS_SCOPE = "messenger-status";
 export const MESSENGER_SEND_METADATA_PREFIX = "wateaminbox:";
 
 const MAX_TEXT = 8192;
-/** Messenger batches events; nothing legitimate comes near this. */
-const MAX_ITEMS_PER_DELIVERY = 1000;
 const MAX_ATTACHMENTS_PER_MESSAGE = 30;
 const MAX_RECEIPT_MESSAGE_IDS = 200;
 /**
@@ -123,8 +122,6 @@ export interface MessengerReceipt {
 export interface MessengerNormalization {
   events: NormalizedChannelEvent[];
   receipts: MessengerReceipt[];
-  /** People who wrote in this delivery, for the host to look up by name. */
-  senders: string[];
   ownEchoes: MessengerOwnEcho[];
 }
 
@@ -141,6 +138,7 @@ export interface MessengerOwnEcho {
   messageId: string;
   /** What followed the prefix in the send's `metadata`. */
   reference: string;
+  occurredAt?: string;
 }
 
 /**
@@ -153,21 +151,27 @@ export interface MessengerOwnEcho {
 export function normalizeMessengerDelivery(
   delivery: MetaRoutedDelivery,
   context: MetaNormalizationContext,
+  options: { followUpOnly?: boolean; appId?: string } = {},
 ): MessengerNormalization {
   const result: MessengerNormalization = {
     events: [],
     receipts: [],
-    senders: [],
     ownEchoes: [],
   };
   const payload = delivery.payload;
   if (!isRecord(payload) || !isMessengerPsid(delivery.externalAccountId)) {
     return result;
   }
+  const messaging = Array.isArray(payload.messaging) ? payload.messaging : [];
+  const standby = Array.isArray(payload.standby) ? payload.standby : [];
+  if (messaging.length + standby.length > MAX_META_WEBHOOK_ITEMS) {
+    context.onSkip?.({ item: "messaging", reason: "over_delivery_limit" });
+  }
+  const primary = messaging.slice(0, MAX_META_WEBHOOK_ITEMS);
   const items = [
-    ...(Array.isArray(payload.messaging) ? payload.messaging : []),
-    ...(Array.isArray(payload.standby) ? payload.standby : []),
-  ].slice(0, MAX_ITEMS_PER_DELIVERY);
+    ...primary,
+    ...standby.slice(0, MAX_META_WEBHOOK_ITEMS - primary.length),
+  ];
   const seen = new Set<string>();
   for (const item of items) {
     for (const event of normalizeItem(
@@ -175,6 +179,7 @@ export function normalizeMessengerDelivery(
       delivery.externalAccountId,
       context,
       result,
+      options,
     )) {
       // The same event can sit in both lists, and Meta batches redeliveries.
       if (seen.has(event.eventId)) continue;
@@ -184,36 +189,6 @@ export function normalizeMessengerDelivery(
     }
   }
   return result;
-}
-
-/** Delivery updates for the messages a receipt turned out to cover. */
-export function messengerStatusEvents(
-  messageIds: readonly string[],
-  status: "delivered" | "read",
-  context: MetaNormalizationContext,
-): NormalizedChannelEvent[] {
-  return messageIds.map((id) => statusEvent(id, status, context));
-}
-
-function statusEvent(
-  messageId: string,
-  status: "delivered" | "read",
-  context: MetaNormalizationContext,
-): NormalizedChannelEvent {
-  return {
-    // No provider time on purpose. Two receipts can cover the same message,
-    // and the event for it must be the same event both times.
-    ...envelope(context),
-    eventId: `messenger:${messageId}:status:${status}`,
-    kind: "delivery.update",
-    payload: {
-      messageExternalId: messageId,
-      messageIdentityScope: MESSENGER_MESSAGE_SCOPE,
-      externalEventId: `${messageId}:${status}`,
-      externalEventScope: MESSENGER_STATUS_SCOPE,
-      status,
-    },
-  };
 }
 
 function envelope(context: MetaNormalizationContext, occurredAt?: string) {
@@ -233,6 +208,7 @@ function normalizeItem(
   pageId: string,
   context: MetaNormalizationContext,
   result: MessengerNormalization,
+  options: { followUpOnly?: boolean; appId?: string },
 ): NormalizedChannelEvent[] {
   if (!isRecord(item)) return [];
   const senderId = isRecord(item.sender) ? metaId(item.sender.id) : undefined;
@@ -245,8 +221,12 @@ function normalizeItem(
     const echo = item.message.is_echo === true;
     // An echo is the Page's own message: the person is the recipient.
     const psid = echo ? recipientId : senderId;
-    if (!isMessengerPsid(psid) || psid === pageId) return [];
-    if (!echo && !result.senders.includes(psid)) result.senders.push(psid);
+    if (
+      !isMessengerPsid(psid) ||
+      psid === pageId ||
+      (echo ? senderId : recipientId) !== pageId
+    )
+      return [];
     return normalizeMessage(
       item.message,
       psid,
@@ -254,21 +234,32 @@ function normalizeItem(
       occurredAt,
       context,
       result,
+      options,
     );
   }
   // Everything else is something the person did.
-  if (!isMessengerPsid(senderId) || senderId === pageId) return [];
+  if (
+    !isMessengerPsid(senderId) ||
+    senderId === pageId ||
+    recipientId !== pageId
+  )
+    return [];
   const psid = senderId;
 
   if (isRecord(item.postback)) {
-    if (!result.senders.includes(psid)) result.senders.push(psid);
-    return normalizePostback(item.postback, psid, item, occurredAt, context);
+    return options.followUpOnly
+      ? []
+      : normalizePostback(item.postback, psid, item, occurredAt, context);
   }
   if (isRecord(item.reaction)) {
-    return normalizeReaction(item.reaction, psid, item, occurredAt, context);
+    return options.followUpOnly
+      ? []
+      : normalizeReaction(item.reaction, psid, item, occurredAt, context);
   }
   if (isRecord(item.referral)) {
-    return normalizeReferral(item.referral, psid, item, occurredAt, context);
+    return options.followUpOnly
+      ? []
+      : normalizeReferral(item.referral, psid, item, occurredAt, context);
   }
   if (isRecord(item.delivery)) {
     const messageIds = Array.isArray(item.delivery.mids)
@@ -347,6 +338,7 @@ function normalizeMessage(
   occurredAt: string | undefined,
   context: MetaNormalizationContext,
   result: MessengerNormalization,
+  options: { followUpOnly?: boolean; appId?: string },
 ): NormalizedChannelEvent[] {
   const mid = optionalString(message.mid, 512);
   if (!mid) return [];
@@ -357,19 +349,26 @@ function normalizeMessage(
     // Our own send, coming back. The message is already stored, with the
     // ID the Send API returned; storing the echo as well would show it
     // twice, and could beat the send's own result to the database. Told by
-    // the metadata and not by the app ID: a deployment may share its Meta
-    // app with a bot, and what the bot says belongs in the conversation.
+    // metadata: a deployment may share its Meta app with a bot, and what
+    // the bot says belongs in the conversation. When Meta provides app_id,
+    // it must agree, so another app cannot claim our intent reference.
     const metadata = optionalString(message.metadata, 1000);
-    if (metadata?.startsWith(MESSENGER_SEND_METADATA_PREFIX)) {
+    const senderAppId = metaId(message.app_id);
+    if (
+      metadata?.startsWith(MESSENGER_SEND_METADATA_PREFIX) &&
+      (!options.appId || !senderAppId || senderAppId === options.appId)
+    ) {
       result.ownEchoes.push({
         psid,
         messageId: mid,
         reference: metadata.slice(MESSENGER_SEND_METADATA_PREFIX.length),
+        occurredAt,
       });
       return [];
     }
   }
 
+  if (options.followUpOnly) return [];
   const parts = messageParts(message);
   const replyTo = isRecord(message.reply_to)
     ? optionalString(message.reply_to.mid, 512)
@@ -458,7 +457,7 @@ function messageParts(message: Record<string, unknown>): MessagePart[] {
     }
   }
   if (referral) lines.push(referral.text);
-  const body = lines.join("\n") || undefined;
+  const body = optionalString(lines.join("\n"), MAX_TEXT);
   if (parts.length === 0) {
     if (!body) {
       const placeholder = unsupported();
@@ -539,7 +538,7 @@ function attachmentPart(raw: unknown): MessagePart | null {
         }
       : unsupported(type);
   }
-  const kind = MEDIA_KINDS[type];
+  const kind = Object.hasOwn(MEDIA_KINDS, type) ? MEDIA_KINDS[type] : undefined;
   if (!kind) return unsupported(type);
   if (!url) return unsupported(type);
   const stickerId = metaId(payload.sticker_id);
@@ -573,7 +572,11 @@ export function fileNameFromUrl(value: string): string | undefined {
     const segment = decodeURIComponent(
       new URL(value).pathname.split("/").pop() ?? "",
     );
-    const clean = segment.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 200);
+    // Decoding %00 can introduce a NUL even when the webhook URL was clean.
+    const clean = cleanMetaText(
+      sanitizeMetaText(segment).replace(/[^\p{L}\p{N} ._()-]/gu, "_"),
+      200,
+    );
     return /\.[A-Za-z0-9]{1,8}$/.test(clean) ? clean : undefined;
   } catch {
     return undefined;

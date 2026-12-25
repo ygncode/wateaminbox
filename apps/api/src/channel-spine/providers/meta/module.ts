@@ -156,6 +156,13 @@ export interface MetaChannelModule {
    */
   unsubscribe(account: MetaAccountRef, accessToken: string): Promise<void>;
 
+  /** Reserve additional durable work before acknowledging a routed delivery. */
+  reserveDeliveryFollowUp?(
+    tenantDb: Kysely<TenantDatabase>,
+    delivery: MetaRoutedDelivery,
+    context: MetaNormalizationContext,
+  ): Promise<void>;
+
   /** Download one inbound attachment's bytes. */
   downloadAttachment(
     request: MetaAttachmentRequest,

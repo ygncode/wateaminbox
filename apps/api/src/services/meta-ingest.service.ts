@@ -212,7 +212,7 @@ export class MetaIngestRequest {
       onSkip({ item: "delivery", reason: "normalization_failed" });
       return "dropped";
     }
-    return storeMetaEvents(route.tenantDb, events, {
+    const outcome = await storeMetaEvents(route.tenantDb, events, {
       companyId: route.companyId,
       channel: module.channel,
       deadline: this.#deadline,
@@ -224,6 +224,39 @@ export class MetaIngestRequest {
         this.#eventsRejected += 1;
       },
     });
+    if (outcome === "retry" || !module.reserveDeliveryFollowUp) return outcome;
+    // What the channel applies itself, after the answer (echoes, receipts):
+    // written durably here, before the delivery is acknowledged.
+    try {
+      await module.reserveDeliveryFollowUp(route.tenantDb, delivery, {
+        companyId: route.companyId,
+        channelAccountId: route.channelAccountId,
+        receivedAt: this.receivedAt,
+      });
+      return "stored";
+    } catch (error) {
+      if (
+        isDeterministicChannelEventFailure(error) ||
+        !isDatabaseError(error)
+      ) {
+        // The same bytes would fail the same way on a redelivery.
+        logger.warn(
+          {
+            err: formatError(error),
+            companyId: route.companyId,
+            channel: module.channel,
+          },
+          "Meta webhook follow-up work could not be reserved and was dropped",
+        );
+        onSkip({ item: "follow_up", reason: "reservation_failed" });
+        return outcome;
+      }
+      logger.error(
+        { err: formatError(error), companyId: route.companyId },
+        "Meta webhook follow-up work could not be reserved",
+      );
+      return "retry";
+    }
   }
 
   #route(

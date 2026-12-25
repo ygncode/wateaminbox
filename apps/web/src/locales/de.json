@@ -193,6 +193,18 @@
       "unconfirmed": "Zustellung unbestätigt. Prüfen Sie die Unterhaltung, bevor Sie erneut senden."
     },
     "sendErrors": {
+      "messengerWindowClosed": "Das Antwortfenster in Messenger ist geschlossen. Warte auf eine neue Nachricht des Kunden.",
+      "messengerRecipientUnavailable": "Diese Person kann deine Messenger-Nachrichten derzeit nicht empfangen.",
+      "messengerTokenInvalid": "Das Seiten-Token ist nicht mehr gültig. Verbinde dieselbe Seite unter Einstellungen → Verbindungen mit einem neuen Token.",
+      "messengerSendingRestricted": "Meta hat den Versand in Messenger eingeschränkt. Prüfe vor einem weiteren Versuch den Status der Seite.",
+      "messengerPermissionDenied": "Meta hat diese Aktion abgelehnt. Prüfe die App-Berechtigungen und das Seiten-Token.",
+      "messengerMediaRejected": "Messenger hat diese Datei nicht angenommen. Versuche ein anderes Format.",
+      "messengerMediaTooLarge": "Diese Datei überschreitet das Messenger-Limit von 25 MB.",
+      "messengerAttachmentMissing": "Die Datei ist nicht mehr verfügbar. Hänge sie erneut an.",
+      "messengerAttachmentFailedAfterCaption": "Der Begleittext wurde gesendet, die Datei aber nicht. Sende die Datei ohne Begleittext.",
+      "messengerConversationUnavailable": "Diese Messenger-Unterhaltung ist nicht verfügbar. Prüfe die Verbindung und versuche es erneut.",
+      "messengerTextTooLong": "Messenger-Nachrichten dürfen höchstens 2.000 Zeichen enthalten.",
+      "messengerRequestRejected": "Messenger hat diese Nachricht abgelehnt. Prüfe vor einem weiteren Versuch ihren Inhalt.",
       "deliveryTimeout": "Zeitüberschreitung bei der Nachrichtenzustellung",
       "networkError": "Netzwerkfehler aufgetreten",
       "rateLimit": "Zu viele Nachrichten. Bitte versuchen Sie es später erneut",

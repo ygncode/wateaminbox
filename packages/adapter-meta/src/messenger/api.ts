@@ -184,7 +184,9 @@ export async function sendMessengerAttachment(
       path: `${request.pageId}/messages`,
       accessToken,
       form,
-      timeoutMs: 120_000,
+      // The upload and send are one request; an unanswered result is
+      // uncertain and can be confirmed by a later echo, not retried blindly.
+      timeoutMs: 25_000,
     }),
   );
 }
@@ -255,7 +257,7 @@ export async function getMessengerUserProfile(
     .join(" ")
     .trim();
   return {
-    name: name || undefined,
+    name: optionalString(name, 200),
     pictureUrl: optionalString(result.profile_pic, 4096),
   };
 }
