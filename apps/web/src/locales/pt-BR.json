@@ -222,7 +222,23 @@
       "instagramTextTooLong": "Esta mensagem é longa demais para o Instagram. Reduza o texto ou envie em várias mensagens.",
       "instagramRequestRejected": "O Instagram rejeitou esta mensagem. Revise o conteúdo antes de tentar novamente.",
       "instagramFeatureUnavailable": "A Meta não ativou este recurso para a conta do Instagram.",
-      "instagramReactionUnsupported": "O Instagram aceita apenas a reação de coração, e somente até 24 horas após a última mensagem do cliente."
+      "instagramReactionUnsupported": "O Instagram aceita apenas a reação de coração, e somente até 24 horas após a última mensagem do cliente.",
+      "windowClosed": "A janela de resposta de 24 horas foi encerrada. Envie um modelo",
+      "recipientUnreachable": "Não é possível alcançar este número no WhatsApp",
+      "recipientOptedOut": "Este cliente optou por não receber mensagens de marketing",
+      "marketingLimit": "O WhatsApp está limitando mensagens de marketing para este cliente no momento",
+      "tokenInvalid": "O token de acesso da conta não é mais válido. Reconecte a conta",
+      "mediaRejected": "O WhatsApp não aceitou este arquivo",
+      "mediaTooLarge": "Este arquivo é grande demais para o WhatsApp",
+      "paymentIssue": "A conta do WhatsApp Business está com um problema de cobrança",
+      "templateUnavailable": "Este modelo foi pausado ou desativado pelo WhatsApp",
+      "templateParameters": "Os valores não correspondem às variáveis deste modelo",
+      "windowClosedNoTemplate": "A janela de resposta desta conversa foi encerrada. Você poderá escrever novamente quando o cliente enviar uma mensagem",
+      "businessNumberNotRegistered": "Seu número do WhatsApp Business não está totalmente registrado. Conclua a configuração no WhatsApp Manager",
+      "accountRestricted": "O WhatsApp restringiu temporariamente os envios deste número. Verifique a qualidade dele no WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Este tipo de mensagem precisa do número de telefone do cliente, que o WhatsApp não compartilhou",
+      "mediaTypeUnsupported": "Este canal não consegue enviar este tipo de arquivo. Converta-o para PDF, JPEG, PNG ou MP4",
+      "attachmentTooLarge": "Este arquivo é grande demais para este canal"
     },
     "addCaption": "Adicione uma legenda…",
     "allCaughtUp": "Tudo em dia!",
@@ -586,7 +602,38 @@
     "awaitingAcceptance": "{{name}} ainda não aceitou. Você poderá escrever assim que aceitar.",
     "waitingForOlder": "Carregando mensagens anteriores…",
     "messagingWindowClosed": "A janela de resposta desta conversa foi encerrada. {{channel}} só permite responder por um tempo limitado após a última mensagem do cliente. Você poderá escrever de novo quando ele enviar uma mensagem.",
-    "messagingWindowChannel": "Este canal"
+    "messagingWindowChannel": "Este canal",
+    "messagingWindowClosedTemplate": "A janela de resposta de 24 horas desta conversa foi encerrada. Até o cliente escrever novamente, {{channel}} só aceita um modelo aprovado.",
+    "templates": {
+      "open": "Enviar um modelo",
+      "title": "Enviar um modelo",
+      "hint": "Os modelos são aprovados previamente pelo WhatsApp. São a única mensagem que você pode enviar depois que a janela de resposta de 24 horas é encerrada.",
+      "search": "Buscar modelos",
+      "loading": "Carregando modelos",
+      "loadFailed": "Não foi possível carregar os modelos desta conta",
+      "retry": "Tentar novamente",
+      "emptyTitle": "Nenhum modelo aprovado",
+      "emptyBody": "Crie um modelo no Gerenciador do WhatsApp. Ele aparece aqui assim que o WhatsApp o aprovar.",
+      "noMatch": "Nenhum modelo corresponde a “{{query}}”.",
+      "unsupported": "Usa um cabeçalho de mídia ou um tipo de botão que ainda não pode ser enviado daqui.",
+      "fillTitle": "Preencher o modelo",
+      "fillHint": "O texto é fixo. Preencha os valores destacados e confira a prévia antes de enviar.",
+      "preview": "Prévia",
+      "noVariables": "Este modelo não tem nada para preencher.",
+      "headerField": "Valor do cabeçalho {{name}}",
+      "bodyField": "Valor {{name}}",
+      "buttonField": "Final do link de “{{button}}”",
+      "problems": {
+        "empty": "Este valor é obrigatório.",
+        "lineBreak": "Quebras de linha, tabulações e longas sequências de espaços não são permitidas.",
+        "space": "O final de um link não pode conter espaços.",
+        "tooLong": "Este valor é longo demais."
+      },
+      "back": "Voltar",
+      "send": "Enviar modelo",
+      "sending": "Enviando",
+      "sendFailed": "Não foi possível enviar o modelo"
+    }
   },
   "settings": {
     "title": "Configurações",
@@ -1927,7 +1974,9 @@
         "humanAgent": "Responder por até 7 dias (Human Agent)",
         "humanAgentHint": "Envia respostas entre 24 horas e 7 dias após a última mensagem do cliente com a tag HUMAN_AGENT. Ative somente se a Meta aprovou a permissão Human Agent para o seu app; caso contrário, essas respostas falham.",
         "helpLink": "Abrir o guia da Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Sem envios: a Meta não aceita mais o token de acesso desta conta. Substitua-o para voltar a enviar. As mensagens recebidas e todas as conversas são mantidas.",
+      "replaceToken": "Substituir token"
     }
   },
   "sla": {

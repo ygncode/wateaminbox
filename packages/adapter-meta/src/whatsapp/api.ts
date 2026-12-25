@@ -104,14 +104,30 @@ export async function unsubscribeWhatsAppBusinessAccount(
   });
 }
 
-/** Send one message object; returns the `wamid` WhatsApp assigned. */
+export interface WhatsAppSendReceipt {
+  /** The `wamid` WhatsApp assigned. */
+  messageId: string;
+  /**
+   * The recipient as WhatsApp knows them, when the answer says. `waId` can
+   * differ from the number that was dialled (Brazil's ninth digit, Mexico's
+   * and Argentina's mobile prefixes); a reply arrives under `waId`.
+   */
+  waId?: string;
+  /** The recipient's BSUID, returned when the message was sent to one. */
+  userId?: string;
+}
+
+/** Send one message object. */
 export async function sendWhatsAppMessage(
   graph: MetaGraphClient,
   accessToken: string,
   phoneNumberId: string,
   message: Record<string, unknown>,
-): Promise<string> {
-  const result = await graph.request<{ messages?: unknown }>({
+): Promise<WhatsAppSendReceipt> {
+  const result = await graph.request<{
+    messages?: unknown;
+    contacts?: unknown;
+  }>({
     method: "POST",
     path: `${phoneNumberId}/messages`,
     accessToken,
@@ -122,7 +138,18 @@ export async function sendWhatsAppMessage(
   // Accepted without an ID: it was sent, but nothing can ever be matched
   // to it. The caller reports that as an unknown outcome.
   if (!id) throw new MetaGraphError("invalid_response");
-  return id;
+  const contact = Array.isArray(result.contacts) ? result.contacts[0] : null;
+  const waId = isRecord(contact)
+    ? optionalString(contact.wa_id, 32)
+    : undefined;
+  const userId = isRecord(contact)
+    ? optionalString(contact.user_id, 160)
+    : undefined;
+  return {
+    messageId: id,
+    ...(waId && /^\d{5,20}$/.test(waId) ? { waId } : {}),
+    ...(userId ? { userId } : {}),
+  };
 }
 
 /** Tell the customer their message was read (blue ticks). */
@@ -144,6 +171,14 @@ export async function markWhatsAppMessageRead(
   });
 }
 
+/**
+ * How long one media upload may take. The dispatcher sends one message at a
+ * time per workspace and holds a lease on it meanwhile, so an upload must
+ * not be allowed minutes: a file Meta cannot take in this long is retried
+ * (nothing was sent yet), not waited on.
+ */
+export const WHATSAPP_UPLOAD_TIMEOUT_MS = 45_000;
+
 /** Upload media for sending; returns the media ID to reference. */
 export async function uploadWhatsAppMedia(
   graph: MetaGraphClient,
@@ -164,7 +199,7 @@ export async function uploadWhatsAppMedia(
     path: `${phoneNumberId}/media`,
     accessToken,
     form,
-    timeoutMs: 120_000,
+    timeoutMs: WHATSAPP_UPLOAD_TIMEOUT_MS,
   });
   const id = optionalString(result.id, 512);
   if (!id) throw new MetaGraphError("invalid_response");

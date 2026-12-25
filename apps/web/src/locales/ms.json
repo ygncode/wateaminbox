@@ -222,7 +222,23 @@
       "instagramTextTooLong": "Mesej ini terlalu panjang untuk Instagram. Pendekkannya atau hantar dalam beberapa mesej.",
       "instagramRequestRejected": "Instagram menolak mesej ini. Semak kandungannya sebelum mencuba lagi.",
       "instagramFeatureUnavailable": "Meta belum mengaktifkan ciri ini untuk akaun Instagram tersebut.",
-      "instagramReactionUnsupported": "Instagram hanya menerima reaksi hati, dan hanya dalam masa 24 jam selepas mesej terakhir pelanggan."
+      "instagramReactionUnsupported": "Instagram hanya menerima reaksi hati, dan hanya dalam masa 24 jam selepas mesej terakhir pelanggan.",
+      "windowClosed": "Tetingkap balasan 24 jam telah ditutup. Hantar templat sebagai ganti",
+      "recipientUnreachable": "Nombor ini tidak dapat dihubungi di WhatsApp",
+      "recipientOptedOut": "Pelanggan ini telah menarik diri daripada mesej pemasaran",
+      "marketingLimit": "WhatsApp sedang mengehadkan mesej pemasaran kepada pelanggan ini",
+      "tokenInvalid": "Token akses akaun tidak lagi sah. Sambungkan semula akaun",
+      "mediaRejected": "WhatsApp tidak menerima fail ini",
+      "mediaTooLarge": "Fail ini terlalu besar untuk WhatsApp",
+      "paymentIssue": "Akaun WhatsApp Business mempunyai masalah pengebilan",
+      "templateUnavailable": "Templat ini dijeda atau dinyahdayakan oleh WhatsApp",
+      "templateParameters": "Nilai tidak sepadan dengan pemboleh ubah templat ini",
+      "windowClosedNoTemplate": "Tetingkap balasan untuk perbualan ini telah ditutup. Anda boleh menulis semula apabila pelanggan menghantar mesej",
+      "businessNumberNotRegistered": "Nombor WhatsApp Business anda belum didaftarkan sepenuhnya. Selesaikan persediaannya dalam WhatsApp Manager",
+      "accountRestricted": "WhatsApp telah menyekat penghantaran daripada nombor ini buat sementara. Semak kualitinya dalam WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Jenis mesej ini memerlukan nombor telefon pelanggan, yang belum dikongsi oleh WhatsApp",
+      "mediaTypeUnsupported": "Saluran ini tidak dapat menghantar jenis fail ini. Tukarkannya kepada PDF, JPEG, PNG atau MP4",
+      "attachmentTooLarge": "Fail ini terlalu besar untuk saluran ini"
     },
     "addCaption": "Tambah kapsyen…",
     "allCaughtUp": "Semua sudah selesai!",
@@ -562,7 +578,38 @@
     "awaitingAcceptance": "{{name}} belum menerima. Anda boleh menulis kepadanya selepas dia menerima.",
     "waitingForOlder": "Memuatkan mesej terdahulu…",
     "messagingWindowClosed": "Tetingkap balasan untuk perbualan ini telah ditutup. {{channel}} hanya membenarkan balasan untuk tempoh terhad selepas mesej terakhir pelanggan. Anda boleh menulis semula setelah mereka menghantar mesej.",
-    "messagingWindowChannel": "Saluran ini"
+    "messagingWindowChannel": "Saluran ini",
+    "messagingWindowClosedTemplate": "Tetingkap balasan 24 jam untuk perbualan ini telah ditutup. Sehingga pelanggan menulis semula, {{channel}} hanya menerima templat yang diluluskan.",
+    "templates": {
+      "open": "Hantar templat",
+      "title": "Hantar templat",
+      "hint": "Templat diluluskan oleh WhatsApp terlebih dahulu. Hanya templat yang boleh anda hantar setelah tetingkap balasan 24 jam ditutup.",
+      "search": "Cari templat",
+      "loading": "Memuatkan templat",
+      "loadFailed": "Tidak dapat memuatkan templat akaun ini",
+      "retry": "Cuba lagi",
+      "emptyTitle": "Tiada templat yang diluluskan",
+      "emptyBody": "Cipta templat dalam WhatsApp Manager. Ia akan muncul di sini setelah diluluskan oleh WhatsApp.",
+      "noMatch": "Tiada templat yang sepadan dengan “{{query}}”.",
+      "unsupported": "Menggunakan pengepala media atau jenis butang yang belum boleh dihantar dari sini.",
+      "fillTitle": "Isi templat",
+      "fillHint": "Ayatnya tetap. Isi nilai yang diserlahkan, kemudian semak pratonton sebelum menghantar.",
+      "preview": "Pratonton",
+      "noVariables": "Templat ini tidak perlu diisi.",
+      "headerField": "Nilai pengepala {{name}}",
+      "bodyField": "Nilai {{name}}",
+      "buttonField": "Hujung pautan untuk “{{button}}”",
+      "problems": {
+        "empty": "Nilai ini diperlukan.",
+        "lineBreak": "Baris baharu, tab dan deretan ruang yang panjang tidak dibenarkan.",
+        "space": "Hujung pautan tidak boleh mengandungi ruang.",
+        "tooLong": "Nilai ini terlalu panjang."
+      },
+      "back": "Kembali",
+      "send": "Hantar templat",
+      "sending": "Menghantar",
+      "sendFailed": "Tidak dapat menghantar templat"
+    }
   },
   "settings": {
     "title": "Tetapan",
@@ -1879,7 +1926,9 @@
         "humanAgent": "Balas sehingga 7 hari (Human Agent)",
         "humanAgentHint": "Menghantar balasan antara 24 jam dan 7 hari selepas mesej terakhir pelanggan dengan tag HUMAN_AGENT. Hidupkan hanya jika Meta telah meluluskan kebenaran Human Agent untuk aplikasi anda; jika tidak, balasan tersebut gagal.",
         "helpLink": "Buka panduan Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Tidak menghantar: Meta tidak lagi menerima token akses akaun ini. Gantikannya untuk menghantar semula. Mesej masuk dan semua perbualan dikekalkan.",
+      "replaceToken": "Ganti token"
     }
   },
   "sla": {

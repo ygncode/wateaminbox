@@ -645,6 +645,51 @@ describe("Instagram inbound normalization", () => {
   });
 });
 
+describe("Instagram webhook text and bounds", () => {
+  test("text PostgreSQL cannot store is cleaned, in IDs too, and cut by character", () => {
+    const long = `${"a".repeat(8191)}\u{1FAB4}!`;
+    const normalization = normalize(
+      fromCustomer({ message: { mid: "m_long", text: long } }),
+      fromCustomer({
+        message: { mid: "m_\u0000nul\uD800", text: "hi\u0000 there\uDFFF" },
+      }),
+      echo({ mid: "m_e\u0000cho", text: "ours\u0000" }),
+      fromCustomer({ read: { mid: "m_r\u0000ead" } }),
+    );
+    const messages = upserts(normalization.events);
+    expect(messages[0]?.textContent).toBe("a".repeat(8191));
+    expect(messages[1]).toMatchObject({
+      externalMessageId: "m_nul\uFFFD",
+      textContent: "hi there\uFFFD",
+    });
+    expect(normalization.echoes[0]).toMatchObject({
+      messageId: "m_echo",
+      text: "ours",
+    });
+    expect(normalization.references[0]?.messageId).toBe("m_read");
+    expect(JSON.stringify(normalization)).not.toMatch(
+      /\\u0000|\\ud800|\\udfff/i,
+    );
+  });
+
+  test("a delivery is bounded, and what is left out is reported", () => {
+    const skipped: string[] = [];
+    const items = Array.from({ length: 1003 }, (_, index) =>
+      fromCustomer({ message: { mid: `m_${index}`, text: "x" } }),
+    );
+    const normalization = normalizeInstagramDelivery(
+      { externalAccountId: ACCOUNT, payload: { messaging: items } },
+      { ...context, onSkip: (item) => skipped.push(item.reason) },
+    );
+    expect(upserts(normalization.events)).toHaveLength(1000);
+    expect(skipped).toEqual([
+      "too_many_items",
+      "too_many_items",
+      "too_many_items",
+    ]);
+  });
+});
+
 describe("Instagram adapter ingress", () => {
   const body = (messaging: unknown[], account = ACCOUNT) =>
     encoder.encode(

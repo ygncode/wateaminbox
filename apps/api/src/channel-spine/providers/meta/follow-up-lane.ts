@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sanitizeMetaValue } from "@wateaminbox/adapter-meta";
 import type { TenantDatabase } from "@wateaminbox/database";
 import type { Channel } from "@wateaminbox/shared";
 import { type Kysely, sql } from "kysely";
@@ -326,7 +327,8 @@ export function createMetaFollowUpLane(
               external_event_id: digest,
               payload_digest: digest,
               kind: `${channel}.${job.kind}`,
-              normalized_event: job.payload,
+              // No NUL or lone surrogate: PostgreSQL would refuse the row.
+              normalized_event: sanitizeMetaValue(job.payload),
               last_error_code: null,
               applied_at: null,
               // A millisecond apart, which is what orders them when applied.

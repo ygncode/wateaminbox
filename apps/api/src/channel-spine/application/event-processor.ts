@@ -37,6 +37,120 @@ export interface AppliedChannelEvent {
 export class ChannelEventIdentityCollisionError extends Error {}
 export class ChannelEventAccountMismatchError extends Error {}
 
+/** The code stored for an event whose message this workspace does not hold. */
+export const MESSAGE_DEPENDENCY_MISSING = "message_dependency_missing";
+/** The code of such an event once it has stopped being retried. */
+export const MESSAGE_DEPENDENCY_EXPIRED = "message_dependency_expired";
+/**
+ * How long an event may wait for the message it is about.
+ *
+ * A status or a reaction can overtake its message by seconds, which is what
+ * the retry is for. One that names a message this workspace will never hold
+ * (sent by another tool on the same number, or before the account was
+ * connected) would otherwise be retried every fifteen minutes for ever, and
+ * such events arrive in volume. After this long, or this many attempts,
+ * whichever comes first, the event is quarantined.
+ */
+export const MESSAGE_DEPENDENCY_MAX_AGE_MINUTES = 60;
+export const MESSAGE_DEPENDENCY_MAX_ATTEMPTS = 12;
+
+/** An event about a message that is not stored (yet, or ever). */
+export class ChannelEventDependencyMissingError extends Error {
+  constructor() {
+    super(MESSAGE_DEPENDENCY_MISSING);
+    this.name = "ChannelEventDependencyMissingError";
+  }
+}
+
+/** PostgreSQL's SQLSTATE of a failed statement, when the error carries one. */
+function sqlState(error: unknown): string | null {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+}
+
+/**
+ * Whether storing an event failed for a reason that is the same on every
+ * attempt: the data itself is unacceptable (SQLSTATE class 22, a data
+ * exception such as an invalid text or JSON value; class 23, an integrity
+ * violation; class 54, a program limit such as an identifier too long to
+ * index), or the event contradicts what is stored.
+ *
+ * A caller that could not even reserve such an event must not ask the
+ * provider to send it again: the redelivery fails the same way, for ever.
+ * Everything else (a lost connection, a timeout, a full pool) is a fault
+ * that passes.
+ */
+export function isDeterministicChannelEventFailure(error: unknown): boolean {
+  if (
+    error instanceof ChannelEventIdentityCollisionError ||
+    error instanceof ChannelEventAccountMismatchError
+  ) {
+    return true;
+  }
+  const state = sqlState(error);
+  return (
+    state !== null &&
+    (state.startsWith("22") || state.startsWith("23") || state.startsWith("54"))
+  );
+}
+
+/**
+ * Record events as received without applying them.
+ *
+ * One statement for the whole batch, so a provider that delivers hundreds of
+ * updates at once can be answered as soon as they are durable; each event is
+ * then applied by {@link applyNormalizedChannelEvent} (which finds the
+ * reservation) or, failing that, by the retry poller. Rows are stamped in
+ * the order given, so the poller applies leftovers in delivery order.
+ *
+ * Returns the IDs of the events that were new. An event already known is
+ * left exactly as it is - its stored form is the one that gets applied -
+ * so a provider that sends a delivery twice can never turn a waiting event
+ * into an identity collision.
+ */
+export async function reserveNormalizedChannelEvents(
+  tenantDb: Kysely<TenantDatabase>,
+  events: readonly NormalizedChannelEvent[],
+  /**
+   * When the retry poller may first take these events. A caller that is
+   * about to apply them itself passes a moment ahead, so the two do not
+   * work on the same rows at once.
+   */
+  notBefore?: Date,
+): Promise<Set<string>> {
+  const durable = events.filter((event) => {
+    assertNormalizedChannelEvent(event);
+    return isDurableChannelEvent(event);
+  });
+  const reserved = new Set<string>();
+  const base = Date.now();
+  for (let offset = 0; offset < durable.length; offset += RESERVE_BATCH_SIZE) {
+    const batch = durable.slice(offset, offset + RESERVE_BATCH_SIZE);
+    const inserted = await tenantDb
+      .insertInto("channel_event_inbox")
+      .values(
+        batch.map((event, index) => ({
+          channel_account_id: event.channelAccountId,
+          external_event_scope: event.provider,
+          external_event_id: event.eventId,
+          kind: event.kind,
+          payload_digest: channelEventPayloadDigest(event),
+          normalized_event: event as unknown as Record<string, unknown>,
+          last_error_code: null,
+          applied_at: null,
+          received_at: new Date(base + offset + index),
+          ...(notBefore ? { next_attempt_at: notBefore } : {}),
+        })),
+      )
+      .onConflict((oc) => oc.doNothing())
+      .returning("external_event_id")
+      .execute();
+    for (const row of inserted) reserved.add(row.external_event_id);
+  }
+  return reserved;
+}
+const RESERVE_BATCH_SIZE = 500;
+
 /**
  * Durable, idempotent application of one minimized normalized event. Reserving
  * the inbox identity is intentionally a separate commit: a crash leaves due
@@ -45,11 +159,21 @@ export class ChannelEventAccountMismatchError extends Error {}
 export async function applyNormalizedChannelEvent(
   tenantDb: Kysely<TenantDatabase>,
   event: NormalizedChannelEvent,
+  /**
+   * `reserved`: the caller has just recorded this event with
+   * {@link reserveNormalizedChannelEvents}, so it is not reserved again.
+   */
+  options: { reserved?: boolean } = {},
 ): Promise<AppliedChannelEvent> {
   const wakes = new Set<QueuedWake>();
   let result: AppliedChannelEvent;
   try {
-    result = await applyChannelEventOnce(tenantDb, event, wakes);
+    result = await applyChannelEventOnce(
+      tenantDb,
+      event,
+      wakes,
+      options.reserved === true,
+    );
   } catch (error) {
     // A recorded failure is already rescheduled at least 5 s ahead (or
     // quarantined), so the retry poller finds it on its normal cadence;
@@ -96,13 +220,18 @@ async function applyChannelEventOnce(
   tenantDb: Kysely<TenantDatabase>,
   event: NormalizedChannelEvent,
   wakes: Set<QueuedWake>,
+  alreadyReserved = false,
 ): Promise<AppliedChannelEvent> {
   assertNormalizedChannelEvent(event);
   if (!isDurableChannelEvent(event)) return { outcome: "transient" };
 
   const digest = channelEventPayloadDigest(event);
-  const reserved = await reserveInboxEvent(tenantDb, event, digest);
-  if (reserved === "duplicate") return { outcome: "duplicate" };
+  // A reserved event's row is read, locked and compared with this digest
+  // inside the transaction below, which is all the reservation would check.
+  if (!alreadyReserved) {
+    const reserved = await reserveInboxEvent(tenantDb, event, digest);
+    if (reserved === "duplicate") return { outcome: "duplicate" };
+  }
 
   try {
     return await tenantDb.transaction().execute(async (trx) => {
@@ -246,7 +375,12 @@ async function applyDurableEvent(
         .execute();
       return {};
     case "endpoint.upsert":
-      await ensureEndpoint(trx, event, event.payload.endpoint);
+      await ensureEndpoint(
+        trx,
+        event,
+        event.payload.endpoint,
+        event.payload.providerMetadata,
+      );
       return {};
     case "conversation.upsert": {
       const conversationId = await ensureConversation(
@@ -560,7 +694,10 @@ async function applyMessageUpsert(
         : ("delivered" as const),
     // Kept on the row so that everything announcing this message later (the
     // realtime fanout runs after this transaction) can tell it is history.
-    metadata: payload.historySync === true ? { historySync: true } : {},
+    metadata: {
+      ...(payload.historySync === true ? { historySync: true } : {}),
+      ...presentationMetadata(payload.providerMetadata),
+    },
     timestamp: occurredAt,
     case_id: null,
     channel_account_id: event.channelAccountId,
@@ -744,7 +881,7 @@ async function applyMessageMutation(
     event.payload.externalIdentityScope,
     event.payload.externalMessageId,
   );
-  if (!message) throw new Error("message_dependency_missing");
+  if (!message) throw new ChannelEventDependencyMissingError();
   const occurredAt = new Date(event.providerOccurredAt ?? event.receivedAt);
   if (
     message.provider_occurred_at &&
@@ -791,7 +928,7 @@ async function applyReactionMutation(
     payload.messageIdentityScope,
     payload.messageExternalId,
   );
-  if (!message) throw new Error("message_dependency_missing");
+  if (!message) throw new ChannelEventDependencyMissingError();
   const reactorEndpointId = await ensureEndpoint(trx, event, payload.reactor);
   const eventScope = payload.externalEventScope ?? event.provider;
   const reactionId = payload.externalReactionId ?? event.eventId;
@@ -884,7 +1021,7 @@ async function applyAttachmentEvent(
     event.payload.messageIdentityScope,
     event.payload.messageExternalId,
   );
-  if (!message) throw new Error("message_dependency_missing");
+  if (!message) throw new ChannelEventDependencyMissingError();
   const attachment = event.payload.attachment;
   await trx
     .insertInto("message_attachments")
@@ -929,7 +1066,7 @@ async function applyDeliveryUpdate(
     payload.messageIdentityScope,
     payload.messageExternalId,
   );
-  if (!message) throw new Error("message_dependency_missing");
+  if (!message) throw new ChannelEventDependencyMissingError();
   const recipientEndpointId = payload.recipient
     ? await ensureEndpoint(trx, event, payload.recipient)
     : null;
@@ -961,9 +1098,27 @@ async function applyDeliveryUpdate(
           WHEN ${payload.status} = 'read' THEN 'read'
           WHEN ${payload.status} = 'delivered' AND status IN ('pending', 'sent') THEN 'delivered'
           WHEN ${payload.status} = 'sent' AND status = 'pending' THEN 'sent'
-          WHEN ${payload.status} = 'failed' AND status = 'pending' THEN 'failed'
+          WHEN ${payload.status} = 'failed' AND status IN ('pending', 'sent') THEN 'failed'
           ELSE status
         END`,
+        // A provider that accepts a message and then cannot deliver it says
+        // so here (WhatsApp does, with a code). The reason is kept with the
+        // message so the sender sees why, not only that. Both expressions
+        // read the row as it was, so they agree on whether it failed now.
+        ...(payload.status === "failed"
+          ? {
+              metadata: sql<Record<string, unknown>>`CASE
+                WHEN status IN ('pending', 'sent') THEN
+                  COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
+                    error: payload.errorCode ?? "delivery_failed",
+                    ...(payload.errorDetail
+                      ? { error_message: payload.errorDetail.slice(0, 500) }
+                      : {}),
+                  })}::jsonb
+                ELSE metadata
+              END`,
+            }
+          : {}),
       })
       .where("id", "=", message.id)
       .execute();
@@ -1282,7 +1437,17 @@ async function ensureEndpoint(
   trx: Transaction<TenantDatabase>,
   event: NormalizedChannelEvent,
   endpoint: ExternalEndpointReference,
+  /**
+   * Provider facts about the endpoint, from an `endpoint.upsert`. Merged
+   * over what is stored: a sighting that carries fewer facts does not erase
+   * the ones already known. Other events pass none and change nothing.
+   */
+  providerMetadata?: Record<string, unknown>,
 ): Promise<string> {
+  const metadata =
+    providerMetadata && Object.keys(providerMetadata).length > 0
+      ? providerMetadata
+      : null;
   const existing = await trx
     .selectFrom("contact_endpoints")
     .select("id")
@@ -1303,6 +1468,13 @@ async function ensureEndpoint(
         // mean the person has none.
         ...(endpoint.displayName?.trim()
           ? { display_name: endpoint.displayName }
+          : {}),
+        ...(metadata
+          ? {
+              provider_metadata: sql<
+                Record<string, unknown>
+              >`provider_metadata || ${JSON.stringify(metadata)}::jsonb`,
+            }
           : {}),
         last_seen_at: new Date(),
         updated_at: new Date(),
@@ -1326,6 +1498,7 @@ async function ensureEndpoint(
         address_display: endpoint.addressDisplay ?? null,
         display_name: endpoint.displayName ?? null,
         verification_state: "provider_verified",
+        ...(metadata ? { provider_metadata: metadata } : {}),
       })
       .returning("id")
       .executeTakeFirstOrThrow()
@@ -1505,21 +1678,91 @@ async function recordApplicationFailure(
 ): Promise<void> {
   const code =
     error instanceof Error ? error.message.slice(0, 200) : "unknown_error";
+  const state = sqlState(error);
   const quarantined =
     error instanceof ChannelEventIdentityCollisionError ||
-    error instanceof ChannelEventAccountMismatchError;
+    error instanceof ChannelEventAccountMismatchError ||
+    // A data exception (an invalid text or JSON value) is the same on every
+    // attempt. Integrity violations (class 23) are left to retry: a race
+    // between two events can raise one that the next attempt does not.
+    (state?.startsWith("22") ?? false);
+  // A missing message gets a bounded wait, measured on the row itself.
+  const expired =
+    error instanceof ChannelEventDependencyMissingError
+      ? sql<boolean>`(
+          received_at < statement_timestamp() - make_interval(mins => ${MESSAGE_DEPENDENCY_MAX_AGE_MINUTES})
+          OR attempts + 1 >= ${MESSAGE_DEPENDENCY_MAX_ATTEMPTS}
+        )`
+      : sql<boolean>`false`;
   await db
     .updateTable("channel_event_inbox")
     .set({
-      status: quarantined ? "quarantined" : "pending",
+      status: quarantined
+        ? "quarantined"
+        : sql<
+            "pending" | "quarantined"
+          >`CASE WHEN ${expired} THEN 'quarantined' ELSE 'pending' END`,
       attempts: sql`LEAST(attempts + 1, 30)`,
       next_attempt_at: sql`statement_timestamp() + LEAST(INTERVAL '15 minutes', INTERVAL '5 seconds' * power(2, LEAST(attempts, 8)))`,
-      last_error_code: code,
+      last_error_code: sql<string>`CASE WHEN ${expired} THEN ${MESSAGE_DEPENDENCY_EXPIRED} ELSE ${code} END`,
     })
     .where("channel_account_id", "=", event.channelAccountId)
     .where("external_event_scope", "=", event.provider)
     .where("external_event_id", "=", event.eventId)
     .execute();
+}
+
+/**
+ * The few provider facts a message needs to be drawn: where a shared
+ * location is, and who a shared contact card names.
+ *
+ * `messages.metadata` is what the inbox renders from, and a normalized event
+ * carries these only in its provider metadata. Copied by name and by shape,
+ * never wholesale: provider metadata is otherwise opaque to the inbox, and
+ * the values here end up on screen.
+ */
+function presentationMetadata(
+  providerMetadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!providerMetadata) return {};
+  const metadata: Record<string, unknown> = {};
+  const { latitude, longitude, contactCards } = providerMetadata;
+  if (
+    typeof latitude === "number" &&
+    typeof longitude === "number" &&
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    Math.abs(latitude) <= 90 &&
+    Math.abs(longitude) <= 180
+  ) {
+    metadata.latitude = latitude;
+    metadata.longitude = longitude;
+  }
+  if (Array.isArray(contactCards)) {
+    const cards = contactCards.slice(0, 20).flatMap((card) => {
+      if (!card || typeof card !== "object") return [];
+      const { displayName, phoneNumbers } = card as Record<string, unknown>;
+      if (typeof displayName !== "string" || !displayName.trim()) return [];
+      return [
+        {
+          displayName: displayName.slice(0, 200),
+          phoneNumbers: Array.isArray(phoneNumbers)
+            ? phoneNumbers.slice(0, 10).flatMap((phone) => {
+                const value =
+                  phone && typeof phone === "object"
+                    ? (phone as Record<string, unknown>).value
+                    : undefined;
+                return typeof value === "string" && value
+                  ? [{ value: value.slice(0, 40) }]
+                  : [];
+              })
+            : [],
+        },
+      ];
+    });
+    if (cards.length > 0) metadata.contactCards = cards;
+  }
+  return metadata;
 }
 
 type LegacyMessageType =

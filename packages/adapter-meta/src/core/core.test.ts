@@ -15,8 +15,18 @@ import {
 } from "./signature";
 import { inspectMetaAccessToken } from "./token";
 import {
+  cleanMetaText,
+  sanitizeMetaText,
+  sanitizeMetaValue,
+  truncateMetaText,
+} from "./text";
+import {
+  boundedItems,
+  MAX_META_WEBHOOK_ITEMS,
+  type MetaSkippedItem,
   MetaWebhookPayloadError,
   metaTimestampToIso,
+  optionalString,
   parseMetaWebhook,
 } from "./webhook";
 import { metaMessagingWindow } from "./window";
@@ -24,6 +34,15 @@ import { metaMessagingWindow } from "./window";
 const encoder = new TextEncoder();
 const SECRET = "0123456789abcdef0123456789abcdef";
 const TOKEN = "EAAtesttokentesttokentesttoken";
+
+/** Passed to `.then` so a request that must fail yields its Graph error. */
+const unexpectedSuccess = (): never => {
+  throw new Error("expected the request to fail");
+};
+const graphError = (caught: unknown): MetaGraphError => {
+  if (caught instanceof MetaGraphError) return caught;
+  throw caught;
+};
 
 function json(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -121,6 +140,101 @@ describe("webhook envelope", () => {
   });
 });
 
+describe("text a database can store", () => {
+  // Review finding 1. PostgreSQL rejects a NUL (22P05) and an unpaired
+  // surrogate (22P02) in text and jsonb, the same way on every redelivery.
+  test("strips NUL and replaces unpaired surrogates", () => {
+    expect(sanitizeMetaText("a\u0000b")).toBe("ab");
+    expect(sanitizeMetaText("a\ud83db")).toBe("a\ufffdb");
+    expect(sanitizeMetaText("a\ude00b")).toBe("a\ufffdb");
+    expect(sanitizeMetaText("ok 😀 fine")).toBe("ok 😀 fine");
+    expect(sanitizeMetaText("\ud83d")).toBe("\ufffd");
+  });
+
+  test("never cuts a character in half", () => {
+    expect(truncateMetaText("ab😀", 3)).toBe("ab");
+    expect(truncateMetaText("ab😀", 4)).toBe("ab😀");
+    expect(truncateMetaText("abc", 2)).toBe("ab");
+    expect(truncateMetaText("😀", 1)).toBe("");
+    expect(cleanMetaText(`a${"😀".repeat(10)}`, 4)).toBe("a😀");
+    // Sanitised first, so what the cut sees is already well formed.
+    expect(cleanMetaText("\u0000\u0000ab", 2)).toBe("ab");
+  });
+
+  test("every string a webhook yields goes through it", () => {
+    expect(optionalString(`a${"😀".repeat(5)}`, 4)).toBe("a😀");
+    expect(optionalString("x\u0000y")).toBe("xy");
+    expect(optionalString("\u0000")).toBeUndefined();
+    expect(optionalString(7)).toBeUndefined();
+    const title = optionalString(`${"😀".repeat(200)}`, 255)!;
+    expect(title.length).toBe(254);
+    expect(() => encodeURIComponent(title)).not.toThrow();
+  });
+
+  test("sanitises a whole event, keys included, and bounds its depth", () => {
+    expect(
+      sanitizeMetaValue<unknown>({
+        "k\u0000ey": ["a\u0000", { deep: "\ud83d", n: 1, b: true, z: null }],
+      }),
+    ).toEqual({ key: ["a", { deep: "\ufffd", n: 1, b: true, z: null }] });
+    // What a JSON round trip would drop is dropped here, so an event is the
+    // same before it is stored and after it is read back.
+    const sparse = sanitizeMetaValue<unknown>({
+      a: undefined,
+      b: { c: undefined, d: 1 },
+    });
+    expect(sparse).toEqual({ b: { d: 1 } });
+    expect(Object.keys(sparse as object)).toEqual(["b"]);
+    let nested: unknown = "leaf";
+    for (let depth = 0; depth < 40; depth += 1) nested = { nested };
+    expect(JSON.stringify(sanitizeMetaValue(nested))).toContain("null");
+  });
+});
+
+describe("bounded deliveries", () => {
+  test("an array is cut at the limit and the rest is reported", () => {
+    const skipped: MetaSkippedItem[] = [];
+    const items = Array.from({ length: MAX_META_WEBHOOK_ITEMS + 2 }, () => 1);
+    expect(
+      boundedItems(items, "message", (item) => skipped.push(item)),
+    ).toHaveLength(MAX_META_WEBHOOK_ITEMS);
+    expect(skipped).toEqual([
+      { item: "message", reason: "over_delivery_limit" },
+      { item: "message", reason: "over_delivery_limit" },
+    ]);
+    expect(boundedItems("nope", "message")).toEqual([]);
+    expect(boundedItems([1, 2], "message")).toEqual([1, 2]);
+  });
+
+  test("the envelope bounds every channel's item arrays and reports skips", () => {
+    const skipped: MetaSkippedItem[] = [];
+    const many = Array.from({ length: MAX_META_WEBHOOK_ITEMS + 1 }, () => ({}));
+    const envelope = parseMetaWebhook(
+      encoder.encode(
+        JSON.stringify({
+          object: "page",
+          entry: [
+            { id: "1", messaging: many, changes: many, standby: [{}] },
+            "junk",
+            { time: 1 },
+          ],
+        }),
+      ),
+      (item) => skipped.push(item),
+    );
+    const raw = envelope.entries[0]!.raw;
+    expect(raw.messaging).toHaveLength(MAX_META_WEBHOOK_ITEMS);
+    expect(raw.changes).toHaveLength(MAX_META_WEBHOOK_ITEMS);
+    expect(raw.standby).toHaveLength(1);
+    expect(skipped).toEqual([
+      { item: "changes", reason: "over_delivery_limit" },
+      { item: "messaging", reason: "over_delivery_limit" },
+      { item: "entry", reason: "not_an_object" },
+      { item: "entry", reason: "id_missing" },
+    ]);
+  });
+});
+
 describe("Graph client", () => {
   test("sends the token in a header, never in the URL, with the app secret proof", async () => {
     const calls: { url: string; init?: RequestInit }[] = [];
@@ -181,7 +295,7 @@ describe("Graph client", () => {
     });
     const error = await graph
       .request({ path: "me", accessToken: "short\r\nX-Injected: 1" })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(error).toBeInstanceOf(MetaGraphError);
     expect((error as MetaGraphError).tokenInvalid).toBe(true);
     expect(called).toBe(false);
@@ -197,7 +311,7 @@ describe("Graph client", () => {
         fetch: async () => json({ error }, { status, headers }),
       })
         .request({ path: "me", accessToken: TOKEN })
-        .catch((caught) => caught as MetaGraphError);
+        .then(unexpectedSuccess, graphError);
 
     const expired = await respond(401, {
       code: 190,
@@ -241,21 +355,21 @@ describe("Graph client", () => {
       },
     })
       .request({ path: "me", accessToken: TOKEN })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(network.kind).toBe("network");
 
     const garbage = await new MetaGraphClient({
       fetch: async () => new Response("<html>", { status: 200 }),
     })
       .request({ path: "me", accessToken: TOKEN })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(garbage.kind).toBe("invalid_response");
 
     const gateway = await new MetaGraphClient({
       fetch: async () => new Response("<html>bad gateway", { status: 502 }),
     })
       .request({ path: "me", accessToken: TOKEN })
-      .catch((caught) => caught as MetaGraphError);
+      .then(unexpectedSuccess, graphError);
     expect(gateway.kind).toBe("http");
     expect(gateway.serverFault).toBe(true);
   });
@@ -366,6 +480,70 @@ describe("send failure classification", () => {
         errorCode: "whatsapp_send_outcome_unknown",
       });
     }
+  });
+
+  test("a code the channel names is final, even one Meta calls a rate limit", () => {
+    // Review finding 12: 131048 is a restriction on a flagged number, lifted
+    // in days. Retried every minute it never stopped, and an outdated
+    // template went out when the restriction lifted.
+    const restricted = new MetaGraphError("http", {
+      status: 400,
+      code: 131048,
+    });
+    expect(restricted.rateLimited).toBe(false);
+    expect(
+      classifyMetaSendFailure(restricted, {
+        prefix: "whatsapp",
+        knownCodes: { 131048: "whatsapp_spam_rate_limited" },
+        sendAttempted: true,
+      }),
+    ).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "whatsapp_spam_rate_limited",
+    });
+    // The table is asked before the generic rules, so a channel can make a
+    // generic rate-limit code final as well (Messenger's 613).
+    const custom = new MetaGraphError("http", { status: 400, code: 613 });
+    expect(custom.rateLimited).toBe(true);
+    expect(
+      classifyMetaSendFailure(custom, {
+        prefix: "messenger",
+        knownCodes: { 613: "messenger_rate_restricted" },
+        sendAttempted: true,
+      }),
+    ).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "messenger_rate_restricted",
+    });
+    // Unnamed, it is still a throughput limit and still retried.
+    expect(
+      classifyMetaSendFailure(custom, {
+        prefix: "messenger",
+        sendAttempted: true,
+      }).outcome,
+    ).toBe("transient_failure");
+    // Meta's own fault is never final, whatever code comes with it.
+    expect(
+      classifyMetaSendFailure(
+        new MetaGraphError("http", { status: 500, code: 131048 }),
+        {
+          prefix: "whatsapp",
+          knownCodes: { 131048: "whatsapp_spam_rate_limited" },
+          sendAttempted: true,
+        },
+      ).outcome,
+    ).toBe("uncertain");
+    // An HTTP 429 with a code the channel named is final too.
+    expect(
+      classifyMetaSendFailure(
+        new MetaGraphError("http", { status: 429, code: 131048 }),
+        {
+          prefix: "whatsapp",
+          knownCodes: { 131048: "whatsapp_spam_rate_limited" },
+          sendAttempted: true,
+        },
+      ).outcome,
+    ).toBe("permanent_failure");
   });
 
   test("before the send leaves, a lost answer is simply retried", () => {

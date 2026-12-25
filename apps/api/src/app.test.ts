@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { app, shouldSkipGlobalRateLimit } from "./app.js";
+import { app, redactRequestLogLine, shouldSkipGlobalRateLimit } from "./app.js";
 
 describe("global rate-limit routing", () => {
   test("leaves sensitive auth endpoints to their dedicated limiters", () => {
@@ -7,6 +7,41 @@ describe("global rate-limit routing", () => {
     expect(shouldSkipGlobalRateLimit("/api/auth/register")).toBe(true);
     expect(shouldSkipGlobalRateLimit("/api/auth/refresh")).toBe(true);
     expect(shouldSkipGlobalRateLimit("/api/contacts")).toBe(false);
+  });
+});
+
+describe("Meta webhook edge", () => {
+  test("is outside the per-address bucket every tenant's traffic would share", () => {
+    // Review finding 10.
+    expect(shouldSkipGlobalRateLimit("/api/channel-ingress/meta")).toBe(true);
+    expect(
+      shouldSkipGlobalRateLimit("/api/channel-ingress/telegram_bot/key"),
+    ).toBe(false);
+    expect(shouldSkipGlobalRateLimit("/api/channel-ingress/meta/x")).toBe(
+      false,
+    );
+  });
+
+  test("the verify token never reaches the request log", () => {
+    // Review finding 18: Hono's logger prints the path with its query.
+    const secret = "hub.verify_token=super-secret-token";
+    const incoming = `<-- GET /api/channel-ingress/meta?hub.mode=subscribe&${secret}&hub.challenge=1`;
+    const outgoing = `--> GET /api/channel-ingress/meta?hub.mode=subscribe&${secret} \u001b[32m200\u001b[0m 2ms`;
+    expect(redactRequestLogLine(incoming)).toBe(
+      "<-- GET /api/channel-ingress/meta?[redacted]",
+    );
+    expect(redactRequestLogLine(outgoing)).toBe(
+      "--> GET /api/channel-ingress/meta?[redacted] \u001b[32m200\u001b[0m 2ms",
+    );
+    expect(redactRequestLogLine(incoming)).not.toContain("super-secret");
+    // Nothing else is touched.
+    for (const line of [
+      "<-- POST /api/channel-ingress/meta",
+      "<-- GET /api/contacts?search=meta",
+      "<-- GET /api/channel-ingress/metadata?x=1",
+    ]) {
+      expect(redactRequestLogLine(line)).toBe(line);
+    }
   });
 });
 

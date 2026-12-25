@@ -6,7 +6,7 @@ import {
   WhatsAppIdentityMismatchError,
 } from "../../lib/errors.js";
 import type { TenantDatabase } from "../tenant.service.js";
-import { normalizeWhatsAppPhone } from "./status.js";
+import { assertPhoneNotOnCloudApi, normalizeWhatsAppPhone } from "./status.js";
 
 export type TenantExecutor =
   | Kysely<TenantDatabase>
@@ -151,6 +151,7 @@ export async function claimConnectedSession(
     if (existing && existing.archived_at === null) {
       throw new DuplicateWhatsAppPhoneError(existing.id, normalizedPhone);
     }
+    await assertPhoneNotOnCloudApi(trx, normalizedPhone);
 
     const targetConnectionId = existing?.id ?? currentConnectionId;
     const now = toDbDate();

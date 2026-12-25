@@ -1,3 +1,4 @@
+import { messagingWindowRefusal } from "../../../services/channel-send-policy.service.js";
 import {
   wakeChannelMessageDelivery,
   wakeChannelOutbound,
@@ -301,6 +302,14 @@ async function queueNeutralTextMessage(
       now: new Date().toISOString(),
     },
   );
+  // The same window rule the inbox applies: a message the adapter would
+  // refuse at dispatch must not be reported as queued.
+  const windowRefusal = messagingWindowRefusal(capabilities, "text");
+  if (windowRefusal) {
+    throw new McpToolError(
+      `${windowRefusal.body.error} (${windowRefusal.body.code})`,
+    );
+  }
   if (
     !capabilities.messageTypes.some(
       (type) => type.type === "text" && type.enabled,

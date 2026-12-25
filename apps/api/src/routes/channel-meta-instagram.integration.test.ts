@@ -2123,28 +2123,25 @@ describe("Instagram: sending", () => {
             })
           ).status,
         ).toBe(400);
-        // A file whose format Instagram does not play fails with a name,
-        // before Meta is contacted.
+        // A file whose format Instagram does not play is refused when it is
+        // sent, by the send policy every channel shares, before anything is
+        // queued or Meta is contacted.
         const webp = await uploadMedia(
           Buffer.from("RIFFxxxxWEBP"),
           "image/webp",
           workspace.companyId,
           "sticker.webp",
         );
-        expect(
-          (
-            await send(workspace, conversationId, "webp", {
-              messageType: "image",
-              mediaUrl: webp.reference,
-            })
-          ).status,
-        ).toBe(202);
+        const refused = await send(workspace, conversationId, "webp", {
+          messageType: "image",
+          mediaUrl: webp.reference,
+        });
+        expect(refused.status).toBe(400);
+        expect(await json(refused)).toMatchObject({
+          code: "ATTACHMENT_TYPE_UNSUPPORTED",
+        });
         await drainOutbound();
         expect(meta.sends).toHaveLength(2);
-        expect(await intentOf(workspace, "webp")).toMatchObject({
-          intent_status: "failed",
-          last_error_code: "instagram_media_format_unsupported",
-        });
       });
     },
   );
@@ -2310,7 +2307,7 @@ describe("Instagram: sending", () => {
         });
         expect(await account()).toEqual({
           status: "error",
-          provider_status: "instagram_token_invalid",
+          provider_status: "token_invalid",
         });
         // Connecting the same account again with a new token repairs it in
         // place: same account, same conversation, same messages.

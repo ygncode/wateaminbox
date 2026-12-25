@@ -179,6 +179,9 @@ export const env = {
   META_WEBHOOK_VERIFY_TOKEN: getEnv("META_WEBHOOK_VERIFY_TOKEN", ""),
   // Pinned Graph API version, e.g. `v24.0`. Empty uses the built-in default.
   META_GRAPH_API_VERSION: getEnv("META_GRAPH_API_VERSION", ""),
+  // Optional public origin for Meta's webhook only (defaults to
+  // CHANNEL_INGRESS_PUBLIC_URL, then APP_URL).
+  META_WEBHOOK_PUBLIC_URL: getEnv("META_WEBHOOK_PUBLIC_URL", ""),
   CHANNEL_CREDENTIAL_ENCRYPTION_KEYS: getEnv(
     "CHANNEL_CREDENTIAL_ENCRYPTION_KEYS",
     "",

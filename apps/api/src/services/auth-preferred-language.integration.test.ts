@@ -1,7 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { db } from "@wateaminbox/database";
 import { hashPassword } from "../lib/password.js";
-import { getUserById, toAuthUserResponse, updateProfile } from "./auth.service.js";
+import {
+  getUserById,
+  toAuthUserResponse,
+  updateProfile,
+} from "./auth.service.js";
 
 /**
  * The interface language a user picks is stored on their account so it
@@ -42,25 +46,33 @@ describe("preferred interface language (real database)", () => {
     expect((await toAuthUserResponse(user!)).preferredLanguage).toBeNull();
   });
 
-  integrationTest("saves, returns, and clears the chosen language", async () => {
-    const userId = await createUser();
+  integrationTest(
+    "saves, returns, and clears the chosen language",
+    async () => {
+      const userId = await createUser();
 
-    const saved = await updateProfile(userId, { preferredLanguage: "zh-CN" });
-    expect(saved.user.preferredLanguage).toBe("zh-CN");
-    expect(saved.emailVerificationRequired).toBe(false);
-    expect((await getUserById(userId))?.preferredLanguage).toBe("zh-CN");
+      const saved = await updateProfile(userId, { preferredLanguage: "zh-CN" });
+      expect(saved.user.preferredLanguage).toBe("zh-CN");
+      expect(saved.emailVerificationRequired).toBe(false);
+      expect((await getUserById(userId))?.preferredLanguage).toBe("zh-CN");
 
-    const changed = await updateProfile(userId, { preferredLanguage: "ar" });
-    expect((await toAuthUserResponse(changed.user)).preferredLanguage).toBe("ar");
+      const changed = await updateProfile(userId, { preferredLanguage: "ar" });
+      expect((await toAuthUserResponse(changed.user)).preferredLanguage).toBe(
+        "ar",
+      );
 
-    await updateProfile(userId, { preferredLanguage: null });
-    expect((await getUserById(userId))?.preferredLanguage).toBeNull();
-  });
+      await updateProfile(userId, { preferredLanguage: null });
+      expect((await getUserById(userId))?.preferredLanguage).toBeNull();
+    },
+  );
 
-  integrationTest("keeps the language when other profile fields change", async () => {
-    const userId = await createUser();
-    await updateProfile(userId, { preferredLanguage: "de" });
-    const renamed = await updateProfile(userId, { name: "Renamed User" });
-    expect(renamed.user.preferredLanguage).toBe("de");
-  });
+  integrationTest(
+    "keeps the language when other profile fields change",
+    async () => {
+      const userId = await createUser();
+      await updateProfile(userId, { preferredLanguage: "de" });
+      const renamed = await updateProfile(userId, { name: "Renamed User" });
+      expect(renamed.user.preferredLanguage).toBe("de");
+    },
+  );
 });

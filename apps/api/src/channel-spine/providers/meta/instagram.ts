@@ -65,6 +65,7 @@ import { type MetaChannelModule, MetaConnectError } from "./module.js";
 import {
   assertTokenBelongsToApp,
   lastInboundAt,
+  META_TOKEN_INVALID_STATUS,
   readMetaAccessTokenForSend,
 } from "./shared.js";
 
@@ -284,7 +285,9 @@ async function markInstagramTokenInvalid(
         .updateTable("channel_accounts")
         .set({
           status: "error",
-          provider_status: "instagram_token_invalid",
+          // The shared status: the webhook keeps accepting messages for
+          // such an account, and the connections page offers a new token.
+          provider_status: META_TOKEN_INVALID_STATUS,
           updated_at: new Date(),
         })
         .where("id", "=", target.channelAccountId)

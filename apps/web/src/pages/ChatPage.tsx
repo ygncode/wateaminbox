@@ -11,6 +11,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -35,11 +36,12 @@ import {
   ThreadHeaderSkeleton,
 } from "../components/chat/ConversationMessagesSkeleton";
 import { SharedContactSheet } from "../components/chat/SharedContactSheet";
+import { TemplateMessageDialog } from "../components/chat/TemplateMessageDialog";
 import { channelDisplayName } from "../components/connections/channel-catalog";
 import { AppLayout, ResponsiveLayout } from "../components/layout/app-layout";
 import { MainContent } from "../components/layout/main-content";
 import { Sidebar } from "../components/layout/sidebar";
-import { Skeleton } from "../components/ui";
+import { Button, Skeleton } from "../components/ui";
 import { useAuth } from "../contexts/auth-context";
 import {
   MessageActionsProvider,
@@ -54,10 +56,12 @@ import {
   useChannelAccounts,
 } from "../hooks/useChannelAccounts";
 import { useChannelConversation } from "../hooks/useChannelConversations";
+import { queryKeys } from "../hooks/query-keys";
 import { useComposerAccess } from "../hooks/useComposerAccess";
 import { useCreateContact } from "../hooks/useContact";
 import { useGroup } from "../hooks/useGroups";
 import { useWhatsAppConnectionsList } from "../hooks/whatsapp";
+import { getSendRefusalMessage } from "../components/chat/MessageStatusIcon";
 import { sendChannelMessage } from "../lib/api/channel-conversations";
 import { ApiRequestError } from "../lib/api/client";
 import { uploadMedia } from "../lib/api/messages";
@@ -76,6 +80,12 @@ export function ChatPage() {
   const { activeWorkspace, can } = useWorkspace();
   const navigate = useNavigate();
   const createSharedContact = useCreateContact();
+  const queryClient = useQueryClient();
+  // The conversation a template is being written for, not a bare flag: the
+  // dialog must never follow the user to another customer's thread.
+  const [templateDialogFor, setTemplateDialogFor] = useState<string | null>(
+    null,
+  );
   const [sharedContactCard, setSharedContactCard] =
     useState<SharedContactCard | null>(null);
   const { pathname, search } = useLocation();
@@ -198,17 +208,40 @@ export function ChatPage() {
   const handleChannelSendMessage = useCallback(
     (content: string, replyToMessageId?: string, mentionedJids?: string[]) => {
       if (channelConversation) {
-        void sendChannelMessage(channelConversation.id, {
+        const { id: conversationId, channelAccountId } = channelConversation;
+        sendChannelMessage(conversationId, {
           content,
           messageType: "text",
           replyToMessageId,
+        }).catch((error: unknown) => {
+          // A refused send must not vanish: the text has already left the
+          // composer. The usual cause on a Meta channel is a reply window
+          // that closed while the thread was open, so what the composer
+          // believes is refreshed too and it gives way to the notice.
+          toast.error(
+            getSendRefusalMessage(t, error, {
+              templates: channelCapabilities?.templates,
+            }),
+          );
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.channelAccountCapabilities.detail(
+              `${channelAccountId}:${conversationId}`,
+            ),
+          });
         });
         handleClearReply();
         return;
       }
       handleSendMessage(content, replyToMessageId, mentionedJids);
     },
-    [channelConversation, handleClearReply, handleSendMessage],
+    [
+      channelCapabilities?.templates,
+      channelConversation,
+      handleClearReply,
+      handleSendMessage,
+      queryClient,
+      t,
+    ],
   );
   const handleChannelAttachFile = useCallback(
     async (
@@ -238,12 +271,14 @@ export function ChatPage() {
         return true;
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : "Failed to send attachment",
+          getSendRefusalMessage(t, error, {
+            templates: channelCapabilities?.templates,
+          }),
         );
         return false;
       }
     },
-    [channelConversation, handleAttachFile],
+    [channelCapabilities?.templates, channelConversation, handleAttachFile, t],
   );
 
   const handleOpenSharedContact = useCallback((contact: SharedContactCard) => {
@@ -505,6 +540,21 @@ export function ChatPage() {
                 capabilities={channelCapabilities}
                 isLoading={areChannelCapabilitiesLoading}
                 channelName={channelDisplayName(channelConversation.channel)}
+                // Offered where the channel has templates: it is the one way
+                // to write once the reply window has closed. This subtree is
+                // only mounted for someone who may send in the conversation.
+                closedWindowAction={
+                  channelCapabilities?.templates ? (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setTemplateDialogFor(channelConversation.id)
+                      }
+                    >
+                      {t("chat.templates.open")}
+                    </Button>
+                  ) : undefined
+                }
               >
                 <MessageComposer
                   conversationId={channelConversation.id}
@@ -617,6 +667,14 @@ export function ChatPage() {
         selectedChatId={selectedChatId}
         onChatSelect={handleChatSelect}
       />
+      {channelConversation && templateDialogFor === channelConversation.id && (
+        <TemplateMessageDialog
+          conversationId={channelConversation.id}
+          channelAccountId={channelConversation.channelAccountId}
+          onClose={() => setTemplateDialogFor(null)}
+          onSent={() => setTemplateDialogFor(null)}
+        />
+      )}
       <SharedContactSheet
         contact={sharedContactCard}
         onClose={handleCloseSharedContact}

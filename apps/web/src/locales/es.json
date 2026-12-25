@@ -222,7 +222,23 @@
       "instagramTextTooLong": "Este mensaje es demasiado largo para Instagram. Acórtalo o envíalo en varios mensajes.",
       "instagramRequestRejected": "Instagram ha rechazado este mensaje. Revisa su contenido antes de volver a intentarlo.",
       "instagramFeatureUnavailable": "Meta no ha activado esta función para la cuenta de Instagram.",
-      "instagramReactionUnsupported": "Instagram solo acepta la reacción del corazón, y solo en las 24 horas siguientes al último mensaje del cliente."
+      "instagramReactionUnsupported": "Instagram solo acepta la reacción del corazón, y solo en las 24 horas siguientes al último mensaje del cliente.",
+      "windowClosed": "La ventana de respuesta de 24 horas se ha cerrado. Envía una plantilla",
+      "recipientUnreachable": "No se puede contactar con este número en WhatsApp",
+      "recipientOptedOut": "Este cliente ha optado por no recibir mensajes de marketing",
+      "marketingLimit": "WhatsApp está limitando por ahora los mensajes de marketing a este cliente",
+      "tokenInvalid": "El token de acceso de la cuenta ya no es válido. Vuelve a conectar la cuenta",
+      "mediaRejected": "WhatsApp no aceptó este archivo",
+      "mediaTooLarge": "Este archivo es demasiado grande para WhatsApp",
+      "paymentIssue": "La cuenta de WhatsApp Business tiene un problema de facturación",
+      "templateUnavailable": "WhatsApp ha pausado o desactivado esta plantilla",
+      "templateParameters": "Los valores no coinciden con las variables de esta plantilla",
+      "windowClosedNoTemplate": "La ventana de respuesta de esta conversación se ha cerrado. Podrás escribir de nuevo cuando el cliente te envíe un mensaje",
+      "businessNumberNotRegistered": "Tu número de WhatsApp Business no está registrado por completo. Termina su configuración en WhatsApp Manager",
+      "accountRestricted": "WhatsApp ha restringido temporalmente los envíos desde este número. Revisa su calidad en WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Este tipo de mensaje necesita el número de teléfono del cliente, que WhatsApp no ha compartido",
+      "mediaTypeUnsupported": "Este canal no puede enviar este tipo de archivo. Conviértelo a PDF, JPEG, PNG o MP4",
+      "attachmentTooLarge": "Este archivo es demasiado grande para este canal"
     },
     "addCaption": "Añade un pie de foto…",
     "allCaughtUp": "¡Todo al día!",
@@ -586,7 +602,38 @@
     "awaitingAcceptance": "{{name}} aún no ha aceptado. Podrás escribirle cuando lo haga.",
     "waitingForOlder": "Cargando mensajes anteriores…",
     "messagingWindowClosed": "La ventana de respuesta de esta conversación se ha cerrado. {{channel}} solo permite responder durante un tiempo limitado tras el último mensaje del cliente. Podrás escribir de nuevo cuando te envíe un mensaje.",
-    "messagingWindowChannel": "Este canal"
+    "messagingWindowChannel": "Este canal",
+    "messagingWindowClosedTemplate": "La ventana de respuesta de 24 horas de esta conversación se ha cerrado. Hasta que el cliente vuelva a escribir, {{channel}} solo acepta una plantilla aprobada.",
+    "templates": {
+      "open": "Enviar una plantilla",
+      "title": "Enviar una plantilla",
+      "hint": "WhatsApp aprueba las plantillas por adelantado. Son el único mensaje que puedes enviar una vez cerrada la ventana de respuesta de 24 horas.",
+      "search": "Buscar plantillas",
+      "loading": "Cargando plantillas",
+      "loadFailed": "No se pudieron cargar las plantillas de esta cuenta",
+      "retry": "Reintentar",
+      "emptyTitle": "No hay plantillas aprobadas",
+      "emptyBody": "Crea una plantilla en el Administrador de WhatsApp. Aparecerá aquí cuando WhatsApp la apruebe.",
+      "noMatch": "Ninguna plantilla coincide con “{{query}}”.",
+      "unsupported": "Usa un encabezado multimedia o un tipo de botón que todavía no se puede enviar desde aquí.",
+      "fillTitle": "Rellenar la plantilla",
+      "fillHint": "El texto es fijo. Rellena los valores resaltados y revisa la vista previa antes de enviar.",
+      "preview": "Vista previa",
+      "noVariables": "Esta plantilla no tiene nada que rellenar.",
+      "headerField": "Valor del encabezado {{name}}",
+      "bodyField": "Valor {{name}}",
+      "buttonField": "Final del enlace de “{{button}}”",
+      "problems": {
+        "empty": "Este valor es obligatorio.",
+        "lineBreak": "No se permiten saltos de línea, tabulaciones ni muchos espacios seguidos.",
+        "space": "El final de un enlace no puede contener espacios.",
+        "tooLong": "Este valor es demasiado largo."
+      },
+      "back": "Atrás",
+      "send": "Enviar plantilla",
+      "sending": "Enviando",
+      "sendFailed": "No se pudo enviar la plantilla"
+    }
   },
   "settings": {
     "title": "Ajustes",
@@ -1927,7 +1974,9 @@
         "humanAgent": "Responder durante un máximo de 7 días (Human Agent)",
         "humanAgentHint": "Envía las respuestas entre 24 horas y 7 días después del último mensaje del cliente con la etiqueta HUMAN_AGENT. Actívalo solo si Meta aprobó el permiso Human Agent para tu app; de lo contrario, esas respuestas fallan.",
         "helpLink": "Abrir la guía de Messenger Platform"
-      }
+      },
+      "tokenInvalidNotice": "Sin envíos: Meta ya no acepta el token de acceso de esta cuenta. Sustitúyelo para volver a enviar. Los mensajes entrantes y todas las conversaciones se conservan.",
+      "replaceToken": "Sustituir token"
     }
   },
   "sla": {

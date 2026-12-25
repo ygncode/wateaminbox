@@ -4,6 +4,7 @@
  * Routes for sending, forwarding, and retrying messages.
  */
 
+import { channelSendRefusal } from "../../services/channel-send-policy.service.js";
 import {
   wakeChannelMessageDelivery,
   wakeChannelOutbound,
@@ -129,12 +130,33 @@ async function sendChannelContactMessage(
   );
   if (!conversationId) return notFound(c, "Contact or JID");
   const conversation = await tenantDb
-    .selectFrom("conversations")
-    .select("channel_account_id")
-    .where("id", "=", conversationId)
-    .where("archived_at", "is", null)
+    .selectFrom("conversations as conversation")
+    .innerJoin(
+      "channel_accounts as account",
+      "account.id",
+      "conversation.channel_account_id",
+    )
+    .select([
+      "conversation.channel_account_id",
+      "account.channel",
+      "account.provider",
+    ])
+    .where("conversation.id", "=", conversationId)
+    .where("conversation.archived_at", "is", null)
     .executeTakeFirst();
   if (!conversation) return notFound(c, "Conversation");
+  // This older route reaches channel accounts too. It applies the same
+  // messaging-window and file-type rules as the conversation route, so a
+  // message the adapter would refuse is not answered with "pending".
+  const refusal = await channelSendRefusal(companyId, {
+    conversationId,
+    channelAccountId: conversation.channel_account_id,
+    channel: conversation.channel,
+    provider: conversation.provider,
+    messageType: body.messageType,
+    mediaUrl: body.mediaUrl,
+  });
+  if (refusal) return c.json(refusal.body, refusal.status);
   const storedMediaReference = body.mediaUrl
     ? getPrivateMediaReference(
         resolveMediaKeyForCompany(body.mediaUrl, companyId),
@@ -700,15 +722,35 @@ sendRoutes.post(
       )
       .select([
         "intent.id",
+        "intent.status",
         "intent.channel_account_id",
         "intent.conversation_id",
+        "intent.normalized_payload",
+        "account.channel",
+        "account.provider",
       ])
       .where("intent.message_id", "=", messageId)
       .where("intent.operation", "=", "send")
-      .where("intent.status", "=", "failed")
+      // `failed`: the send itself was refused. `confirmed` or `handed_off`:
+      // the provider took the message and reported later that it could not
+      // deliver it (WhatsApp does, with a `failed` status) - the message is
+      // failed while its intent still says it was sent.
+      .where("intent.status", "in", ["failed", "confirmed", "handed_off"])
       .where("account.legacy_whatsapp_connection_id", "is", null)
       .executeTakeFirst();
     if (failedIntent) {
+      const previousStatus = failedIntent.status;
+      const payloadType = failedIntent.normalized_payload?.messageType;
+      // The rules a new send must pass apply to sending it again: the
+      // messaging window may have closed since.
+      const refusal = await channelSendRefusal(companyId, {
+        conversationId: failedIntent.conversation_id,
+        channelAccountId: failedIntent.channel_account_id,
+        channel: failedIntent.channel,
+        provider: failedIntent.provider,
+        messageType: typeof payloadType === "string" ? payloadType : "text",
+      });
+      if (refusal) return c.json(refusal.body, refusal.status);
       if (await isAwaitingAcceptance(tenantDb, failedIntent.conversation_id)) {
         return c.json(
           {
@@ -737,16 +779,29 @@ sendRoutes.post(
             last_error_code: null,
             lease_token: null,
             lease_expires_at: null,
+            provider_request_id: null,
+            // A retry by a person starts the intent's retry window afresh.
+            created_at: new Date(),
             updated_at: new Date(),
           })
           .where("id", "=", failedIntent.id)
           // Two people pressing Retry at once queue it once.
-          .where("status", "=", "failed")
+          .where("status", "=", previousStatus)
           .executeTakeFirst();
         if (Number(requeued.numUpdatedRows ?? 0) === 0) return;
         await trx
           .updateTable("messages")
-          .set({ status: "pending" })
+          .set({
+            status: "pending",
+            // The reason belongs to the attempt that failed, not to this one.
+            metadata: sql`COALESCE(metadata, '{}'::jsonb) - 'error' - 'error_message'`,
+            // The provider's ID named the attempt it gave up on. The new
+            // attempt gets a new one, and a late status for the old ID must
+            // not be read as news about this one.
+            ...(previousStatus === "failed"
+              ? {}
+              : { message_id: null, external_message_id: null }),
+          })
           .where("id", "=", messageId)
           .execute();
         await enqueueOutboundRealtimeFanout(

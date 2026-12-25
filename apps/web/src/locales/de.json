@@ -222,7 +222,23 @@
       "instagramTextTooLong": "Diese Nachricht ist für Instagram zu lang. Kürze sie oder sende sie in mehreren Nachrichten.",
       "instagramRequestRejected": "Instagram hat diese Nachricht abgelehnt. Prüfe vor einem weiteren Versuch ihren Inhalt.",
       "instagramFeatureUnavailable": "Meta hat diese Funktion für das Instagram-Konto nicht aktiviert.",
-      "instagramReactionUnsupported": "Instagram akzeptiert nur die Herz-Reaktion und nur innerhalb von 24 Stunden nach der letzten Nachricht des Kunden."
+      "instagramReactionUnsupported": "Instagram akzeptiert nur die Herz-Reaktion und nur innerhalb von 24 Stunden nach der letzten Nachricht des Kunden.",
+      "windowClosed": "Das 24-Stunden-Antwortfenster ist geschlossen. Sende stattdessen eine Vorlage",
+      "recipientUnreachable": "Diese Nummer ist über WhatsApp nicht erreichbar",
+      "recipientOptedOut": "Dieser Kunde hat Marketingnachrichten abbestellt",
+      "marketingLimit": "WhatsApp begrenzt derzeit Marketingnachrichten an diesen Kunden",
+      "tokenInvalid": "Das Zugriffstoken des Kontos ist nicht mehr gültig. Verbinde das Konto erneut",
+      "mediaRejected": "WhatsApp hat diese Datei nicht akzeptiert",
+      "mediaTooLarge": "Diese Datei ist für WhatsApp zu groß",
+      "paymentIssue": "Beim WhatsApp-Business-Konto besteht ein Abrechnungsproblem",
+      "templateUnavailable": "Diese Vorlage wurde von WhatsApp pausiert oder deaktiviert",
+      "templateParameters": "Die Werte passen nicht zu den Variablen dieser Vorlage",
+      "windowClosedNoTemplate": "Das Antwortfenster für diese Unterhaltung ist geschlossen. Sie können wieder schreiben, sobald der Kunde Ihnen schreibt",
+      "businessNumberNotRegistered": "Ihre WhatsApp-Business-Nummer ist nicht vollständig registriert. Schließen Sie die Einrichtung im WhatsApp Manager ab",
+      "accountRestricted": "WhatsApp hat das Senden von dieser Nummer vorübergehend eingeschränkt. Prüfen Sie ihre Qualität im WhatsApp Manager",
+      "recipientNeedsPhoneNumber": "Dieser Nachrichtentyp benötigt die Telefonnummer des Kunden, die WhatsApp nicht freigegeben hat",
+      "mediaTypeUnsupported": "Dieser Kanal kann diesen Dateityp nicht senden. Wandeln Sie die Datei in PDF, JPEG, PNG oder MP4 um",
+      "attachmentTooLarge": "Diese Datei ist für diesen Kanal zu groß"
     },
     "addCaption": "Beschriftung hinzufügen…",
     "allCaughtUp": "Alles erledigt!",
@@ -574,7 +590,38 @@
     "awaitingAcceptance": "{{name}} hat noch nicht angenommen. Sie können schreiben, sobald das geschehen ist.",
     "waitingForOlder": "Ältere Nachrichten werden geladen…",
     "messagingWindowClosed": "Das Antwortfenster für diese Unterhaltung ist geschlossen. {{channel}} erlaubt eine Antwort nur für begrenzte Zeit nach der letzten Nachricht des Kunden. Du kannst wieder schreiben, sobald er sich meldet.",
-    "messagingWindowChannel": "Dieser Kanal"
+    "messagingWindowChannel": "Dieser Kanal",
+    "messagingWindowClosedTemplate": "Das 24-Stunden-Antwortfenster für diese Unterhaltung ist geschlossen. Bis der Kunde wieder schreibt, akzeptiert {{channel}} nur eine genehmigte Vorlage.",
+    "templates": {
+      "open": "Vorlage senden",
+      "title": "Vorlage senden",
+      "hint": "Vorlagen werden vorab von WhatsApp genehmigt. Sie sind die einzige Nachricht, die du senden kannst, sobald das 24-Stunden-Antwortfenster geschlossen ist.",
+      "search": "Vorlagen durchsuchen",
+      "loading": "Vorlagen werden geladen",
+      "loadFailed": "Die Vorlagen dieses Kontos konnten nicht geladen werden",
+      "retry": "Erneut versuchen",
+      "emptyTitle": "Keine genehmigten Vorlagen",
+      "emptyBody": "Erstelle eine Vorlage im WhatsApp Manager. Sie erscheint hier, sobald WhatsApp sie genehmigt hat.",
+      "noMatch": "Keine Vorlage passt zu „{{query}}“.",
+      "unsupported": "Verwendet einen Medien-Header oder einen Schaltflächentyp, der von hier noch nicht gesendet werden kann.",
+      "fillTitle": "Vorlage ausfüllen",
+      "fillHint": "Der Wortlaut ist festgelegt. Fülle die hervorgehobenen Werte aus und prüfe die Vorschau vor dem Senden.",
+      "preview": "Vorschau",
+      "noVariables": "In dieser Vorlage gibt es nichts auszufüllen.",
+      "headerField": "Header-Wert {{name}}",
+      "bodyField": "Wert {{name}}",
+      "buttonField": "Link-Endung für „{{button}}“",
+      "problems": {
+        "empty": "Dieser Wert ist erforderlich.",
+        "lineBreak": "Zeilenumbrüche, Tabulatoren und lange Folgen von Leerzeichen sind nicht erlaubt.",
+        "space": "Eine Link-Endung darf keine Leerzeichen enthalten.",
+        "tooLong": "Dieser Wert ist zu lang."
+      },
+      "back": "Zurück",
+      "send": "Vorlage senden",
+      "sending": "Wird gesendet",
+      "sendFailed": "Die Vorlage konnte nicht gesendet werden"
+    }
   },
   "settings": {
     "title": "Einstellungen",
@@ -1903,7 +1950,9 @@
         "humanAgent": "Bis zu 7 Tage lang antworten (Human Agent)",
         "humanAgentHint": "Sendet Antworten zwischen 24 Stunden und 7 Tagen nach der letzten Nachricht des Kunden mit dem Tag HUMAN_AGENT. Nur aktivieren, wenn Meta die Berechtigung „Human Agent“ für deine App genehmigt hat, sonst schlagen diese Antworten fehl.",
         "helpLink": "Leitfaden zur Messenger Platform öffnen"
-      }
+      },
+      "tokenInvalidNotice": "Kein Versand: Meta akzeptiert das Zugriffstoken dieses Kontos nicht mehr. Ersetzen Sie es, um wieder zu senden. Eingehende Nachrichten und alle Unterhaltungen bleiben erhalten.",
+      "replaceToken": "Token ersetzen"
     }
   },
   "sla": {

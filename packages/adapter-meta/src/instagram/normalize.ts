@@ -171,10 +171,20 @@ export function normalizeInstagramDelivery(
   if (!isRecord(payload) || !isInstagramScopedId(delivery.externalAccountId)) {
     return result;
   }
-  const items = [
-    ...(Array.isArray(payload.messaging) ? payload.messaging : []),
-    ...(Array.isArray(payload.standby) ? payload.standby : []),
-  ].slice(0, MAX_ITEMS_PER_DELIVERY);
+  // Bounded before anything is copied: one delivery's work stays finite.
+  const messaging: unknown[] = Array.isArray(payload.messaging)
+    ? payload.messaging.slice(0, MAX_ITEMS_PER_DELIVERY)
+    : [];
+  const standby: unknown[] = Array.isArray(payload.standby)
+    ? payload.standby.slice(0, MAX_ITEMS_PER_DELIVERY - messaging.length)
+    : [];
+  const items = [...messaging, ...standby];
+  const offered =
+    (Array.isArray(payload.messaging) ? payload.messaging.length : 0) +
+    (Array.isArray(payload.standby) ? payload.standby.length : 0);
+  for (let extra = items.length; extra < offered; extra += 1) {
+    context.onSkip?.({ item: "messaging", reason: "too_many_items" });
+  }
   const seenEvents = new Set<string>();
   const seenEchoes = new Set<string>();
   const seenReferences = new Set<string>();
@@ -195,6 +205,7 @@ export function normalizeInstagramDelivery(
       }
     } catch {
       // One unreadable item must not cost the others their delivery.
+      context.onSkip?.({ item: "messaging", reason: "unreadable" });
       continue;
     }
     // The same event can sit in both lists, and Meta batches redeliveries.

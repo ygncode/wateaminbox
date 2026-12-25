@@ -338,7 +338,7 @@ describe("Meta accounts, end to end through the routes", () => {
         expect(account).toMatchObject({
           status: "connected",
           external_scope_id: "meta:whatsapp",
-          capabilities_revision: "whatsapp-cloud:v1",
+          capabilities_revision: "whatsapp-cloud:v2",
         });
         expect(account.provider_metadata).toMatchObject({
           wabaId: WABA,

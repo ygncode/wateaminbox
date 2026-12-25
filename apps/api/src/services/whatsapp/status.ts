@@ -6,7 +6,7 @@
 
 import type { WhatsAppConnectionStatus } from "@wateaminbox/database";
 import { toDbDate } from "@wateaminbox/shared";
-import { type Kysely, sql } from "kysely";
+import { type Kysely, sql, type Transaction } from "kysely";
 import { DuplicateWhatsAppPhoneError } from "../../lib/errors.js";
 import type { TenantDatabase } from "../tenant.service.js";
 
@@ -63,6 +63,32 @@ export async function getConnectionStatus(
 export function normalizeWhatsAppPhone(phoneNumber: string): string {
   const digits = phoneNumber.replace(/\D/g, "");
   return digits || phoneNumber.trim().toLowerCase();
+}
+
+/**
+ * Refuse a linked-device pairing for a number this workspace already has
+ * connected through the WhatsApp Business Platform (Cloud API).
+ *
+ * One number reachable two ways would file every conversation twice, under
+ * two accounts with two sets of rules. The Cloud API connect refuses the
+ * mirror case; both take the same per-number advisory lock (which the caller
+ * must already hold), so the two checks cannot both pass.
+ */
+export async function assertPhoneNotOnCloudApi(
+  trx: Transaction<TenantDatabase>,
+  normalizedPhone: string,
+): Promise<void> {
+  const account = await trx
+    .selectFrom("channel_accounts")
+    .select("id")
+    .where("channel", "=", "whatsapp")
+    .where("provider", "=", "meta_cloud")
+    .where("archived_at", "is", null)
+    .where(sql<boolean>`provider_metadata->>'phoneNumber' = ${normalizedPhone}`)
+    .executeTakeFirst();
+  if (account) {
+    throw new DuplicateWhatsAppPhoneError(account.id, normalizedPhone);
+  }
 }
 
 /**
@@ -135,6 +161,7 @@ export async function updateConnectionStatus(
       if (duplicate) {
         throw new DuplicateWhatsAppPhoneError(duplicate.id, normalizedPhone);
       }
+      await assertPhoneNotOnCloudApi(trx, normalizedPhone);
       await trx
         .updateTable("whatsapp_connections")
         .set(updateData)

@@ -1,3 +1,4 @@
+import { sanitizeMetaValue } from "@wateaminbox/adapter-meta";
 import { type Database, db, type TenantDatabase } from "@wateaminbox/database";
 import type { Channel, NormalizedChannelEvent } from "@wateaminbox/shared";
 import { createHash } from "node:crypto";
@@ -20,8 +21,13 @@ import {
   metaChannelModules,
 } from "../channel-spine/providers/meta/modules.js";
 import { metaConnectFailure } from "../channel-spine/providers/meta/shared.js";
+
+export {
+  META_TOKEN_INVALID_STATUS,
+  markMetaTokenInvalid,
+} from "../channel-spine/providers/meta/shared.js";
 import { channelAdapterRegistry } from "../channel-spine/registry.js";
-import { channelIngressBaseUrl } from "../lib/channel-ingress-url.js";
+import { metaIngressBaseUrl } from "../lib/channel-ingress-url.js";
 import { isUniqueViolation } from "../lib/errors.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import {
@@ -36,6 +42,7 @@ import {
 } from "./channel-spine-authority.service.js";
 import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
 import { countUsedConnectionSlots } from "./connection-quota.service.js";
+import { getTenantConnection } from "./tenant.service.js";
 import { getMaxConnections } from "./whatsapp/connection.js";
 
 const logger = createLogger("MetaAccounts");
@@ -69,7 +76,7 @@ interface MetaAccountRow {
 
 /** Where Meta must be told to deliver this deployment's webhooks. */
 export function metaWebhookCallbackUrl(): string {
-  return `${channelIngressBaseUrl()}/api/channel-ingress/meta`;
+  return `${metaIngressBaseUrl()}/api/channel-ingress/meta`;
 }
 
 /**
@@ -159,8 +166,63 @@ async function lockExternalAsset(
   );
 }
 
+/**
+ * Run `work` while holding the lock of one provider-side webhook
+ * subscription.
+ *
+ * Several accounts can share a subscription (every number of a WhatsApp
+ * Business Account does), and it is switched on by one Graph call and off by
+ * another. Unserialised, "is anyone else still using it?" followed by the
+ * DELETE can interleave with a sibling's subscribe, leaving that sibling
+ * shown as connected and receiving nothing. The lock is held across the
+ * Graph call on purpose: the call is bounded by the Graph client's timeout,
+ * and this runs only when an operator connects, pauses or removes an
+ * account.
+ */
+async function withSubscriptionLock<T>(
+  channel: string,
+  ref: Pick<MetaAccountRef, "subscriptionKey" | "externalAccountId">,
+  work: (trx: Transaction<Database>) => Promise<T>,
+): Promise<T> {
+  const key = subscriptionLockKey(channel, ref);
+  return db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 3))`.execute(
+      trx,
+    );
+    return work(trx);
+  });
+}
+
+function subscriptionLockKey(
+  channel: string,
+  ref: Pick<MetaAccountRef, "subscriptionKey" | "externalAccountId">,
+): string {
+  return `meta-subscription:${channel}:${ref.subscriptionKey ?? ref.externalAccountId}`;
+}
+
+/**
+ * The same lock, taken only if it is free. `busy` means another request is
+ * subscribing or unsubscribing this very subscription right now.
+ */
+async function trySubscriptionLock<T>(
+  channel: string,
+  ref: Pick<MetaAccountRef, "subscriptionKey" | "externalAccountId">,
+  work: (trx: Transaction<Database>) => Promise<T>,
+): Promise<{ busy: true } | { busy: false; value: T }> {
+  const key = subscriptionLockKey(channel, ref);
+  return db.transaction().execute(async (trx) => {
+    const lock = await sql<{
+      locked: boolean;
+    }>`SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 3)) AS locked`.execute(
+      trx,
+    );
+    if (!lock.rows[0]?.locked) return { busy: true as const };
+    return { busy: false as const, value: await work(trx) };
+  });
+}
+
 async function accountRef(
-  context: MetaRequestContext,
+  context: Pick<MetaRequestContext, "tenantDb" | "companyId">,
   accountId: string,
 ): Promise<MetaAccountRef> {
   const [account, binding] = await Promise.all([
@@ -191,25 +253,28 @@ async function accountRef(
 
 /**
  * Whether any other connected account still depends on the same
- * provider-side subscription, in any workspace.
+ * provider-side subscription, in any workspace that still exists.
  */
 async function subscriptionStillNeeded(
+  database: Kysely<Database>,
   channel: string,
   ref: MetaAccountRef,
 ): Promise<boolean> {
   if (!ref.subscriptionKey) return false;
-  const other = await db
-    .selectFrom("channel_external_bindings")
-    .select("id")
-    .where("provider", "=", META_PROVIDER)
-    .where("channel", "=", channel)
-    .where("subscription_key", "=", ref.subscriptionKey)
-    .where("state", "in", ["pending", "active"])
+  const other = await database
+    .selectFrom("channel_external_bindings as binding")
+    .innerJoin("companies as company", "company.id", "binding.company_id")
+    .select("binding.id")
+    .where("binding.provider", "=", META_PROVIDER)
+    .where("binding.channel", "=", channel)
+    .where("binding.subscription_key", "=", ref.subscriptionKey)
+    .where("binding.state", "in", ["pending", "active"])
+    .where("company.status", "!=", "deleted")
     .where((eb) =>
       eb.not(
         eb.and([
-          eb("company_id", "=", ref.companyId),
-          eb("channel_account_id", "=", ref.channelAccountId),
+          eb("binding.company_id", "=", ref.companyId),
+          eb("binding.channel_account_id", "=", ref.channelAccountId),
         ]),
       ),
     )
@@ -223,11 +288,37 @@ async function unsubscribeIfLast(
   ref: MetaAccountRef,
   accessToken: string | null,
 ): Promise<boolean> {
-  if (await subscriptionStillNeeded(module.channel, ref)) return true;
-  if (!accessToken) return false;
   try {
-    await module.unsubscribe(ref, accessToken);
-    return true;
+    // Not waited for. Whoever holds the lock is subscribing or unsubscribing
+    // this subscription and reads the bindings as they are now, this
+    // account's change included: a sibling that connects needs the
+    // subscription kept, and an activation that lost a race to this very
+    // request takes the subscription down itself. Waiting would only make a
+    // pause or a removal as slow as someone else's call to Meta.
+    const outcome = await trySubscriptionLock(
+      module.channel,
+      ref,
+      async (trx) => {
+        // Read under the lock: a sibling that is connecting has either written
+        // its binding already (and is counted here) or will subscribe again
+        // once this returns.
+        if (await subscriptionStillNeeded(trx, module.channel, ref))
+          return true;
+        // This very account may have been resumed while the caller waited.
+        const own = await trx
+          .selectFrom("channel_external_bindings")
+          .select("id")
+          .where("company_id", "=", ref.companyId)
+          .where("channel_account_id", "=", ref.channelAccountId)
+          .where("state", "in", ["pending", "active"])
+          .executeTakeFirst();
+        if (own) return true;
+        if (!accessToken) return false;
+        await module.unsubscribe(ref, accessToken);
+        return true;
+      },
+    );
+    return outcome.busy ? false : outcome.value;
   } catch (error) {
     // Not fatal: the binding is already inactive, so whatever Meta still
     // delivers for this asset is acknowledged and dropped.
@@ -241,6 +332,34 @@ async function unsubscribeIfLast(
     );
     return false;
   }
+}
+
+/** Answered when another request changed the account while this one ran. */
+function lostRace(): MetaAccountError {
+  return new MetaAccountError(
+    409,
+    "This account was changed by someone else while it was being connected. Check its state and try again.",
+    "META_ACCOUNT_STATE_CHANGED",
+  );
+}
+
+/**
+ * Give up a binding whose workspace no longer exists.
+ *
+ * A deleted workspace releases its bindings when it is deleted; this is the
+ * net under that, for a workspace deleted before the release existed or
+ * whose release failed half-way.
+ */
+async function releaseBindingOfDeletedWorkspace(
+  trx: Transaction<Database> | Kysely<Database>,
+  bindingId: string,
+): Promise<void> {
+  await trx
+    .updateTable("channel_external_bindings")
+    .set({ state: "released", released_at: new Date(), updated_at: new Date() })
+    .where("id", "=", bindingId)
+    .where("state", "!=", "released")
+    .execute();
 }
 
 export interface ConnectedMetaAccount {
@@ -322,14 +441,30 @@ export async function connectMetaAccount(
     }
     // The global rule: one asset, one account, in any workspace. Which
     // workspace holds it is not disclosed.
-    const bound = await trx
-      .selectFrom("channel_external_bindings")
-      .select(["id", "company_id", "channel_account_id"])
-      .where("provider", "=", META_PROVIDER)
-      .where("channel", "=", module.channel)
-      .where("external_account_id", "=", identity.externalAccountId)
-      .where("state", "!=", "released")
+    let bound = await trx
+      .selectFrom("channel_external_bindings as binding")
+      .leftJoin("companies as company", "company.id", "binding.company_id")
+      .select([
+        "binding.id",
+        "binding.company_id",
+        "binding.channel_account_id",
+        "company.status as company_status",
+      ])
+      .where("binding.provider", "=", META_PROVIDER)
+      .where("binding.channel", "=", module.channel)
+      .where("binding.external_account_id", "=", identity.externalAccountId)
+      .where("binding.state", "!=", "released")
       .executeTakeFirst();
+    if (
+      bound &&
+      bound.company_id !== context.companyId &&
+      (!bound.company_status || bound.company_status === "deleted")
+    ) {
+      // Held by a workspace that was deleted: nobody can disconnect it
+      // there any more, so it is not a claim.
+      await releaseBindingOfDeletedWorkspace(trx, bound.id);
+      bound = undefined;
+    }
     if (
       bound &&
       (bound.company_id !== context.companyId ||
@@ -457,7 +592,14 @@ export async function connectMetaAccount(
   };
 }
 
-/** Ask Meta to deliver, then let deliveries in. Shared by connect and resume. */
+/**
+ * Ask Meta to deliver, then let deliveries in. Shared by connect and resume.
+ *
+ * The caller left the account `connecting` and its binding `pending`. Only
+ * that exact state is promoted: an operator who paused or removed the
+ * account while Meta was being asked keeps what they did, and this request
+ * answers 409 instead of quietly switching delivery back on.
+ */
 async function activate(
   context: MetaRequestContext,
   module: MetaChannelModule,
@@ -466,22 +608,97 @@ async function activate(
   schemaName: string,
 ): Promise<void> {
   const ref = await accountRef(context, accountId);
-  try {
-    await module.subscribe(ref, accessToken);
-  } catch (error) {
-    await context.tenantDb
+  const stillPending = (trx: Transaction<Database>) =>
+    trx
+      .selectFrom("channel_external_bindings")
+      .select("id")
+      .where("company_id", "=", context.companyId)
+      .where("channel_account_id", "=", accountId)
+      .where("state", "=", "pending")
+      .executeTakeFirst();
+  let subscribeError: unknown;
+  let raced = false;
+  await withSubscriptionLock(module.channel, ref, async (trx) => {
+    // Paused or removed before Meta was even asked: nothing to switch on.
+    if (!(await stillPending(trx))) {
+      raced = true;
+      return;
+    }
+    try {
+      await module.subscribe(ref, accessToken);
+    } catch (error) {
+      subscribeError = error;
+      return;
+    }
+    await lockExternalAsset(trx, module.channel, ref.externalAccountId);
+    const tenant = tenantOf(trx, schemaName);
+    const connected = await tenant
       .updateTable("channel_accounts")
       .set({
-        status: "error",
-        provider_status: "webhook_subscription_failed",
+        status: "connected",
+        provider_status: null,
+        connected_at: new Date(),
         updated_at: new Date(),
       })
       .where("id", "=", accountId)
-      .execute();
-    const failure = metaConnectFailure(error);
+      .where("status", "=", "connecting")
+      .where("archived_at", "is", null)
+      .executeTakeFirst();
+    const activated =
+      Number(connected.numUpdatedRows ?? 0n) === 0
+        ? null
+        : await trx
+            .updateTable("channel_external_bindings")
+            .set({ state: "active", updated_at: new Date() })
+            .where("company_id", "=", context.companyId)
+            .where("channel_account_id", "=", accountId)
+            .where("state", "=", "pending")
+            .executeTakeFirst();
+    if (!activated || Number(activated.numUpdatedRows ?? 0n) === 0) {
+      // Rolls the account update back with it.
+      throw lostRace();
+    }
+  }).catch((error) => {
+    if (error instanceof MetaAccountError) {
+      raced = true;
+      return;
+    }
+    throw error;
+  });
+  if (raced) {
+    // Whoever changed the account owns its state now. If that left nothing
+    // using the subscription this request just (re)created, take it down.
+    await unsubscribeIfLast(module, ref, accessToken);
+    throw lostRace();
+  }
+  if (subscribeError !== undefined) {
+    await db.transaction().execute(async (trx) => {
+      await tenantOf(trx, schemaName)
+        .updateTable("channel_accounts")
+        .set({
+          status: "error",
+          provider_status: "webhook_subscription_failed",
+          updated_at: new Date(),
+        })
+        .where("id", "=", accountId)
+        .where("status", "=", "connecting")
+        .where("archived_at", "is", null)
+        .execute();
+      // No longer "being connected": a delivery for this asset is dropped,
+      // not held for a redelivery, and the account stops counting as a user
+      // of a shared subscription. Resume and reconnect both start from here.
+      await trx
+        .updateTable("channel_external_bindings")
+        .set({ state: "paused", updated_at: new Date() })
+        .where("company_id", "=", context.companyId)
+        .where("channel_account_id", "=", accountId)
+        .where("state", "=", "pending")
+        .execute();
+    });
+    const failure = metaConnectFailure(subscribeError);
     logger.warn(
       {
-        err: formatError(error),
+        err: formatError(subscribeError),
         companyId: context.companyId,
         channelAccountId: accountId,
       },
@@ -496,26 +713,6 @@ async function activate(
       { accountId },
     );
   }
-  await db.transaction().execute(async (trx) => {
-    const tenant = tenantOf(trx, schemaName);
-    await tenant
-      .updateTable("channel_accounts")
-      .set({
-        status: "connected",
-        provider_status: null,
-        connected_at: new Date(),
-        updated_at: new Date(),
-      })
-      .where("id", "=", accountId)
-      .execute();
-    await trx
-      .updateTable("channel_external_bindings")
-      .set({ state: "active", updated_at: new Date() })
-      .where("company_id", "=", context.companyId)
-      .where("channel_account_id", "=", accountId)
-      .where("state", "in", ["pending", "paused"])
-      .execute();
-  });
 }
 
 async function readToken(
@@ -568,6 +765,7 @@ export async function pauseMetaAccount(
   const schemaName = await schemaNameOf(context.companyId);
   const ref = await accountRef(context, account.id);
   await db.transaction().execute(async (trx) => {
+    await lockExternalAsset(trx, account.channel, ref.externalAccountId);
     await trx
       .updateTable("channel_external_bindings")
       .set({ state: "paused", updated_at: new Date() })
@@ -584,6 +782,7 @@ export async function pauseMetaAccount(
         updated_at: new Date(),
       })
       .where("id", "=", account.id)
+      .where("archived_at", "is", null)
       .execute();
   });
   const module = requireKnownModule(account);
@@ -609,7 +808,7 @@ export async function resumeMetaAccount(
   if (!accessToken) {
     throw new MetaAccountError(
       409,
-      "The stored access token is unavailable. Remove this account and connect it again.",
+      "The stored access token is unavailable. Connect this account again with a new access token; its conversations are kept.",
     );
   }
   const schemaName = await schemaNameOf(context.companyId);
@@ -646,12 +845,9 @@ export async function resumeMetaAccount(
         "META_ACCOUNT_BOUND_ELSEWHERE",
       );
     }
-    await trx
-      .updateTable("channel_external_bindings")
-      .set({ state: "pending", updated_at: new Date() })
-      .where("id", "=", bound.id)
-      .execute();
-    await tenantOf(trx, schemaName)
+    // Only an account that is still there and still not connected: a
+    // removal or another resume that got in first is not undone.
+    const resumed = await tenantOf(trx, schemaName)
       .updateTable("channel_accounts")
       .set({
         status: "connecting",
@@ -659,6 +855,14 @@ export async function resumeMetaAccount(
         updated_at: new Date(),
       })
       .where("id", "=", account.id)
+      .where("archived_at", "is", null)
+      .where("status", "!=", "connected")
+      .executeTakeFirst();
+    if (Number(resumed.numUpdatedRows ?? 0n) === 0) throw lostRace();
+    await trx
+      .updateTable("channel_external_bindings")
+      .set({ state: "pending", updated_at: new Date() })
+      .where("id", "=", bound.id)
       .execute();
   });
   await activate(context, module, account.id, accessToken, schemaName);
@@ -685,6 +889,8 @@ export async function removeMetaAccount(
   }
   await db.transaction().execute(async (trx) => {
     const tenant = tenantOf(trx, schemaName);
+    if (ref)
+      await lockExternalAsset(trx, account.channel, ref.externalAccountId);
     await trx
       .updateTable("channel_external_bindings")
       .set({
@@ -786,7 +992,8 @@ export async function addMetaContact(
       receivedAt,
       payload,
     }) as unknown as NormalizedChannelEvent;
-  const { endpoint, conversation } = match;
+  // JSON-clean, so a retried event has the fingerprint it was stored with.
+  const { endpoint, conversation } = sanitizeMetaValue(match);
   for (const next of [
     event("endpoint.upsert", {
       endpoint,
@@ -817,6 +1024,83 @@ export async function addMetaContact(
     conversationId: created.id,
     displayName: endpoint.displayName ?? endpoint.addressDisplay ?? null,
   };
+}
+
+/**
+ * Give up everything a deleted workspace holds at Meta.
+ *
+ * Deleting a workspace is a soft delete: its schema stays, so nothing
+ * cascades. Left alone, its bindings would keep routing customers' messages
+ * into a workspace nobody can open, and would refuse the same number or Page
+ * to every other workspace with "disconnect it there first" - which is no
+ * longer possible. So the bindings are released and the tokens erased here;
+ * unsubscribing is best effort, as it is for a removal.
+ *
+ * Never throws: the workspace is already deleted, and the webhook and the
+ * connect check each treat a deleted workspace's binding as released anyway.
+ */
+export async function releaseMetaAccountsOfCompany(
+  companyId: string,
+): Promise<void> {
+  try {
+    const bindings = await db
+      .selectFrom("channel_external_bindings")
+      .select(["id", "channel", "channel_account_id"])
+      .where("provider", "=", META_PROVIDER)
+      .where("company_id", "=", companyId)
+      .where("state", "!=", "released")
+      .execute();
+    if (bindings.length === 0) return;
+    const tenantDb = getTenantConnection(companyId);
+    const context = { tenantDb, companyId };
+    for (const binding of bindings) {
+      const module = metaChannelModuleFor(binding.channel);
+      let ref: MetaAccountRef | null = null;
+      let accessToken: string | null = null;
+      try {
+        ref = await accountRef(context, binding.channel_account_id);
+        accessToken = await readChannelCredential(
+          tenantDb,
+          companyId,
+          binding.channel_account_id,
+          META_ACCESS_TOKEN_CREDENTIAL,
+        );
+      } catch {
+        // A workspace whose schema or key is gone still gives up its claim.
+      }
+      await releaseBindingOfDeletedWorkspace(db, binding.id);
+      try {
+        await tenantDb.transaction().execute(async (trx) => {
+          await trx
+            .deleteFrom("channel_account_credentials")
+            .where("channel_account_id", "=", binding.channel_account_id)
+            .execute();
+          await trx
+            .updateTable("channel_accounts")
+            .set({
+              status: "disabled",
+              provider_status: "workspace_deleted",
+              connected_at: null,
+              updated_at: new Date(),
+            })
+            .where("id", "=", binding.channel_account_id)
+            .where("archived_at", "is", null)
+            .execute();
+        });
+      } catch (error) {
+        logger.warn(
+          { err: formatError(error), companyId },
+          "Could not erase a deleted workspace's Meta credentials",
+        );
+      }
+      if (module && ref) await unsubscribeIfLast(module, ref, accessToken);
+    }
+  } catch (error) {
+    logger.error(
+      { err: formatError(error), companyId },
+      "Could not release a deleted workspace's Meta accounts",
+    );
+  }
 }
 
 function fromConnectError(error: MetaConnectError): MetaAccountError {

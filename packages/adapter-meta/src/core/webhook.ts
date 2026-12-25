@@ -1,3 +1,4 @@
+import { cleanMetaText } from "./text.js";
 /**
  * The `object` values Meta puts on a webhook delivery, one per product this
  * package serves. Meta sends every product's deliveries to the same callback
@@ -54,8 +55,24 @@ export interface MetaRoutedDelivery {
   payload: unknown;
 }
 
-/** Parse the outer envelope shared by every Meta product. */
-export function parseMetaWebhook(rawBody: Uint8Array): MetaWebhookEnvelope {
+/**
+ * The arrays an entry carries its updates in: `changes` (WhatsApp, and the
+ * feed-style fields of the others), `messaging` and `standby` (Messenger and
+ * Instagram). Bounded here, once, so no channel's reader can be handed an
+ * unbounded list.
+ */
+const ENTRY_ITEM_ARRAYS = ["changes", "messaging", "standby"] as const;
+
+/**
+ * Parse the outer envelope shared by every Meta product.
+ *
+ * `report` is told about whatever was left out: an unreadable entry, or the
+ * part of an over-long array beyond {@link MAX_META_WEBHOOK_ITEMS}.
+ */
+export function parseMetaWebhook(
+  rawBody: Uint8Array,
+  report?: MetaSkipReporter,
+): MetaWebhookEnvelope {
   if (rawBody.byteLength === 0 || rawBody.byteLength > MAX_META_WEBHOOK_BYTES) {
     throw new MetaWebhookPayloadError("Invalid Meta webhook body size");
   }
@@ -80,10 +97,23 @@ export function parseMetaWebhook(rawBody: Uint8Array): MetaWebhookEnvelope {
   const entries: MetaWebhookEntry[] = [];
   for (const entry of rawEntries) {
     // One unreadable entry must not cost the others their delivery.
-    if (!isRecord(entry)) continue;
+    if (!isRecord(entry)) {
+      report?.({ item: "entry", reason: "not_an_object" });
+      continue;
+    }
     const id = metaId(entry.id);
-    if (!id) continue;
-    entries.push({ id, raw: entry });
+    if (!id) {
+      report?.({ item: "entry", reason: "id_missing" });
+      continue;
+    }
+    let raw = entry;
+    for (const key of ENTRY_ITEM_ARRAYS) {
+      const items = entry[key];
+      if (Array.isArray(items) && items.length > MAX_META_WEBHOOK_ITEMS) {
+        raw = { ...raw, [key]: boundedItems(items, key, report) };
+      }
+    }
+    entries.push({ id, raw });
   }
   return { object: parsed.object, entries };
 }
@@ -107,9 +137,47 @@ export function optionalString(
   value: unknown,
   maxLength = 4096,
 ): string | undefined {
-  return typeof value === "string" && value.length > 0
-    ? value.slice(0, maxLength)
-    : undefined;
+  if (typeof value !== "string") return undefined;
+  // Sanitised and cut by character, never by UTF-16 unit: see `text.ts`.
+  const clean = cleanMetaText(value, maxLength);
+  return clean.length > 0 ? clean : undefined;
+}
+
+/**
+ * Most items one array of a webhook may hold. Meta documents batches of up
+ * to 1000 updates; the bound keeps one delivery's work finite whatever
+ * arrives. Items beyond it are reported, never silently lost.
+ */
+export const MAX_META_WEBHOOK_ITEMS = 1000;
+
+/**
+ * Something in an authentic delivery that was not turned into an event.
+ *
+ * Reported to the host so it can be counted and logged: a skipped message is
+ * a customer nobody answers, and Meta does not send it again once the
+ * delivery is acknowledged.
+ */
+export interface MetaSkippedItem {
+  /** What was skipped: `message`, `status`, `change`, `messaging`, ... */
+  item: string;
+  /** A short machine-readable reason, e.g. `sender_missing`. */
+  reason: string;
+}
+export type MetaSkipReporter = (skipped: MetaSkippedItem) => void;
+
+/** The first `MAX_META_WEBHOOK_ITEMS` of an array; the rest is reported. */
+export function boundedItems(
+  value: unknown,
+  item: string,
+  report?: MetaSkipReporter,
+): unknown[] {
+  if (!Array.isArray(value)) return [];
+  for (let extra = MAX_META_WEBHOOK_ITEMS; extra < value.length; extra += 1) {
+    report?.({ item, reason: "over_delivery_limit" });
+  }
+  return value.length > MAX_META_WEBHOOK_ITEMS
+    ? value.slice(0, MAX_META_WEBHOOK_ITEMS)
+    : value;
 }
 
 /** Meta timestamps are Unix seconds (WhatsApp, as a string) or milliseconds. */
