@@ -13,6 +13,6 @@ export * from "./core/index.js";
 // instagram:
 export * from "./instagram/index.js";
 // messenger:
-// (slot: export * from "./messenger/index.js";)
+export * from "./messenger/index.js";
 // whatsapp:
 export * from "./whatsapp/index.js";

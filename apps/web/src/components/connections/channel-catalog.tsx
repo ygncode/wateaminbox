@@ -127,11 +127,10 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     key: "messenger",
     name: "Messenger",
     channel: "messenger",
-    provider: null,
+    provider: META_PROVIDER,
     Mark: MessengerMark,
     tileClassName: "bg-brand-messenger text-white",
-    implemented: false,
-    note: "Planned",
+    implemented: true,
   },
   {
     key: "instagram",

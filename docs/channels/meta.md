@@ -6,11 +6,9 @@ WATeamInbox connects to Meta's three messaging products through one provider,
 | Channel | What it connects | Section |
 | --- | --- | --- |
 | `whatsapp` | A WhatsApp Business Platform (Cloud API) phone number | [WhatsApp Business Platform](#whatsapp-business-platform-cloud-api) |
+| `messenger` | A Facebook Page's Messenger inbox | [Facebook Messenger](#facebook-messenger) |
 | `instagram` | An Instagram professional account's direct messages | [Instagram messaging](#instagram-messaging) |
 
-<!-- EXTENSION POINT (table): a channel replaces only its own slot line.
-messenger-row-slot
--->
 
 This is separate from the **WhatsApp Web** connection (`whatsapp_linked_device`),
 which links a phone by QR code. See
@@ -203,9 +201,167 @@ are kept apart:
   operator confirms the merge; it is audited and reversible.
 
 <!-- EXTENSION POINT (sections): a channel replaces only its own slot line
-with its section.
-messenger-section-slot
--->
+with its section. -->
+
+## Facebook Messenger
+
+Channel `messenger`: one Facebook Page's Messenger inbox per account. People
+write to the Page; the team answers from the workspace inbox.
+
+### What you need from Meta
+
+- A **Facebook Page**, and a role on it that allows messaging (full control,
+  or the Messages task).
+- The **Messenger** product added to your Meta app (use case "Engage with
+  customers on Messenger from Meta").
+- The permissions **`pages_messaging`** and **`pages_manage_metadata`**. The
+  second is what lets the server subscribe the Page to the app's webhooks.
+  While the app is in Development mode they work for people with a role on
+  the app; serving the public needs Advanced Access through App Review.
+  `pages_show_list` is needed only to list your Pages while generating the
+  token.
+- The **Page ID**: Meta Business Suite → Settings → Page details (or the
+  Page's About → Page transparency). It is a number, not the Page name.
+- A **long-lived Page access token** for that Page, generated from **your
+  app**. Two ways to get one:
+  - *System user (recommended for production)*: Business settings → Users →
+    System users → add the Page and the app as assets → Generate token for
+    your app with the two permissions. Then exchange it for the Page's own
+    token: `GET /{page-id}?fields=access_token` with the system user token.
+    A token made from a non-expiring system user token does not expire.
+  - *Your own account*: in the app dashboard, Messenger → API setup →
+    Generate token for the Page gives a Page token; or exchange a user token
+    for a long-lived one (`GET /oauth/access_token` with
+    `grant_type=fb_exchange_token`) and read the Page token from
+    `GET /me/accounts`. A Page token made from a long-lived user token does
+    not expire, but stops working if that person loses their role on the
+    Page or changes their password.
+
+  A user or system-user token pasted as it is will be refused: only the
+  Page's own token can send as the Page.
+
+Webhook fields to subscribe in the app dashboard (Messenger → API setup →
+Webhooks, after entering the callback URL from
+[section 3](#3-point-metas-webhooks-at-the-server)):
+
+`messages`, `messaging_postbacks`, `message_deliveries`, `message_reads`,
+`message_echoes`, `message_reactions`, `messaging_referrals`.
+
+The server subscribes each connected Page to the same fields itself; the app
+dashboard only has to offer them.
+
+### Connecting
+
+Choose **Messenger**, paste the Page ID and the Page access token. The
+server:
+
+1. asks Meta which app the token belongs to and refuses one issued for a
+   different app (it could send but would never receive);
+2. requires Meta to report both `pages_messaging` and
+   `pages_manage_metadata`, and refuses a token that expires within a day;
+3. reads the Page the token speaks for and refuses the pair if it is not the
+   Page whose ID you gave;
+4. refuses a Page that is already connected to another workspace;
+5. stores the token encrypted, creates the account under the workspace's
+   connection-slot limit, and subscribes the Page to the app
+   (`POST /{page-id}/subscribed_apps`).
+
+**Disconnect** pauses delivery, removes the Page's subscription and keeps the
+token. **Archive & unlink** erases the token and frees the Page.
+
+If Meta reports a revoked or expired token, the account shows an error. In
+**Settings → Connections**, connect the same Page again with a new Page token.
+Do not archive first: replacing the token on the existing account preserves
+its conversations, assignments and notes. Re-enter the Human Agent setting
+if the Page was using it.
+
+### What is received
+
+| From Messenger | In the inbox |
+| --- | --- |
+| Text | Text. |
+| Image, video, audio, file | The file, fetched from Meta's CDN shortly after the message arrives (the links expire). A message with several files becomes one inbox message per file; the text stays with the first. |
+| Sticker, thumbs-up | A sticker image. |
+| Shared link or post (`fallback`) | Its title and URL, as text. |
+| Location | A map link, with the coordinates kept for display. |
+| Quick-reply tap | The button's text; the payload is kept in the message's provider metadata. |
+| Postback (button, Get Started, persistent menu) | The button's title as a message from the person. It counts as them writing, so it opens the reply window. |
+| Referral (m.me link, ad, chat plugin) | A system line such as `[Came from an ad ("Winter sale")]`. It is context, not a customer message: no unread count, and it does not open the reply window. |
+| Reply to a message | Shown as a reply to that message. |
+| Reaction, and taking one back | Shown on the message. |
+| Delivery and read receipts | Move the Page's sent messages to delivered / read. Messenger reports reads as "everything up to this time", which is applied to the messages stored for that conversation. |
+| Echo of a message sent from here | Nothing new: it is matched to the message already stored. |
+| Echo of a message sent elsewhere (Meta Business Suite, the Page inbox, another app or bot) | An outbound message, with no teammate named as its sender. |
+| Anything else | A placeholder line saying the message is unsupported. |
+
+The person's **name** and **profile picture** come from Meta's user profile
+API, which the webhook does not include. Meta withholds profiles in some
+cases (the person's settings, regional rules, an app without the Business
+Asset User Profile Access feature); the conversation then shows without a
+name and can be renamed by hand.
+
+### What can be sent
+
+- **Text** up to 2000 characters, and **replies** to a specific message.
+- **Image, video, audio and file** attachments up to 25 MB, uploaded with
+  the message (nothing has to be publicly reachable). Messenger attachments
+  carry no caption: text typed with a file is sent as a message of its own
+  just before it.
+- **Seen** receipts: opening a conversation shows the person their messages
+  were seen (`mark_seen`).
+- Not available: reactions from the Page (the API has none), editing or
+  deleting a sent message, templates, typing indicators (the API has one; the
+  inbox does not forward typing to channels yet), and **starting a
+  conversation**. A Page can only answer someone who wrote first, so "Add
+  contact" is not offered on a Messenger account.
+
+### The messaging window
+
+Meta lets a Page send free-form messages for **24 hours** after the person's
+last message (a text, a file, a quick reply or a postback). Inside it,
+messages are sent with `messaging_type: RESPONSE`.
+
+Outside it the composer is replaced by a notice, the API refuses the send
+with `409 MESSAGING_WINDOW_CLOSED`, and the transport refuses again at
+dispatch (a scheduled message can outlive the window) with the error
+`messenger_window_closed`, without contacting Meta. The window reopens when
+the person writes again.
+
+**Human Agent (optional, off by default).** With Meta's **Human Agent**
+permission (`human_agent`, requested through App Review), a person on your
+team may answer for up to **7 days**. Tick **Reply for up to 7 days (Human
+Agent)** when connecting the Page: replies between 24 hours and 7 days are
+then sent with `messaging_type: MESSAGE_TAG` and `tag: HUMAN_AGENT`. The
+choice is stored on the account (`provider_metadata.humanAgent`); to change
+it, disconnect the Page and connect the same Page again without archiving it. Turn it on only if the
+permission was granted: without it Meta refuses every tagged message and
+those sends fail. Meta's policy allows the tag only for a human answering a
+person's enquiry, never for automated or promotional messages.
+
+### Things to know
+
+- **Echoes and duplicates.** Every message this server sends carries a
+  private reference in the Send API's `metadata` field, which Messenger
+  returns on the message's echo. That is how an echo of our own send is told
+  apart from a message somebody sent from the Page inbox. Other tools sending
+  for the same Page should not use metadata starting with `wateaminbox:`.
+- **A send whose answer was lost** cannot be retried (the Send API has no
+  idempotency key) and is shown as "unconfirmed". The webhook saves the echo
+  before acknowledging it; even after a restart it can confirm the original
+  message. Delivery and read receipts are saved the same way. A receipt for
+  an unknown message can wait up to ten minutes for that message to appear.
+- **Handover protocol.** If another app is the Page's primary receiver, this
+  server still reads the conversation through the `standby` channel, but
+  Meta may refuse sends until the thread is passed to this app.
+- **One Page, one account**, across all workspaces of the deployment.
+- **Send failures** are named: `messenger_window_closed`,
+  `messenger_recipient_unavailable` (the person blocked the Page or deleted
+  the conversation), `messenger_permission_denied`,
+  `messenger_token_invalid`, `messenger_media_rejected`,
+  `messenger_media_too_large`, `messenger_rate_limited` (throughput;
+  retryable), `messenger_sending_restricted` (policy restriction; not
+  retried), `messenger_send_outcome_unknown`. A recipient who cannot receive
+  messages right now is not reported as having a closed reply window.
 
 ## Instagram messaging
 

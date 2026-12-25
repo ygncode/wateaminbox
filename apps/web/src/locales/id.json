@@ -193,6 +193,18 @@
       "unconfirmed": "Pengiriman belum terkonfirmasi. Periksa percakapan sebelum mengirim lagi."
     },
     "sendErrors": {
+      "messengerWindowClosed": "Jendela balasan Messenger sudah ditutup. Tunggu hingga pelanggan menulis kembali.",
+      "messengerRecipientUnavailable": "Orang ini tidak dapat menerima pesan Messenger Anda saat ini.",
+      "messengerTokenInvalid": "Token Halaman sudah tidak valid. Hubungkan Halaman yang sama dengan token baru di Pengaturan → Koneksi.",
+      "messengerSendingRestricted": "Meta membatasi pengiriman di Messenger. Periksa status Halaman sebelum mencoba lagi.",
+      "messengerPermissionDenied": "Meta menolak tindakan ini. Periksa izin aplikasi dan token Halaman.",
+      "messengerMediaRejected": "Messenger tidak menerima berkas ini. Coba format lain.",
+      "messengerMediaTooLarge": "Berkas ini melebihi batas 25 MB Messenger.",
+      "messengerAttachmentMissing": "Berkas tidak lagi tersedia. Lampirkan kembali.",
+      "messengerAttachmentFailedAfterCaption": "Keterangan sudah dikirim, tetapi berkasnya belum. Kirim berkas tanpa keterangan.",
+      "messengerConversationUnavailable": "Percakapan Messenger ini tidak tersedia. Periksa koneksi dan coba lagi.",
+      "messengerTextTooLong": "Pesan Messenger dapat berisi hingga 2.000 karakter.",
+      "messengerRequestRejected": "Messenger menolak pesan ini. Periksa isinya sebelum mencoba lagi.",
       "deliveryTimeout": "Waktu pengiriman pesan habis",
       "networkError": "Terjadi kesalahan jaringan",
       "rateLimit": "Terlalu banyak pesan. Silakan coba lagi nanti",
@@ -1845,7 +1857,15 @@
         "accessTokenHint": "Token pengguna sistem dengan izin whatsapp_business_messaging dan whatsapp_business_management.",
         "helpLink": "Buka panduan WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Tempel ID Halaman dan token akses Halaman berumur panjang dari aplikasi Meta Anda. Pelanggan menulis ke Halaman Facebook ini.",
+        "pageId": "ID Halaman",
+        "pageIdHint": "Di Meta Business Suite: Pengaturan, lalu Detail Halaman. Bukan nama Halaman.",
+        "accessTokenHint": "Token akses Halaman berumur panjang untuk Halaman ini, dengan izin pages_messaging dan pages_manage_metadata.",
+        "humanAgent": "Balas hingga 7 hari (Human Agent)",
+        "humanAgentHint": "Mengirim balasan antara 24 jam dan 7 hari setelah pesan terakhir pelanggan dengan tag HUMAN_AGENT. Aktifkan hanya jika Meta telah menyetujui izin Human Agent untuk aplikasi Anda; jika tidak, balasan tersebut gagal.",
+        "helpLink": "Buka panduan Messenger Platform"
+      }
     }
   },
   "sla": {

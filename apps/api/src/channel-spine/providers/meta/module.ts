@@ -1,5 +1,7 @@
 import type {
   MetaChannelAdapter,
+  MetaNormalizationContext,
+  MetaRoutedDelivery,
   MetaWebhookObject,
 } from "@wateaminbox/adapter-meta";
 import type { TenantDatabase } from "@wateaminbox/database";
@@ -137,6 +139,13 @@ export interface MetaChannelModule {
    * deliveries for an unbound asset are dropped by the webhook anyway.
    */
   unsubscribe(account: MetaAccountRef, accessToken: string): Promise<void>;
+
+  /** Reserve additional durable work before acknowledging a routed delivery. */
+  reserveDeliveryFollowUp?(
+    tenantDb: Kysely<TenantDatabase>,
+    delivery: MetaRoutedDelivery,
+    context: MetaNormalizationContext,
+  ): Promise<void>;
 
   /** Download one inbound attachment's bytes. */
   downloadAttachment(

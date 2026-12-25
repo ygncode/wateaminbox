@@ -38,7 +38,7 @@ describe("channel catalog", () => {
       "whatsapp_cloud_api",
       "telegram_bot",
       // messenger:
-      // (slot: "messenger",)
+      "messenger",
       // instagram:
       "instagram",
     ];

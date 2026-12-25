@@ -193,6 +193,18 @@
       "unconfirmed": "Entrega sin confirmar. Revisa la conversación antes de volver a enviar."
     },
     "sendErrors": {
+      "messengerWindowClosed": "El plazo de respuesta de Messenger se ha cerrado. Espera a que el cliente vuelva a escribir.",
+      "messengerRecipientUnavailable": "Esta persona no puede recibir tus mensajes de Messenger en este momento.",
+      "messengerTokenInvalid": "El token de la página ya no es válido. Conecta la misma página con un token nuevo en Configuración → Conexiones.",
+      "messengerSendingRestricted": "Meta ha restringido el envío en Messenger. Comprueba el estado de la página antes de volver a intentarlo.",
+      "messengerPermissionDenied": "Meta no permitió esta acción. Comprueba los permisos de la app y el token de la página.",
+      "messengerMediaRejected": "Messenger no aceptó este archivo. Prueba con otro formato.",
+      "messengerMediaTooLarge": "Este archivo supera el límite de 25 MB de Messenger.",
+      "messengerAttachmentMissing": "El archivo ya no está disponible. Vuelve a adjuntarlo.",
+      "messengerAttachmentFailedAfterCaption": "El texto se envió, pero el archivo no. Envía el archivo sin el texto.",
+      "messengerConversationUnavailable": "Esta conversación de Messenger no está disponible. Comprueba la conexión y vuelve a intentarlo.",
+      "messengerTextTooLong": "Los mensajes de Messenger pueden tener hasta 2000 caracteres.",
+      "messengerRequestRejected": "Messenger rechazó este mensaje. Comprueba su contenido antes de volver a intentarlo.",
       "deliveryTimeout": "Se agotó el tiempo de entrega del mensaje",
       "networkError": "Ocurrió un error de red",
       "rateLimit": "Demasiados mensajes. Inténtalo de nuevo más tarde",
@@ -1893,7 +1905,15 @@
         "accessTokenHint": "Un token de usuario del sistema con los permisos whatsapp_business_messaging y whatsapp_business_management.",
         "helpLink": "Abrir la guía de WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Pega el ID de la página y un token de acceso a la página de larga duración de tu app de Meta. Los clientes escriben a esta página de Facebook.",
+        "pageId": "ID de la página",
+        "pageIdHint": "En Meta Business Suite: Configuración y luego Detalles de la página. No es el nombre de la página.",
+        "accessTokenHint": "Un token de acceso a la página de larga duración para esta página, con los permisos pages_messaging y pages_manage_metadata.",
+        "humanAgent": "Responder durante un máximo de 7 días (Human Agent)",
+        "humanAgentHint": "Envía las respuestas entre 24 horas y 7 días después del último mensaje del cliente con la etiqueta HUMAN_AGENT. Actívalo solo si Meta aprobó el permiso Human Agent para tu app; de lo contrario, esas respuestas fallan.",
+        "helpLink": "Abrir la guía de Messenger Platform"
+      }
     }
   },
   "sla": {

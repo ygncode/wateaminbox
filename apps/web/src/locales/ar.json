@@ -193,6 +193,18 @@
       "unconfirmed": "لم يتأكد التسليم. تحقق من المحادثة قبل الإرسال مرة أخرى."
     },
     "sendErrors": {
+      "messengerWindowClosed": "انتهت مهلة الرد على Messenger. انتظر حتى يراسلك العميل مجددًا.",
+      "messengerRecipientUnavailable": "لا يمكن لهذا الشخص تلقي رسائلك على Messenger الآن.",
+      "messengerTokenInvalid": "لم يعد رمز الصفحة صالحًا. اربط الصفحة نفسها برمز جديد من الإعدادات ← الاتصالات.",
+      "messengerSendingRestricted": "فرضت Meta قيودًا على الإرسال عبر Messenger. تحقّق من حالة الصفحة قبل إعادة المحاولة.",
+      "messengerPermissionDenied": "رفضت Meta هذا الإجراء. تحقّق من أذونات التطبيق ورمز الصفحة.",
+      "messengerMediaRejected": "لم يقبل Messenger هذا الملف. جرّب تنسيقًا آخر.",
+      "messengerMediaTooLarge": "يتجاوز هذا الملف الحد الأقصى في Messenger، وهو 25 ميغابايت.",
+      "messengerAttachmentMissing": "لم يعد الملف متاحًا. أرفقه مجددًا.",
+      "messengerAttachmentFailedAfterCaption": "أُرسل النص المرفق، لكن لم يُرسل الملف. أرسل الملف من دون النص.",
+      "messengerConversationUnavailable": "محادثة Messenger غير متاحة. تحقّق من الاتصال وحاول مجددًا.",
+      "messengerTextTooLong": "تتسع رسالة Messenger لما يصل إلى 2000 حرف.",
+      "messengerRequestRejected": "رفض Messenger هذه الرسالة. تحقّق من محتواها قبل إعادة المحاولة.",
       "deliveryTimeout": "انتهت مهلة تسليم الرسالة",
       "networkError": "حدث خطأ في الشبكة",
       "rateLimit": "عدد الرسائل كبير جدًا. يُرجى المحاولة لاحقًا",
@@ -1965,7 +1977,15 @@
         "accessTokenHint": "رمز مستخدم نظام يملك الإذنين whatsapp_business_messaging و whatsapp_business_management.",
         "helpLink": "فتح دليل WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "الصق معرّف الصفحة ورمز وصول طويل الأمد للصفحة من تطبيق Meta الخاص بك. يراسل العملاء صفحة فيسبوك هذه.",
+        "pageId": "معرّف الصفحة",
+        "pageIdHint": "في Meta Business Suite: الإعدادات ثم تفاصيل الصفحة. وليس اسم الصفحة.",
+        "accessTokenHint": "رمز وصول طويل الأمد لهذه الصفحة يملك الإذنين pages_messaging و pages_manage_metadata.",
+        "humanAgent": "الرد لمدة تصل إلى 7 أيام (Human Agent)",
+        "humanAgentHint": "يرسل الردود بين 24 ساعة و7 أيام بعد آخر رسالة من العميل مع الوسم HUMAN_AGENT. فعّله فقط إذا وافقت Meta على إذن Human Agent لتطبيقك، وإلا ستفشل تلك الردود.",
+        "helpLink": "فتح دليل Messenger Platform"
+      }
     }
   },
   "sla": {

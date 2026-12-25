@@ -193,6 +193,18 @@
       "unconfirmed": "未确认送达。再次发送前，请先查看会话。"
     },
     "sendErrors": {
+      "messengerWindowClosed": "Messenger 的回复窗口已关闭。请等待客户再次发来消息。",
+      "messengerRecipientUnavailable": "此人暂时无法接收你的 Messenger 消息。",
+      "messengerTokenInvalid": "公共主页令牌已失效。请在“设置 → 连接”中使用新令牌连接同一公共主页。",
+      "messengerSendingRestricted": "Meta 已限制通过 Messenger 发送消息。请先检查公共主页的状态，再重试。",
+      "messengerPermissionDenied": "Meta 拒绝了此操作。请检查应用权限和公共主页令牌。",
+      "messengerMediaRejected": "Messenger 未接受此文件。请尝试其他格式。",
+      "messengerMediaTooLarge": "此文件超过 Messenger 的 25 MB 大小限制。",
+      "messengerAttachmentMissing": "该文件已无法访问。请重新添加附件。",
+      "messengerAttachmentFailedAfterCaption": "说明文字已发送，但文件未发送。请单独发送文件。",
+      "messengerConversationUnavailable": "此 Messenger 对话暂不可用。请检查连接后重试。",
+      "messengerTextTooLong": "Messenger 消息最多可包含 2,000 个字符。",
+      "messengerRequestRejected": "Messenger 拒绝了这条消息。请检查消息内容后重试。",
       "deliveryTimeout": "消息投递超时",
       "networkError": "发生网络错误",
       "rateLimit": "消息发送过于频繁，请稍后再试",
@@ -1845,7 +1857,15 @@
         "accessTokenHint": "具有 whatsapp_business_messaging 和 whatsapp_business_management 权限的系统用户令牌。",
         "helpLink": "打开 WhatsApp Cloud API 指南"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "粘贴 Meta 应用中的公共主页 ID 和长期公共主页访问令牌。客户会向这个 Facebook 公共主页发消息。",
+        "pageId": "公共主页 ID",
+        "pageIdHint": "在 Meta Business Suite 中：设置，然后是公共主页详情。不是公共主页名称。",
+        "accessTokenHint": "此公共主页的长期公共主页访问令牌，具有 pages_messaging 和 pages_manage_metadata 权限。",
+        "humanAgent": "最长 7 天内回复（Human Agent）",
+        "humanAgentHint": "在客户最后一条消息后的 24 小时至 7 天内，使用 HUMAN_AGENT 标签发送回复。仅当 Meta 已为你的应用批准 Human Agent 权限时才开启，否则这些回复会失败。",
+        "helpLink": "打开 Messenger Platform 指南"
+      }
     }
   },
   "sla": {

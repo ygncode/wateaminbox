@@ -200,13 +200,14 @@ async function deliver(
     return true;
   }
 
+  const context = {
+    companyId: binding.company_id,
+    channelAccountId: account.id,
+    receivedAt,
+  };
   let events: NormalizedChannelEvent[];
   try {
-    events = await module.adapter.normalizeDelivery(delivery, {
-      companyId: binding.company_id,
-      channelAccountId: account.id,
-      receivedAt,
-    });
+    events = await module.adapter.normalizeDelivery(delivery, context);
   } catch (error) {
     logger.warn(
       {
@@ -247,6 +248,9 @@ async function deliver(
         );
       }
     }
+  }
+  if (stored) {
+    await module.reserveDeliveryFollowUp?.(tenantDb, delivery, context);
   }
   return stored;
 }

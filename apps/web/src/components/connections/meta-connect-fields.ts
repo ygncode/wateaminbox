@@ -78,7 +78,38 @@ export const META_CONNECT_DEFINITIONS: Record<string, MetaConnectDefinition> = {
     ],
   },
   // messenger:
-  // (slot: messenger: { channel: "messenger", i18nKey: "messenger", ... },)
+  messenger: {
+    channel: "messenger",
+    i18nKey: "messenger",
+    helpUrl:
+      "https://developers.facebook.com/docs/messenger-platform/get-started",
+    fields: [
+      {
+        name: "pageId",
+        labelKey: "connections.meta.messenger.pageId",
+        hintKey: "connections.meta.messenger.pageIdHint",
+        placeholder: "104567890123456",
+        pattern: NUMERIC_ID,
+        invalidKey: "connections.meta.idInvalid",
+      },
+      {
+        name: "accessToken",
+        labelKey: "connections.meta.accessToken",
+        hintKey: "connections.meta.messenger.accessTokenHint",
+        secret: true,
+        pattern: ACCESS_TOKEN,
+        invalidKey: "connections.meta.tokenInvalid",
+      },
+      {
+        name: "humanAgent",
+        labelKey: "connections.meta.messenger.humanAgent",
+        hintKey: "connections.meta.messenger.humanAgentHint",
+        checkbox: true,
+        pattern: /^(true|false)?$/,
+        invalidKey: "connections.meta.idInvalid",
+      },
+    ],
+  },
   // whatsapp_cloud_api:
   whatsapp_cloud_api: {
     channel: "whatsapp",

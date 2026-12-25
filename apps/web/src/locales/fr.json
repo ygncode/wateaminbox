@@ -193,6 +193,18 @@
       "unconfirmed": "Distribution non confirmée. Vérifiez la conversation avant de renvoyer."
     },
     "sendErrors": {
+      "messengerWindowClosed": "Le délai de réponse sur Messenger est écoulé. Attendez que le client vous écrive de nouveau.",
+      "messengerRecipientUnavailable": "Cette personne ne peut pas recevoir vos messages Messenger pour le moment.",
+      "messengerTokenInvalid": "Le jeton de la Page n’est plus valide. Connectez la même Page avec un nouveau jeton dans Paramètres → Connexions.",
+      "messengerSendingRestricted": "Meta a restreint l’envoi sur Messenger. Vérifiez l’état de la Page avant de réessayer.",
+      "messengerPermissionDenied": "Meta a refusé cette action. Vérifiez les autorisations de l’application et le jeton de la Page.",
+      "messengerMediaRejected": "Messenger n’a pas accepté ce fichier. Essayez un autre format.",
+      "messengerMediaTooLarge": "Ce fichier dépasse la limite de 25 Mo de Messenger.",
+      "messengerAttachmentMissing": "Le fichier n’est plus disponible. Joignez-le de nouveau.",
+      "messengerAttachmentFailedAfterCaption": "La légende a été envoyée, mais pas le fichier. Envoyez le fichier sans légende.",
+      "messengerConversationUnavailable": "Cette conversation Messenger est indisponible. Vérifiez la connexion et réessayez.",
+      "messengerTextTooLong": "Les messages Messenger peuvent contenir jusqu’à 2 000 caractères.",
+      "messengerRequestRejected": "Messenger a refusé ce message. Vérifiez son contenu avant de réessayer.",
       "deliveryTimeout": "Délai d’envoi du message dépassé",
       "networkError": "Une erreur réseau s’est produite",
       "rateLimit": "Trop de messages. Veuillez réessayer plus tard",
@@ -1893,7 +1905,15 @@
         "accessTokenHint": "Un jeton d'utilisateur système avec les autorisations whatsapp_business_messaging et whatsapp_business_management.",
         "helpLink": "Ouvrir le guide de WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Collez l'ID de la Page et un jeton d'accès de Page de longue durée depuis votre application Meta. Les clients écrivent à cette Page Facebook.",
+        "pageId": "ID de la Page",
+        "pageIdHint": "Dans Meta Business Suite : Paramètres, puis Détails de la Page. Ce n'est pas le nom de la Page.",
+        "accessTokenHint": "Un jeton d'accès de Page de longue durée pour cette Page, avec les autorisations pages_messaging et pages_manage_metadata.",
+        "humanAgent": "Répondre pendant 7 jours maximum (Human Agent)",
+        "humanAgentHint": "Envoie les réponses entre 24 heures et 7 jours après le dernier message du client avec la balise HUMAN_AGENT. À activer uniquement si Meta a approuvé l'autorisation Human Agent pour votre application ; sinon ces réponses échouent.",
+        "helpLink": "Ouvrir le guide de Messenger Platform"
+      }
     }
   },
   "sla": {
