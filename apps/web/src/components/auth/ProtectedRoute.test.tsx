@@ -67,7 +67,12 @@ mock.module("../../contexts/workspace-context", () => ({
 mock.module("react-i18next", () => ({
   ...realI18next,
   useTranslation: () => ({
-    t: (_key: string, fallback?: string) => fallback ?? _key,
+    // A module mock outlives this file: other suites in the same process
+    // get this `t` too. The second argument is a fallback only when it is a
+    // string; called as `t(key, { name })` it is interpolation options, and
+    // returning those would hand a component an object to render.
+    t: (key: string, fallback?: string | Record<string, unknown>) =>
+      typeof fallback === "string" ? fallback : key,
   }),
 }));
 
