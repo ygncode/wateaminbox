@@ -40,7 +40,7 @@ describe("channel catalog", () => {
       // messenger:
       "messenger",
       // instagram:
-      // (slot: "instagram",)
+      "instagram",
     ];
     expect(
       CHANNEL_CATALOG.filter((candidate) => candidate.implemented).map(

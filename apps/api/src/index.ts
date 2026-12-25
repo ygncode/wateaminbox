@@ -1,5 +1,9 @@
 import { app } from "./app.js";
 import {
+  initializeInstagramFollowUp,
+  shutdownInstagramFollowUp,
+} from "./channel-spine/providers/meta/instagram.js";
+import {
   initializeMessengerFollowUp,
   shutdownMessengerFollowUp,
 } from "./channel-spine/providers/meta/messenger.js";
@@ -117,7 +121,10 @@ if (!isTestEnvironment) {
   initializeCommandOutbox();
   initializeChannelOutbound();
   initializeChannelEventRetry();
-  if (metaApp) initializeMessengerFollowUp();
+  if (metaApp) {
+    initializeMessengerFollowUp();
+    initializeInstagramFollowUp();
+  }
   initializeChannelAttachmentFetch();
   initializeChannelEndpointAvatars();
   initializeChannelMessageDelivery();
@@ -184,6 +191,7 @@ function shutdownSteps(): ShutdownStep[] {
     { name: "channel-outbound", run: shutdownChannelOutbound },
     { name: "channel-event-retry", run: shutdownChannelEventRetry },
     { name: "messenger-follow-up", run: shutdownMessengerFollowUp },
+    { name: "instagram-follow-up", run: shutdownInstagramFollowUp },
     {
       name: "channel-attachment-fetch",
       run: shutdownChannelAttachmentFetch,

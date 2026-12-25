@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  InstagramAdapter,
   MessengerAdapter,
   type MetaChannelAdapter,
   signMetaPayload,
@@ -128,7 +129,10 @@ describe("channel adapter conformance", () => {
   // own slot line.
   const metaAdapters: MetaChannelAdapter[] = [
     // instagram:
-    // (slot: new InstagramAdapter({ resolveAppSecret: () => META_APP_SECRET }),)
+    new InstagramAdapter({
+      resolveAppSecret: () => META_APP_SECRET,
+      resolveExternalAccountId: async () => "17841405822304914",
+    }),
     // messenger:
     new MessengerAdapter({
       resolveAppSecret: () => META_APP_SECRET,
@@ -643,6 +647,73 @@ describe("channel adapter conformance", () => {
     );
     // A Page cannot write first, and says so.
     const capabilities = await messenger.resolveCapabilities(context);
+    expect(capabilities.outboundInitiation).toBe(false);
+    expect(capabilities.constraints.contactLookup).toEqual([]);
+  });
+
+  test("Instagram ingress is scoped to the trusted account and stable on replay", async () => {
+    const instagram = metaAdapters.find(
+      (adapter) => adapter.channel === "instagram",
+    );
+    if (!instagram) throw new Error("Instagram adapter is not registered");
+    const item = (account: string, mid: string, text: string) => ({
+      id: account,
+      time: 1_788_868_800_000,
+      messaging: [
+        {
+          sender: { id: "6543210987654321" },
+          recipient: { id: account },
+          timestamp: 1_788_868_800_000,
+          message: { mid, text },
+        },
+      ],
+    });
+    const body = encoder.encode(
+      JSON.stringify({
+        object: "instagram",
+        entry: [
+          item("17841405822304914", "m_1", "mine"),
+          item("17841400000000000", "m_2", "another tenant's"),
+        ],
+      }),
+    );
+    const read = (receivedAt: string) =>
+      instagram.verifyAndNormalizeIngress({
+        rawBody: body,
+        headers: {
+          "X-Hub-Signature-256": signMetaPayload(body, META_APP_SECRET),
+        },
+        receivedAt,
+        trustedContext: {
+          companyId: context.companyId,
+          channelAccountId: context.channelAccountId,
+        },
+      });
+    const events = await read("2026-09-08T12:00:01.000Z");
+    expect(events.map(({ kind }) => kind)).toEqual([
+      "endpoint.upsert",
+      "conversation.upsert",
+      "message.upsert",
+    ]);
+    for (const event of events) {
+      assertNormalizedChannelEvent(event);
+      expect(event.companyId).toBe(context.companyId);
+      expect(event.channelAccountId).toBe(context.channelAccountId);
+      expect(event.channel).toBe("instagram");
+      expect(event.provider).toBe("meta_cloud");
+    }
+    expect(JSON.stringify(events)).not.toContain("another tenant's");
+    expect(JSON.stringify(events)).not.toContain(META_APP_SECRET);
+    // Meta redelivers: identity and digest must not depend on receive time.
+    const replay = await read("2026-09-08T12:05:00.000Z");
+    expect(replay.map(({ eventId }) => eventId)).toEqual(
+      events.map(({ eventId }) => eventId),
+    );
+    expect(replay.map(channelEventPayloadDigest)).toEqual(
+      events.map(channelEventPayloadDigest),
+    );
+    // An account can never write first, and says so.
+    const capabilities = await instagram.resolveCapabilities(context);
     expect(capabilities.outboundInitiation).toBe(false);
     expect(capabilities.constraints.contactLookup).toEqual([]);
   });

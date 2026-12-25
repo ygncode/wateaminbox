@@ -2,6 +2,7 @@ import type { MetaGraphClient } from "@wateaminbox/adapter-meta";
 import type { Channel } from "@wateaminbox/shared";
 import { env } from "../../../lib/env.js";
 import { type MetaAppConfig, parseMetaAppConfig } from "./config.js";
+import { createInstagramMetaModule } from "./instagram.js";
 import { createMessengerMetaModule } from "./messenger.js";
 import type { MetaChannelModule } from "./module.js";
 import { createMetaGraphClient } from "./shared.js";
@@ -19,7 +20,7 @@ type MetaModuleFactory = (
  */
 const META_MODULE_FACTORIES: readonly MetaModuleFactory[] = [
   // instagram:
-  // (slot: createInstagramMetaModule,)
+  createInstagramMetaModule,
   // messenger:
   createMessengerMetaModule,
   // whatsapp:

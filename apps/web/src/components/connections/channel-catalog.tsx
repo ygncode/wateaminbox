@@ -136,12 +136,11 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     key: "instagram",
     name: "Instagram",
     channel: "instagram",
-    provider: null,
+    provider: META_PROVIDER,
     Mark: InstagramMark,
     tileClassName:
       "bg-gradient-to-br from-brand-instagram-1 via-brand-instagram-2 to-brand-instagram-3 text-white",
-    implemented: false,
-    note: "Planned",
+    implemented: true,
   },
   {
     key: "line",
