@@ -204,6 +204,18 @@ with the raw body and the `X-Hub-Signature-256` header intact (the bundled
 proxy already forwards `/api/*`). Creating the app, the webhook and each
 channel's credentials is described in [docs/channels/meta.md](channels/meta.md).
 
+If Meta must call back on an origin other than `https://APP_DOMAIN`, set
+`META_WEBHOOK_PUBLIC_URL`. Do not change `CHANNEL_INGRESS_PUBLIC_URL` for
+this on a deployment with connected Telegram bots: their webhooks are
+registered under that origin, and every bot is reported as taken over until
+it is reconnected.
+
+The webhook handshake carries the verify token in its query string. The API
+request log and the bundled `api-router` (HAProxy) log both replace the query
+string of `/api/channel-ingress/meta`. `infrastructure/production/haproxy-api.cfg`
+therefore uses an explicit `log-format` instead of `option httplog`; keep it
+when you customize that file.
+
 ## Mail provider
 
 `MAIL_DRIVER` selects the transport and decides which credentials are required.

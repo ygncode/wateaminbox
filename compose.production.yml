@@ -193,6 +193,11 @@ services:
       # Where Meta (and Telegram) reach this deployment, when that is not
       # APP_DOMAIN. Empty uses APP_URL.
       CHANNEL_INGRESS_PUBLIC_URL: ${CHANNEL_INGRESS_PUBLIC_URL:-}
+      # Moves only Meta's callback URL. Prefer it over the variable above on
+      # a deployment with connected Telegram bots: their webhooks are
+      # registered under CHANNEL_INGRESS_PUBLIC_URL, and changing that flags
+      # every bot as taken over until it is reconnected.
+      META_WEBHOOK_PUBLIC_URL: ${META_WEBHOOK_PUBLIC_URL:-}
       JWT_ACCESS_EXPIRES_IN: 15m
       JWT_REFRESH_EXPIRES_IN: 7d
       # How long a rotated refresh token stays acceptable. A deploy stops the

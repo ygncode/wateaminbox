@@ -394,6 +394,47 @@ Still incomplete before claiming the RFC finished:
 - Ambiguous Telegram send outcomes are `uncertain`, not retried.
 - Provider redelivery with a new `receivedAt` is a duplicate, not a collision.
 
+## Queue limits that apply to every provider
+
+- **Events about a message that is not stored.** A delivery status, reaction,
+  edit or deletion that names a message the workspace does not hold stays
+  `pending` in `channel_event_inbox` with `message_dependency_missing` and is
+  retried, because such an event can arrive seconds before its message. It
+  is retried for at most 60 minutes after it was received or 12 attempts,
+  whichever comes first, and is then `quarantined` with
+  `message_dependency_expired`. Before this limit such a row was retried
+  every 15 minutes without end.
+- **Events PostgreSQL rejects.** An event whose application fails with a
+  data exception (SQLSTATE class 22) is quarantined at once: the same data
+  fails the same way on every attempt.
+- **Fairness.** The event retry poller applies one event per pass and starts
+  each pass after the workspace it served last, so a workspace with many due
+  events does not delay the others.
+- **Transient send failures.** An outbound intent that keeps failing for a
+  reason that may pass (rate limit, provider or storage unavailable) is
+  retried with backoff for at most 24 hours from when it was created, or
+  from when a person last pressed Retry. It is then marked `failed`; its
+  `last_error_code` is `retry_window_expired:<last reason>` and the message
+  shows the last reason.
+- **Concurrent sends.** The outbound poller keeps up to 4 sends in flight,
+  never two for the same channel account, so an account's messages leave in
+  the order they were written and one slow provider call delays only that
+  account. A send in flight renews its 30-second lease every 10 seconds (for
+  at most 5 minutes), so lease recovery on this or another API replica does
+  not mark a running send as uncertain. On shutdown the API waits for sends
+  in flight, within its shutdown deadline, before it closes the database
+  pools. A send still running at the deadline is recorded as uncertain by
+  lease recovery after the restart, as before.
+
+To list what was given up on in one workspace:
+
+```sql
+SELECT kind, last_error_code, count(*)
+FROM <tenant>.channel_event_inbox
+WHERE status = 'quarantined'
+GROUP BY 1, 2;
+```
+
 ## Known CI flakes
 
 Two failures show up on unrelated pull requests and are not regressions:
