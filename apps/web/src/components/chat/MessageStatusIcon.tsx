@@ -221,7 +221,7 @@ export function getErrorMessage(
   const code =
     error && /^messenger_error_\d+$/.test(error) ? "messenger_error" : error;
   const wording =
-    code && Object.hasOwn(ERROR_MESSAGES, code)
+    code && Object.prototype.hasOwnProperty.call(ERROR_MESSAGES, code)
       ? ERROR_MESSAGES[code]
       : undefined;
   const [key, fallback] = wording ?? ERROR_MESSAGES.unknown;
