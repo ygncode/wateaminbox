@@ -180,11 +180,10 @@ async function lockExternalAsset(
  * account.
  */
 async function withSubscriptionLock<T>(
-  channel: string,
   ref: Pick<MetaAccountRef, "subscriptionKey" | "externalAccountId">,
   work: (trx: Transaction<Database>) => Promise<T>,
 ): Promise<T> {
-  const key = subscriptionLockKey(channel, ref);
+  const key = subscriptionLockKey(ref);
   return db.transaction().execute(async (trx) => {
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 3))`.execute(
       trx,
@@ -193,11 +192,15 @@ async function withSubscriptionLock<T>(
   });
 }
 
+/**
+ * Not per channel: Messenger and Instagram on one Facebook Page share the
+ * Page's app installation (key `page:<pageId>`), and a change made through
+ * one must be serialised with a change made through the other.
+ */
 function subscriptionLockKey(
-  channel: string,
   ref: Pick<MetaAccountRef, "subscriptionKey" | "externalAccountId">,
 ): string {
-  return `meta-subscription:${channel}:${ref.subscriptionKey ?? ref.externalAccountId}`;
+  return `meta-subscription:${ref.subscriptionKey ?? ref.externalAccountId}`;
 }
 
 /**
@@ -205,11 +208,10 @@ function subscriptionLockKey(
  * subscribing or unsubscribing this very subscription right now.
  */
 async function trySubscriptionLock<T>(
-  channel: string,
   ref: Pick<MetaAccountRef, "subscriptionKey" | "externalAccountId">,
   work: (trx: Transaction<Database>) => Promise<T>,
 ): Promise<{ busy: true } | { busy: false; value: T }> {
-  const key = subscriptionLockKey(channel, ref);
+  const key = subscriptionLockKey(ref);
   return db.transaction().execute(async (trx) => {
     const lock = await sql<{
       locked: boolean;
@@ -253,11 +255,12 @@ async function accountRef(
 
 /**
  * Whether any other connected account still depends on the same
- * provider-side subscription, in any workspace that still exists.
+ * provider-side subscription, in any workspace that still exists and on
+ * any channel: a Page's installation serves its Messenger account and its
+ * Instagram account alike.
  */
 async function subscriptionStillNeeded(
   database: Kysely<Database>,
-  channel: string,
   ref: MetaAccountRef,
 ): Promise<boolean> {
   if (!ref.subscriptionKey) return false;
@@ -266,7 +269,6 @@ async function subscriptionStillNeeded(
     .innerJoin("companies as company", "company.id", "binding.company_id")
     .select("binding.id")
     .where("binding.provider", "=", META_PROVIDER)
-    .where("binding.channel", "=", channel)
     .where("binding.subscription_key", "=", ref.subscriptionKey)
     .where("binding.state", "in", ["pending", "active"])
     .where("company.status", "!=", "deleted")
@@ -295,29 +297,24 @@ async function unsubscribeIfLast(
     // subscription kept, and an activation that lost a race to this very
     // request takes the subscription down itself. Waiting would only make a
     // pause or a removal as slow as someone else's call to Meta.
-    const outcome = await trySubscriptionLock(
-      module.channel,
-      ref,
-      async (trx) => {
-        // Read under the lock: a sibling that is connecting has either written
-        // its binding already (and is counted here) or will subscribe again
-        // once this returns.
-        if (await subscriptionStillNeeded(trx, module.channel, ref))
-          return true;
-        // This very account may have been resumed while the caller waited.
-        const own = await trx
-          .selectFrom("channel_external_bindings")
-          .select("id")
-          .where("company_id", "=", ref.companyId)
-          .where("channel_account_id", "=", ref.channelAccountId)
-          .where("state", "in", ["pending", "active"])
-          .executeTakeFirst();
-        if (own) return true;
-        if (!accessToken) return false;
-        await module.unsubscribe(ref, accessToken);
-        return true;
-      },
-    );
+    const outcome = await trySubscriptionLock(ref, async (trx) => {
+      // Read under the lock: a sibling that is connecting has either written
+      // its binding already (and is counted here) or will subscribe again
+      // once this returns.
+      if (await subscriptionStillNeeded(trx, ref)) return true;
+      // This very account may have been resumed while the caller waited.
+      const own = await trx
+        .selectFrom("channel_external_bindings")
+        .select("id")
+        .where("company_id", "=", ref.companyId)
+        .where("channel_account_id", "=", ref.channelAccountId)
+        .where("state", "in", ["pending", "active"])
+        .executeTakeFirst();
+      if (own) return true;
+      if (!accessToken) return false;
+      await module.unsubscribe(ref, accessToken);
+      return true;
+    });
     return outcome.busy ? false : outcome.value;
   } catch (error) {
     // Not fatal: the binding is already inactive, so whatever Meta still
@@ -618,7 +615,7 @@ async function activate(
       .executeTakeFirst();
   let subscribeError: unknown;
   let raced = false;
-  await withSubscriptionLock(module.channel, ref, async (trx) => {
+  await withSubscriptionLock(ref, async (trx) => {
     // Paused or removed before Meta was even asked: nothing to switch on.
     if (!(await stillPending(trx))) {
       raced = true;

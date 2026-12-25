@@ -780,6 +780,14 @@ sendRoutes.post(
             lease_token: null,
             lease_expires_at: null,
             provider_request_id: null,
+            // A send that failed part-way keeps the record of the parts the
+            // customer already has, so they are not sent again. One the
+            // provider accepted whole and failed later starts from nothing.
+            ...(previousStatus === "failed"
+              ? {}
+              : {
+                  normalized_payload: sql`normalized_payload - 'deliveredPartMessageIds'`,
+                }),
             // A retry by a person starts the intent's retry window afresh.
             created_at: new Date(),
             updated_at: new Date(),

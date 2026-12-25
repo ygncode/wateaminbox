@@ -13,17 +13,10 @@ type MetaModuleFactory = (
   graph: MetaGraphClient,
 ) => MetaChannelModule;
 
-/**
- * EXTENSION POINT: one factory per Meta channel. Each lives in its own file
- * next to this one. A channel replaces only its own slot line below, so two
- * channels added on separate branches merge without a conflict.
- */
+/** One factory per Meta channel. Each lives in its own file next to this one. */
 const META_MODULE_FACTORIES: readonly MetaModuleFactory[] = [
-  // instagram:
   createInstagramMetaModule,
-  // messenger:
   createMessengerMetaModule,
-  // whatsapp:
   createWhatsAppMetaModule,
 ];
 

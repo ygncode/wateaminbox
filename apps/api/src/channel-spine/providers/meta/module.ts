@@ -35,10 +35,13 @@ export interface MetaConnectIdentity {
   externalAccountId: string;
   /**
    * The provider-side webhook subscription this account depends on, when
-   * several accounts can share one (every number of a WhatsApp Business
-   * Account shares the account's subscription). The subscription is removed
-   * only when the last account using it goes. Omit when each account has its
-   * own.
+   * several accounts can share one: every number of a WhatsApp Business
+   * Account shares the account's subscription, and a Page's Messenger and
+   * Instagram accounts share the Page's app installation. The key is
+   * compared across channels, so channels that share a subscription must
+   * return the same key (`metaPageSubscriptionKey`). The subscription is
+   * removed only when the last account using it goes. Omit when each
+   * account has its own.
    */
   subscriptionKey?: string;
   /** The name the account is listed under unless the operator gave one. */

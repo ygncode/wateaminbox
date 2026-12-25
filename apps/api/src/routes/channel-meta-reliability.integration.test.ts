@@ -20,13 +20,14 @@ const {
   runChannelOutboundPollerPass,
   settleChannelOutboundInFlight,
   TRANSIENT_RETRY_EXPIRED_CODE,
+  TRANSIENT_RETRY_MIN_ATTEMPTS,
   withLeaseRenewal,
 } = await import("../services/channel-outbound.service.js");
 const { dispatchNextChannelEventRetry, resetChannelEventRetryCursor } =
   await import("../services/channel-event-retry.service.js");
 const {
+  applyNormalizedChannelEvent,
   MESSAGE_DEPENDENCY_EXPIRED,
-  MESSAGE_DEPENDENCY_MAX_ATTEMPTS,
   MESSAGE_DEPENDENCY_MISSING,
 } = await import("../channel-spine/application/event-processor.js");
 const { MetaIngestRequest, storeMetaEvents } = await import(
@@ -43,12 +44,14 @@ const { clearWhatsAppTemplateCache } = await import(
 const { uploadMedia } = await import("../lib/storage.js");
 
 /**
- * Regression tests for the findings of review 1 of the Meta channels
- * (`tmp/meta-channels/review-1.md`), each reproduced the way the review
- * reproduced it: through the routes, the real Graph client, the webhook, the
- * dispatcher and the queues, against a stand-in for Meta at the network edge.
+ * How the Meta channels behave when things go wrong: text the database
+ * cannot store, customers without a phone number, racing connects and
+ * removals, deleted workspaces, slow sends, expired tokens and closed reply
+ * windows. Everything runs through the routes, the real Graph client, the
+ * webhook, the dispatcher and the queues, against a stand-in for Meta at the
+ * network edge.
  */
-const TOKEN = "EAAreviewonetokenreviewonetoken00001";
+const TOKEN = "EAAreliabilitytokenreliabilitytoken01";
 const WABA = "302290129340398";
 const BSUID = "US.13491208655302741918";
 
@@ -153,7 +156,7 @@ async function respond(call: MetaGraphCall): Promise<Response | undefined> {
     meta.nextSendContact = null;
     return Response.json({
       ...(contact ? { contacts: [contact] } : {}),
-      messages: [{ id: `wamid.R1OUT${meta.wamid}` }],
+      messages: [{ id: `wamid.OUT${meta.wamid}` }],
     });
   }
   return undefined;
@@ -360,7 +363,7 @@ async function makeDue(workspace: MetaTestWorkspace): Promise<void> {
     .execute();
 }
 
-describe("review 1, finding 1: a message PostgreSQL cannot store", () => {
+describe("a message PostgreSQL cannot store", () => {
   integration(
     "is cleaned, stored and acknowledged, on the first delivery and on a redelivery",
     async () => {
@@ -458,7 +461,7 @@ describe("review 1, finding 1: a message PostgreSQL cannot store", () => {
   );
 });
 
-describe("review 1, finding 2: business-scoped user IDs", () => {
+describe("business-scoped user IDs", () => {
   const fromBsuid = (
     phoneNumberId: string,
     id: string,
@@ -491,7 +494,7 @@ describe("review 1, finding 2: business-scoped user IDs", () => {
       await withMetaWorkspace(loaded, {}, async (workspace) => {
         const { phone } = await connect(workspace);
         const customer = newCustomer();
-        // The review's reproduction: 200, nothing stored, nothing logged.
+        // Before: 200, nothing stored, nothing logged.
         expect(await webhook(fromBsuid(phone.id, "wamid.B1", "hello"))).toBe(
           200,
         );
@@ -637,7 +640,7 @@ describe("review 1, finding 2: business-scoped user IDs", () => {
   );
 });
 
-describe("review 1, findings 3 and 24: racing connect, pause and removal", () => {
+describe("racing connect, pause and removal", () => {
   integration(
     "a pause while Meta is being asked stays a pause",
     async () => {
@@ -712,7 +715,7 @@ describe("review 1, findings 3 and 24: racing connect, pause and removal", () =>
         expect(removeStatus).toBe(200);
         expect(resumed.status).toBe(409);
         const row = await account(workspace, accountId);
-        // Not "archived and connected", which is what the review found.
+        // Never "archived and connected".
         expect(row.status).toBe("archived");
         expect(row.archived_at).not.toBeNull();
         expect((await bindings(workspace)).map((b) => b.state)).toEqual([
@@ -798,7 +801,7 @@ describe("review 1, findings 3 and 24: racing connect, pause and removal", () =>
   );
 });
 
-describe("review 1, finding 4: deleted and suspended workspaces", () => {
+describe("deleted and suspended workspaces", () => {
   integration(
     "deleting a workspace gives up its number, its token and its subscription",
     async () => {
@@ -818,7 +821,7 @@ describe("review 1, finding 4: deleted and suspended workspaces", () => {
           expect((await account(first, accountId)).status).toBe("disabled");
           expect(meta.unsubscribes).toBe(1);
 
-          // The review's reproduction answered 409 "disconnect it there
+          // This used to answer 409 "disconnect it there
           // first", which nobody could do any more.
           expect((await connectRequest(second, phone.id)).status).toBe(201);
           expect(
@@ -907,9 +910,9 @@ describe("review 1, finding 4: deleted and suspended workspaces", () => {
   );
 });
 
-describe("review 1, finding 5: events about messages this workspace does not hold", () => {
+describe("events about messages this workspace does not hold", () => {
   integration(
-    "stop being retried after a bounded number of attempts or an hour",
+    "stop being retried an hour after they were first received, however often they were tried",
     async () => {
       await withMetaWorkspace(loaded, {}, async (workspace) => {
         const { phone } = await connect(workspace);
@@ -933,12 +936,29 @@ describe("review 1, finding 5: events about messages this workspace does not hol
             last_error_code: MESSAGE_DEPENDENCY_MISSING,
           },
         ]);
-        // One has used up its attempts; the other its hour.
-        await workspace.tenantDb
-          .updateTable("channel_event_inbox")
-          .set({ attempts: MESSAGE_DEPENDENCY_MAX_ATTEMPTS - 1 })
-          .where("external_event_id", "=", "whatsapp:wamid.F1:status:sent")
-          .execute();
+        // The provider delivers the first one again and again while it
+        // waits, as a gateway does within seconds. That is not waiting an
+        // hour, and must not end the wait.
+        const storedEvent = async (wamid: string) =>
+          (
+            await workspace.tenantDb
+              .selectFrom("channel_event_inbox")
+              .select("normalized_event")
+              .where("external_event_id", "=", `whatsapp:${wamid}:status:sent`)
+              .executeTakeFirstOrThrow()
+          ).normalized_event as unknown as NormalizedChannelEvent;
+        const event = await storedEvent("wamid.F1");
+        for (let delivery = 0; delivery < 20; delivery += 1) {
+          await applyNormalizedChannelEvent(workspace.tenantDb, event).catch(
+            () => undefined,
+          );
+        }
+        expect((await inbox(workspace, "delivery.update"))[0]).toMatchObject({
+          status: "pending",
+          attempts: 21,
+          last_error_code: MESSAGE_DEPENDENCY_MISSING,
+        });
+        // The second one has waited its hour.
         await workspace.tenantDb
           .updateTable("channel_event_inbox")
           .set({ received_at: new Date(Date.now() - 61 * 60_000) })
@@ -946,17 +966,44 @@ describe("review 1, finding 5: events about messages this workspace does not hol
           .execute();
         await makeDue(workspace);
         while ((await dispatchNextChannelEventRetry()) > 0) {
-          // Each is tried once more and then given up on.
+          // Each is tried once more.
         }
-        expect(
-          (await inbox(workspace, "delivery.update")).map((row) => [
-            row.status,
-            row.last_error_code,
-          ]),
-        ).toEqual([
-          ["quarantined", MESSAGE_DEPENDENCY_EXPIRED],
-          ["quarantined", MESSAGE_DEPENDENCY_EXPIRED],
+        // By message, whatever order the rows come back in.
+        const state = async () =>
+          Object.fromEntries(
+            (await inbox(workspace, "delivery.update")).map((row) => [
+              row.external_event_id.split(":")[1],
+              [row.status, row.last_error_code],
+            ]),
+          );
+        expect(await state()).toEqual({
+          "wamid.F1": ["pending", MESSAGE_DEPENDENCY_MISSING],
+          "wamid.F2": ["quarantined", MESSAGE_DEPENDENCY_EXPIRED],
+        });
+        // A row that was given up on keeps its reason when the provider
+        // delivers the event yet again.
+        await applyNormalizedChannelEvent(
+          workspace.tenantDb,
+          await storedEvent("wamid.F2"),
+        ).catch(() => undefined);
+        expect((await state())["wamid.F2"]).toEqual([
+          "quarantined",
+          MESSAGE_DEPENDENCY_EXPIRED,
         ]);
+        // The first one is given up on once its own hour has passed.
+        await workspace.tenantDb
+          .updateTable("channel_event_inbox")
+          .set({ received_at: new Date(Date.now() - 61 * 60_000) })
+          .where("external_event_id", "=", "whatsapp:wamid.F1:status:sent")
+          .execute();
+        await makeDue(workspace);
+        while ((await dispatchNextChannelEventRetry()) > 0) {
+          // Tried once more and then given up on.
+        }
+        expect(await state()).toEqual({
+          "wamid.F1": ["quarantined", MESSAGE_DEPENDENCY_EXPIRED],
+          "wamid.F2": ["quarantined", MESSAGE_DEPENDENCY_EXPIRED],
+        });
         // Nothing is left for the poller to pick up, ever.
         await makeDue(workspace);
         expect(await dispatchNextChannelEventRetry()).toBe(0);
@@ -977,7 +1024,7 @@ describe("review 1, finding 5: events about messages this workspace does not hol
         const [conversation] = await conversations(workspace);
         await send(workspace, conversation!.id, { content: "hello" });
         // The status arrives before the dispatcher recorded the wamid.
-        const wamid = `wamid.R1OUT${meta.wamid + 1}`;
+        const wamid = `wamid.OUT${meta.wamid + 1}`;
         expect(await webhook(status(phone.id, wamid, "delivered"))).toBe(200);
         await drainOutbound();
         await makeDue(workspace);
@@ -1011,7 +1058,7 @@ describe("review 1, finding 5: events about messages this workspace does not hol
           await makeDue(first);
           await makeDue(second);
           resetChannelEventRetryCursor();
-          // The review: after 5 ticks the second workspace's event had not
+          // Before: after 5 ticks the second workspace's event had not
           // been touched. Two passes now serve both.
           await dispatchNextChannelEventRetry();
           await dispatchNextChannelEventRetry();
@@ -1030,7 +1077,7 @@ describe("review 1, finding 5: events about messages this workspace does not hol
   );
 });
 
-describe("review 1, findings 6 and 12: slow sends, leases and retries", () => {
+describe("slow sends, leases and retries", () => {
   integration(
     "a send in flight keeps its lease, so its result is not thrown away",
     async () => {
@@ -1166,17 +1213,32 @@ describe("review 1, findings 6 and 12: slow sends, leases and retries", () => {
         await send(workspace, conversation!.id, { content: "throttled" });
         await drainOutbound();
         expect((await failedWith("throttled"))[0]).toBe("pending");
-        // ...but not past its retry window.
-        await workspace.tenantDb
-          .updateTable("outbound_message_intents")
-          .set({
-            created_at: new Date(Date.now() - 25 * 60 * 60_000),
-            next_attempt_at: new Date(Date.now() - 1_000),
-          })
-          .where("status", "=", "pending")
-          .execute();
-        meta.failNextSend = { status: 400, code: 130429 };
-        await drainOutbound();
+        // ...and a message that is a day old is not failed for its age
+        // alone: an intent is not attempted while its account is offline,
+        // so a day of waiting is not a day of retrying.
+        const retryAfterADay = async () => {
+          await workspace.tenantDb
+            .updateTable("outbound_message_intents")
+            .set({
+              created_at: new Date(Date.now() - 25 * 60 * 60_000),
+              next_attempt_at: new Date(Date.now() - 1_000),
+            })
+            .where("status", "=", "pending")
+            .execute();
+          meta.failNextSend = { status: 400, code: 130429 };
+          await drainOutbound();
+        };
+        // Attempts 2, 3 and 4 still leave it queued.
+        for (
+          let attempt = 2;
+          attempt < TRANSIENT_RETRY_MIN_ATTEMPTS;
+          attempt += 1
+        ) {
+          await retryAfterADay();
+          expect((await failedWith("throttled"))[0]).toBe("pending");
+        }
+        // The fifth, a day on, is the last.
+        await retryAfterADay();
         expect(await failedWith("throttled")).toEqual([
           "failed",
           "whatsapp_rate_limited",
@@ -1201,7 +1263,7 @@ describe("review 1, findings 6 and 12: slow sends, leases and retries", () => {
   );
 });
 
-describe("review 1, findings 8 and 9: the webhook under faults and load", () => {
+describe("the webhook under faults and load", () => {
   integration(
     "flags that cannot be read mean 'send it again', not 'this workspace is off'",
     async () => {
@@ -1231,7 +1293,7 @@ describe("review 1, findings 8 and 9: the webhook under faults and load", () => 
             source: "unavailable",
           }),
         );
-        // The review: authority read as "legacy", Meta got 200, message gone.
+        // Before: authority read as "legacy", Meta got 200, message gone.
         expect(await unavailable.deliver(module, share!)).toBe("retry");
         expect(await messages(workspace)).toHaveLength(0);
         expect(
@@ -1300,7 +1362,7 @@ describe("review 1, findings 8 and 9: the webhook under faults and load", () => 
   );
 });
 
-describe("review 1, finding 13: retrying a message Meta failed later", () => {
+describe("retrying a message Meta failed later", () => {
   integration(
     "queues it again instead of answering 404",
     async () => {
@@ -1337,7 +1399,7 @@ describe("review 1, finding 13: retrying a message Meta failed later", () => {
             headers: workspace.headers,
             body: "{}",
           });
-        // The review: 404 "Contact or JID not found".
+        // Before: 404 "Contact or JID not found".
         expect((await retry()).status).toBe(200);
         const queued = (await messages(workspace)).find(
           (row) => row.id === messageId,
@@ -1366,7 +1428,7 @@ describe("review 1, finding 13: retrying a message Meta failed later", () => {
   );
 });
 
-describe("review 1, finding 14: one window rule for every way to send", () => {
+describe("one window rule for every way to send", () => {
   integration(
     "the conversation route, the contact route, retry and MCP all refuse a closed window",
     async () => {
@@ -1413,7 +1475,7 @@ describe("review 1, finding 14: one window rule for every way to send", () => {
         const { token } = await createApiToken({
           userId: workspace.userId,
           companyId: workspace.companyId,
-          name: "review-1",
+          name: "reliability",
           scopes: ["read", "write"],
         });
         const viaMcp = await app.request("http://localhost/api/mcp", {
@@ -1465,7 +1527,7 @@ describe("review 1, finding 14: one window rule for every way to send", () => {
   );
 });
 
-describe("review 1, finding 15: a token Meta stops accepting", () => {
+describe("a token Meta stops accepting", () => {
   integration(
     "a token without the permissions, or about to expire, is refused at connect",
     async () => {
@@ -1522,7 +1584,7 @@ describe("review 1, finding 15: a token Meta stops accepting", () => {
         meta.failNextSend = { status: 401, code: 190 };
         await send(workspace, conversation!.id, { content: "hello" });
         await drainOutbound();
-        // The review: the account still read "connected".
+        // Before: the account still read "connected".
         expect(await account(workspace, accountId)).toMatchObject({
           status: "error",
           provider_status: "token_invalid",
@@ -1547,7 +1609,7 @@ describe("review 1, finding 15: a token Meta stops accepting", () => {
         const replaced = await connectRequest(
           workspace,
           phone.id,
-          "EAAreviewonetokenreviewonetoken00002",
+          "EAAreliabilitytokenreliabilitytoken02",
         );
         expect(replaced.status).toBe(201);
         expect((await json<{ data: { id: string } }>(replaced)).data.id).toBe(
@@ -1567,7 +1629,7 @@ describe("review 1, finding 15: a token Meta stops accepting", () => {
         await send(workspace, conversation!.id, { content: "back again" });
         await drainOutbound();
         expect(graph.calls.at(-1)?.token).toBe(
-          "EAAreviewonetokenreviewonetoken00002",
+          "EAAreliabilitytokenreliabilitytoken02",
         );
         expect(meta.sends).toHaveLength(1);
       });
@@ -1576,7 +1638,7 @@ describe("review 1, finding 15: a token Meta stops accepting", () => {
   );
 });
 
-describe("review 1, finding 16: the number dialled is not always the WhatsApp ID", () => {
+describe("the number dialled is not always the WhatsApp ID", () => {
   integration(
     "a reply under another wa_id lands in the conversation the message left from",
     async () => {
@@ -1607,7 +1669,7 @@ describe("review 1, finding 16: the number dialled is not always the WhatsApp ID
         await drainOutbound();
         expect(meta.sends[0]!.body).toMatchObject({ to: dialled });
 
-        // The review: this opened a second conversation, and the first one
+        // Before: this opened a second conversation, and the first one
         // stayed "window closed".
         expect(await webhook(inbound(phone.id, waId, "wamid.M1", "¿sí?"))).toBe(
           200,
@@ -1638,7 +1700,7 @@ describe("review 1, finding 16: the number dialled is not always the WhatsApp ID
   );
 });
 
-describe("review 1, finding 17: files WhatsApp documents no way to send", () => {
+describe("files WhatsApp documents no way to send", () => {
   integration(
     "are refused with a reason before anything is stored",
     async () => {
@@ -1720,7 +1782,7 @@ describe("review 1, finding 17: files WhatsApp documents no way to send", () => 
   );
 });
 
-describe("review 1, finding 20: WhatsApp system notices", () => {
+describe("WhatsApp system notices", () => {
   integration(
     "a number change is not a customer message and does not open the window",
     async () => {
@@ -1771,7 +1833,7 @@ describe("review 1, finding 20: WhatsApp system notices", () => {
         expect(notice.direction).toBe("system");
         expect(notice.conversation_id).toBe(conversation!.id);
         expect(await unread()).toBe(1);
-        // The review: the reply was accepted and then failed with 131047.
+        // Before: the reply was accepted and then failed with 131047.
         expect(
           (await send(workspace, conversation!.id, { content: "hello?" }))
             .status,
@@ -1790,7 +1852,7 @@ describe("review 1, finding 20: WhatsApp system notices", () => {
   );
 });
 
-describe("review 1, finding 22: more approved templates than the list holds", () => {
+describe("more approved templates than the list holds", () => {
   integration(
     "a template beyond the listed pages is found by name",
     async () => {
@@ -1819,7 +1881,7 @@ describe("review 1, finding 22: more approved templates than the list holds", ()
   );
 });
 
-describe("review 1, finding 21: the refusal says what the channel can do", () => {
+describe("the refusal says what the channel can do", () => {
   integration(
     "the closed-window answer carries a code and whether templates exist",
     async () => {

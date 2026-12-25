@@ -124,21 +124,17 @@ describe("channel adapter conformance", () => {
     resolveAppSecret: () => META_APP_SECRET,
     resolveExternalAccountId: async () => "106540352242922",
   });
-  // EXTENSION POINT: every Meta channel adapter is listed here, unwired, so
-  // the shared contract below runs against it. A channel replaces only its
-  // own slot line.
+  // Every Meta channel adapter, unwired, so the shared contract below runs
+  // against it.
   const metaAdapters: MetaChannelAdapter[] = [
-    // instagram:
     new InstagramAdapter({
       resolveAppSecret: () => META_APP_SECRET,
       resolveExternalAccountId: async () => "17841405822304914",
     }),
-    // messenger:
     new MessengerAdapter({
       resolveAppSecret: () => META_APP_SECRET,
       resolveExternalAccountId: async () => MESSENGER_PAGE_ID,
     }),
-    // whatsapp:
     whatsAppCloud,
   ];
   const adapters: ChannelAdapter[] = [

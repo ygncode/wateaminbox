@@ -1,4 +1,5 @@
 import {
+  isWellFormedMetaSignature,
   MAX_META_WEBHOOK_BYTES,
   META_SIGNATURE_HEADER,
   type MetaRoutedDelivery,
@@ -20,9 +21,6 @@ import { getClientIp } from "../middleware/rate-limit.js";
 import { MetaIngestRequest } from "../services/meta-ingest.service.js";
 
 const logger = createLogger("MetaWebhook");
-
-/** Where this route is mounted. The global rate limiter leaves it alone. */
-export const META_WEBHOOK_PATH = "/api/channel-ingress/meta";
 
 /**
  * Requests per minute one address may make that fail verification.
@@ -129,13 +127,24 @@ metaWebhookRoutes.post("/", async (c) => {
   if (!metaApp) {
     throw new HTTPException(404, { message: "Not Found" });
   }
+  // A request that does not even carry a well-formed signature cannot be
+  // Meta's. It is counted before any of its body is read, so an address
+  // already over its limit costs nothing more than this check. A request
+  // with a well-formed signature is never refused here: it may be genuine,
+  // and only the HMAC over its body can tell.
+  const signature = c.req.header(META_SIGNATURE_HEADER);
+  const unsigned = !isWellFormedMetaSignature(signature);
+  if (unsigned) await limitUnverified(c);
   const contentLength = Number(c.req.header("content-length") ?? "0");
   if (
     Number.isFinite(contentLength) &&
     contentLength > MAX_META_WEBHOOK_BYTES
   ) {
-    await limitUnverified(c);
+    if (!unsigned) await limitUnverified(c);
     throw new HTTPException(413, { message: "Webhook body is too large" });
+  }
+  if (unsigned) {
+    throw new HTTPException(401, { message: "Webhook verification failed" });
   }
   const rawBody = new Uint8Array(await c.req.arrayBuffer());
   if (rawBody.byteLength === 0 || rawBody.byteLength > MAX_META_WEBHOOK_BYTES) {
@@ -143,13 +152,7 @@ metaWebhookRoutes.post("/", async (c) => {
     throw new HTTPException(413, { message: "Webhook body is invalid" });
   }
   // Before anything in the body is read.
-  if (
-    !verifyMetaSignature(
-      rawBody,
-      c.req.header(META_SIGNATURE_HEADER),
-      metaApp.appSecret,
-    )
-  ) {
+  if (!verifyMetaSignature(rawBody, signature, metaApp.appSecret)) {
     await limitUnverified(c);
     throw new HTTPException(401, { message: "Webhook verification failed" });
   }

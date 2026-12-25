@@ -34,8 +34,8 @@ const META_PROVIDER = "meta_cloud";
  * Meta with a 503 so the delivery comes again.
  *
  * The generic event retry lane only reads rows whose scope is a provider
- * name, so it leaves these alone. The same design as Messenger's lane
- * (`messenger.ts`), written once so further channels do not add a third.
+ * name, so it leaves these alone. Messenger and Instagram each run one lane
+ * built by this function, under their own scope.
  */
 export interface MetaFollowUpJob {
   /** Stable identity of the work; a redelivery maps to the same row. */
@@ -48,10 +48,14 @@ export interface MetaFollowUpJob {
 export type MetaFollowUpOutcome =
   /** Applied, or found to need nothing. */
   | "done"
+  /** Applied in part, with more of the same to do: run it again now. */
+  | "again"
   /** Depends on something not stored yet; look again shortly. */
   | "wait"
   /** Can never be applied (its message is not here). Dropped. */
-  | "drop";
+  | "drop"
+  /** Not a job this lane understands. Dropped, and recorded as such. */
+  | "invalid";
 
 export interface MetaFollowUpRun {
   companyId: string;
@@ -209,6 +213,13 @@ export function createMetaFollowUpLane(
           applied_at: new Date(),
           last_error_code: null,
         });
+      } else if (outcome === "again") {
+        await settle({ next_attempt_at: new Date(), last_error_code: null });
+      } else if (outcome === "invalid") {
+        await settle({
+          status: "quarantined",
+          last_error_code: "follow_up_invalid",
+        });
       } else if (outcome === "wait" && !final) {
         await settle({
           // Quickly at first (a send's answer is seconds away), then slower.
@@ -227,9 +238,11 @@ export function createMetaFollowUpLane(
       }
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
-      // Data the database will never take does not improve with a retry.
-      const invalid =
-        typeof code === "string" && /^(22|23)[0-9A-Z]{3}$/.test(code);
+      // Data the database will never take (a data exception, class 22) does
+      // not improve with a retry. An integrity violation (class 23) can be
+      // a race with another writer that the next attempt does not lose, so
+      // it is retried like any other failure, until the job's time is up.
+      const invalid = typeof code === "string" && /^22[0-9A-Z]{3}$/.test(code);
       await settle(
         // A job that still fails when its time is up is given up on.
         invalid || final

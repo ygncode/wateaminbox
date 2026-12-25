@@ -19,7 +19,7 @@ describe("Meta webhook base URL", () => {
   });
 
   test("its own override moves Meta without moving Telegram's prefix", () => {
-    // Review finding 23: an operator who changed CHANNEL_INGRESS_PUBLIC_URL
+    // an operator who changed CHANNEL_INGRESS_PUBLIC_URL
     // for Meta got every connected Telegram bot flagged as taken over.
     expect(
       metaIngressBaseUrl({

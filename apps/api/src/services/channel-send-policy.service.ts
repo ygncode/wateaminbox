@@ -17,6 +17,7 @@ export interface ChannelSendRefusal {
     error: string;
     code:
       | "MESSAGING_WINDOW_CLOSED"
+      | "MESSAGE_TYPE_UNSUPPORTED"
       | "ATTACHMENT_TYPE_UNSUPPORTED"
       | "ATTACHMENT_TOO_LARGE";
     reason?: string | null;
@@ -61,6 +62,34 @@ export function messagingWindowRefusal(
       code: "MESSAGING_WINDOW_CLOSED",
       reason: descriptor?.unavailableReasonCode ?? null,
       templatesAvailable,
+    },
+  };
+}
+
+/**
+ * Whether the channel sends this kind of message at all.
+ *
+ * A type the adapter does not list, or lists as disabled, is refused before
+ * anything is stored, as the conversation route does. The linked WhatsApp
+ * device is left out: its contact route predates the capability contract
+ * and accepts types the adapter does not enumerate.
+ */
+export function messageTypeRefusal(
+  capabilities: ResolvedCapabilities,
+  provider: string,
+  messageType: string,
+): ChannelSendRefusal | null {
+  if (provider === "whatsapp_linked_device") return null;
+  const descriptor = capabilities.messageTypes.find(
+    ({ type }) => type === messageType,
+  );
+  if (descriptor?.enabled) return null;
+  return {
+    status: 400,
+    body: {
+      error: "Message type is not supported by this channel",
+      code: "MESSAGE_TYPE_UNSUPPORTED",
+      reason: descriptor?.unavailableReasonCode ?? null,
     },
   };
 }
@@ -165,19 +194,28 @@ export async function channelSendRefusal(
   ) {
     return null;
   }
-  const capabilities = await resolveAdapterCapabilities(
-    channelAdapterRegistry,
-    send.channel,
-    send.provider,
-    {
-      companyId,
-      channelAccountId: send.channelAccountId,
-      conversationId: send.conversationId,
-      now: new Date().toISOString(),
-    },
-  );
+  let capabilities: ResolvedCapabilities;
+  try {
+    capabilities = await resolveAdapterCapabilities(
+      channelAdapterRegistry,
+      send.channel,
+      send.provider,
+      {
+        companyId,
+        channelAccountId: send.channelAccountId,
+        conversationId: send.conversationId,
+        now: new Date().toISOString(),
+      },
+    );
+  } catch {
+    // Capabilities that cannot be read (a gateway that is not answering)
+    // refuse nothing here. The dispatcher resolves them again and fails
+    // closed, as it did before this check existed.
+    return null;
+  }
   return (
     messagingWindowRefusal(capabilities, send.messageType) ??
+    messageTypeRefusal(capabilities, send.provider, send.messageType) ??
     (await attachmentRefusal(
       capabilities,
       send.messageType,

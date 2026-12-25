@@ -12,7 +12,6 @@ describe("global rate-limit routing", () => {
 
 describe("Meta webhook edge", () => {
   test("is outside the per-address bucket every tenant's traffic would share", () => {
-    // Review finding 10.
     expect(shouldSkipGlobalRateLimit("/api/channel-ingress/meta")).toBe(true);
     expect(
       shouldSkipGlobalRateLimit("/api/channel-ingress/telegram_bot/key"),
@@ -23,7 +22,7 @@ describe("Meta webhook edge", () => {
   });
 
   test("the verify token never reaches the request log", () => {
-    // Review finding 18: Hono's logger prints the path with its query.
+    // Hono's logger prints the path with its query.
     const secret = "hub.verify_token=super-secret-token";
     const incoming = `<-- GET /api/channel-ingress/meta?hub.mode=subscribe&${secret}&hub.challenge=1`;
     const outgoing = `--> GET /api/channel-ingress/meta?hub.mode=subscribe&${secret} \u001b[32m200\u001b[0m 2ms`;

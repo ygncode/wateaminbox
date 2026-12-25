@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   downloadMessengerAttachment,
   downloadMessengerProfilePicture,
@@ -36,34 +35,30 @@ import {
 } from "@wateaminbox/database";
 import { type Kysely, sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { createLogger, formatError } from "../../../lib/logger.js";
 import {
   getMediaObjectReference,
   readMediaRange,
 } from "../../../lib/storage.js";
-import { readChannelCredential } from "../../../services/channel-credential.service.js";
 import { wakeChannelMessageDelivery } from "../../../services/channel-poller.js";
-import {
-  dueChannelPollingCompanies,
-  tenantTable,
-} from "../../../services/channel-polling-companies.js";
-import { getChannelSpineWorkspaceAuthority } from "../../../services/channel-spine-authority.service.js";
-import {
-  DispatchPoller,
-  type TickResult,
-} from "../../../services/dispatch-poller.js";
+import { tenantTable } from "../../../services/channel-polling-companies.js";
 import { getTenantConnection } from "../../../services/tenant.service.js";
-import { META_ACCESS_TOKEN_CREDENTIAL, type MetaAppConfig } from "./config.js";
+import type { MetaAppConfig } from "./config.js";
+import {
+  createMetaFollowUpLane,
+  type MetaFollowUpJob,
+  type MetaFollowUpOutcome,
+  type MetaFollowUpRun,
+} from "./follow-up-lane.js";
 import { type MetaChannelModule, MetaConnectError } from "./module.js";
 import {
+  assertMetaTokenUsable,
   assertTokenBelongsToApp,
   lastInboundAt,
-  META_TOKEN_INVALID_STATUS,
-  MIN_META_TOKEN_LIFETIME_SECONDS,
+  markMetaTokenInvalid,
+  metaPageSubscriptionKey,
   readMetaAccessTokenForSend,
+  recordMetaDeliveredPart,
 } from "./shared.js";
-
-const logger = createLogger("MessengerChannel");
 
 /** A form sends the opt-in as text; an API client may send a boolean. */
 const optIn = z
@@ -182,67 +177,28 @@ async function readAttachment(
   };
 }
 
-/** A revoked token must not disable an account that already replaced it. */
-async function markMessengerTokenInvalid(
-  target: Omit<MessengerOutboundTarget, "conversationId">,
-  accessToken: string,
-): Promise<void> {
-  try {
-    const tenantDb = getTenantConnection(target.companyId);
-    await tenantDb.transaction().execute(async (trx) => {
-      const connected = trx
-        .selectFrom("channel_accounts")
-        .where("id", "=", target.channelAccountId)
-        .where("channel", "=", "messenger")
-        .where("provider", "=", "meta_cloud")
-        .where("status", "=", "connected")
-        .where("archived_at", "is", null);
-      if (!(await connected.select("id").forUpdate().executeTakeFirst()))
-        return;
-      const current = await readChannelCredential(
-        trx,
-        target.companyId,
-        target.channelAccountId,
-        META_ACCESS_TOKEN_CREDENTIAL,
-      );
-      if (current !== accessToken) return;
-      await trx
-        .updateTable("channel_accounts")
-        .set({
-          status: "error",
-          provider_status: META_TOKEN_INVALID_STATUS,
-          updated_at: new Date(),
-        })
-        .where("id", "=", target.channelAccountId)
-        .execute();
-    });
-  } catch {
-    logger.warn(
-      {
-        companyId: target.companyId,
-        channelAccountId: target.channelAccountId,
-      },
-      "Could not record Messenger credential failure",
-    );
-  }
-}
+/** `messages.metadata` key: Messenger IDs of a message's earlier parts. */
+const PARTS_METADATA_KEY = "messengerPartMessageIds";
 
 const ports: MessengerTransportPorts = {
   resolveOutboundContext,
   readAttachment,
-  onTokenInvalid: markMessengerTokenInvalid,
+  onTokenInvalid: markMetaTokenInvalid,
+  // A caption goes out as a message of its own, ahead of its file. Its ID
+  // is kept so a receipt naming it is understood, and so Retry does not
+  // send it a second time.
+  recordPartMessageId: (intent, messageId) =>
+    recordMetaDeliveredPart(intent, messageId, PARTS_METADATA_KEY),
 };
 
 /**
  * Receipts address a whole conversation and own echoes address a send
- * intent, neither of which is a generic per-message event. Use a separate
- * scope in the durable inbox table so the generic retry lane leaves these
- * rows to Messenger. No in-memory queue or new tenant schema is needed.
+ * intent, neither of which is a generic per-message event. They are written
+ * to the shared follow-up lane (`follow-up-lane.ts`) before the webhook is
+ * acknowledged, and applied from there.
  */
 const FOLLOW_UP_SCOPE = "messenger:follow-up:v1";
 const RECEIPT_SCOPE = "messenger-status";
-const DEPENDENCY_TTL_MS = 10 * 60_000;
-const DEPENDENCY_RETRY_MS = 5_000;
 
 type FollowUp =
   | { kind: "echo"; echo: MessengerOwnEcho }
@@ -276,29 +232,18 @@ async function reserveFollowUp(
       }),
     ),
   ];
-  if (jobs.length === 0) return;
-  await tenantDb
-    .insertInto("channel_event_inbox")
-    .values(
-      jobs.map((job) => {
-        const digest = createHash("sha256")
-          .update(JSON.stringify(job))
-          .digest("hex");
-        return {
-          channel_account_id: context.channelAccountId,
-          external_event_scope: FOLLOW_UP_SCOPE,
-          external_event_id: digest,
-          payload_digest: digest,
-          kind: `messenger.${job.kind}`,
-          normalized_event: job,
-          last_error_code: null,
-          applied_at: null,
-        };
+  await followUpLane.reserve(
+    tenantDb,
+    context.channelAccountId,
+    jobs.map(
+      (job): MetaFollowUpJob => ({
+        // The content is the identity: a redelivery maps to the same row.
+        key: JSON.stringify(job),
+        kind: job.kind,
+        payload: job,
       }),
-    )
-    .onConflict((oc) => oc.doNothing())
-    .execute();
-  followUpPoller.wake();
+    ),
+  );
 }
 
 async function settleFromEcho(
@@ -500,11 +445,37 @@ async function applyReceipt(
   if (candidates.length === MAX_RECEIPT_MESSAGES)
     return { realtime, more: true };
   if (ids.length > 0) {
-    const named = await sent
-      .select("message.external_message_id")
-      .where("message.external_message_id", "in", ids)
-      .execute();
-    if (named.length < ids.length) return { realtime, missing: true };
+    const named = new Set(
+      (
+        await sent
+          .select("message.external_message_id")
+          .where("message.external_message_id", "in", ids)
+          .execute()
+      ).map((row) => row.external_message_id),
+    );
+    // A caption is a Messenger message of its own, sent ahead of its file;
+    // the stored message is named after the file and keeps the caption's
+    // ID among its parts. A receipt naming a caption is complete.
+    const parts = new Set<string>();
+    const unnamed = ids.filter((id) => !named.has(id));
+    if (unnamed.length > 0) {
+      const rows = await scoped
+        .select(
+          sql<unknown>`message.metadata -> ${PARTS_METADATA_KEY}`.as("parts"),
+        )
+        .where(
+          sql<boolean>`message.metadata -> ${PARTS_METADATA_KEY} ?| ${unnamed}::text[]`,
+        )
+        .execute();
+      for (const row of rows) {
+        for (const part of Array.isArray(row.parts) ? row.parts : []) {
+          if (typeof part === "string") parts.add(part);
+        }
+      }
+    }
+    if (unnamed.some((id) => !parts.has(id))) {
+      return { realtime, missing: true };
+    }
   }
   // A watermark can arrive before the send's response or its echo assigns
   // the provider ID. Revisit while such a send exists, but only for the
@@ -548,212 +519,59 @@ const followUpSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-async function applyNextFollowUp(
-  companyId: string,
-  now: Date,
-): Promise<boolean> {
-  const tenant = getTenantConnection(companyId);
-  let claimed:
-    | {
-        channel_account_id: string;
-        external_event_id: string;
-        attempts: number;
-      }
-    | undefined;
-  const applied = await tenant
-    .transaction()
-    .execute(async (trx) => {
-      const row = await trx
-        .selectFrom("channel_event_inbox as inbox")
-        .innerJoin(
-          "channel_accounts as account",
-          "account.id",
-          "inbox.channel_account_id",
-        )
-        .select([
-          "inbox.channel_account_id",
-          "inbox.external_event_id",
-          "inbox.normalized_event",
-          "inbox.received_at",
-          "inbox.attempts",
-          "account.archived_at",
-          "account.channel",
-          "account.provider",
-        ])
-        .where("inbox.external_event_scope", "=", FOLLOW_UP_SCOPE)
-        .where("inbox.status", "=", "pending")
-        .where("inbox.next_attempt_at", "<=", now)
-        .orderBy("inbox.next_attempt_at")
-        .orderBy("inbox.external_event_id")
-        .limit(1)
-        .forUpdate("inbox")
-        .skipLocked()
-        .executeTakeFirst();
-      if (!row) return null;
-      claimed = row;
-      const update = trx
-        .updateTable("channel_event_inbox")
-        .where("channel_account_id", "=", row.channel_account_id)
-        .where("external_event_scope", "=", FOLLOW_UP_SCOPE)
-        .where("external_event_id", "=", row.external_event_id);
-      const job = followUpSchema.safeParse(row.normalized_event);
-      if (
-        !job.success ||
-        row.archived_at ||
-        row.channel !== "messenger" ||
-        row.provider !== "meta_cloud"
-      ) {
-        await update
-          .set({
-            status: "quarantined",
-            last_error_code: "messenger_invalid_follow_up",
-          })
-          .execute();
-        return { realtime: [] };
-      }
-      const result =
-        job.data.kind === "receipt"
-          ? await applyReceipt(trx, row.channel_account_id, job.data.receipt)
-          : {
-              realtime: [
-                await settleFromEcho(
-                  trx,
-                  row.channel_account_id,
-                  job.data.echo,
-                ),
-              ].flatMap((id) => id ?? []),
-              more: false,
-              missing: false,
-            };
-      if (result.realtime.length > 0) {
-        const schema = tenantTable(getTenantSchemaName(companyId), "messages");
-        await sql`INSERT INTO public.channel_message_delivery_outbox
-        (company_id, channel_account_id, conversation_id, message_id, kind, case_event)
-        SELECT ${companyId}::uuid, channel_account_id, conversation_id, id, 'realtime', NULL
-        FROM ${schema} WHERE id = ANY(${result.realtime}::uuid[])
-        ON CONFLICT DO NOTHING`.execute(trx);
-      }
-      if (
-        result.more ||
-        (result.missing &&
-          now.getTime() - row.received_at.getTime() < DEPENDENCY_TTL_MS)
-      ) {
-        await update
-          .set({
-            next_attempt_at: new Date(
-              now.getTime() + (result.more ? 0 : DEPENDENCY_RETRY_MS),
-            ),
-            attempts: sql`attempts + 1`,
-            last_error_code: result.missing
-              ? "message_dependency_missing"
-              : null,
-          })
-          .execute();
-      } else {
-        await update
-          .set({
-            status: result.missing ? "quarantined" : "applied",
-            applied_at: result.missing ? null : now,
-            last_error_code: result.missing
-              ? "message_dependency_missing"
-              : null,
-          })
-          .execute();
-      }
-      return result;
-    })
-    .catch(async (error: unknown) => {
-      if (claimed) {
-        // The effects rolled back. Back off this job so it cannot block newer
-        // rows, including on mismatched database constraints. The attempt
-        // fence leaves a job that another replica already handled alone.
-        const code = (error as { code?: unknown } | null)?.code;
-        const invalid =
-          typeof code === "string" && /^(22|23)[0-9A-Z]{3}$/.test(code);
-        await tenant
-          .updateTable("channel_event_inbox")
-          .set({
-            status: invalid ? "quarantined" : "pending",
-            attempts: sql`LEAST(attempts + 1, 30)`,
-            last_error_code: invalid
-              ? "messenger_invalid_follow_up"
-              : "messenger_follow_up_failed",
-            next_attempt_at: new Date(
-              now.getTime() +
-                Math.min(
-                  15 * 60_000,
-                  5_000 * 2 ** Math.min(claimed.attempts, 8),
-                ),
-            ),
-          })
-          .where("channel_account_id", "=", claimed.channel_account_id)
-          .where("external_event_scope", "=", FOLLOW_UP_SCOPE)
-          .where("external_event_id", "=", claimed.external_event_id)
-          .where("status", "=", "pending")
-          .where("attempts", "=", claimed.attempts)
-          .execute();
-      }
-      throw error;
-    });
-  if (applied?.realtime.length) wakeChannelMessageDelivery("realtime");
-  return Boolean(applied);
-}
-
-const MAX_WORKSPACES_PER_PASS = 16;
-let lastFollowUpWorkspace = "";
-
-/** One due row per workspace per pass, rotating so busy Pages cannot starve others. */
-export async function dispatchMessengerFollowUp(): Promise<TickResult> {
-  const now = new Date();
-  const { due, nextDueInMs } = await dueChannelPollingCompanies(
-    (company) => company.authority.enabledProviders.includes("meta_cloud"),
-    (schema) => sql`SELECT min(next_attempt_at)
-      FROM ${tenantTable(schema, "channel_event_inbox")}
-      WHERE status = 'pending' AND external_event_scope = ${FOLLOW_UP_SCOPE}`,
-    now,
-  );
-  let worked = false;
-  const start = due.findIndex((company) => company.id > lastFollowUpWorkspace);
-  const offset = start < 0 ? 0 : start;
-  for (const company of [...due.slice(offset), ...due.slice(0, offset)].slice(
-    0,
-    MAX_WORKSPACES_PER_PASS,
-  )) {
-    lastFollowUpWorkspace = company.id;
-    try {
-      const authority = await getChannelSpineWorkspaceAuthority(company.id);
-      if (
-        authority.writeAuthority === "neutral" &&
-        authority.enabledProviders.includes("meta_cloud")
-      ) {
-        worked = (await applyNextFollowUp(company.id, now)) || worked;
-      }
-    } catch (error) {
-      logger.warn(
-        { err: formatError(error), companyId: company.id },
-        "Messenger inbox follow-up failed",
+async function applyFollowUp(
+  run: MetaFollowUpRun,
+): Promise<MetaFollowUpOutcome> {
+  const job = followUpSchema.safeParse(run.payload);
+  if (!job.success) return "invalid";
+  // The effects of one job commit together.
+  const result = await run.tenantDb.transaction().execute(async (trx) => {
+    const applied =
+      job.data.kind === "receipt"
+        ? await applyReceipt(trx, run.channelAccountId, job.data.receipt)
+        : {
+            realtime: [
+              await settleFromEcho(trx, run.channelAccountId, job.data.echo),
+            ].flatMap((id) => id ?? []),
+            more: false,
+            missing: false,
+          };
+    if (applied.realtime.length > 0) {
+      const schema = tenantTable(
+        getTenantSchemaName(run.companyId),
+        "messages",
       );
+      await sql`INSERT INTO public.channel_message_delivery_outbox
+        (company_id, channel_account_id, conversation_id, message_id, kind, case_event)
+        SELECT ${run.companyId}::uuid, channel_account_id, conversation_id, id, 'realtime', NULL
+        FROM ${schema} WHERE id = ANY(${applied.realtime}::uuid[])
+        ON CONFLICT DO NOTHING`.execute(trx);
     }
-  }
-  return {
-    worked,
-    nextDueMs: due.length > MAX_WORKSPACES_PER_PASS ? 100 : nextDueInMs,
-  };
+    return applied;
+  });
+  if (result.realtime.length > 0) wakeChannelMessageDelivery("realtime");
+  // A receipt covering more messages than one pass moves.
+  if (result.more) return "again";
+  return result.missing ? "wait" : "done";
 }
 
-const followUpPoller = new DispatchPoller(dispatchMessengerFollowUp, (error) =>
-  logger.warn(
-    { err: formatError(error) },
-    "Messenger inbox follow-up polling failed",
-  ),
-);
+const followUpLane = createMetaFollowUpLane({
+  scope: FOLLOW_UP_SCOPE,
+  channel: "messenger",
+  apply: applyFollowUp,
+});
+
+/** Apply due follow-up work now. For tests and the poller. */
+export function dispatchMessengerFollowUp() {
+  return followUpLane.dispatch();
+}
 
 export function initializeMessengerFollowUp(): void {
-  followUpPoller.start();
+  followUpLane.start();
 }
 
 export function shutdownMessengerFollowUp(): Promise<void> {
-  return followUpPoller.stop();
+  return followUpLane.stop();
 }
 
 /**
@@ -872,27 +690,18 @@ export function createMessengerMetaModule(
         );
       }
       const token = await assertTokenBelongsToApp(graph, app, accessToken);
-      // Page access tokens must report both permissions before we bind.
-      const missing = MESSENGER_REQUIRED_PERMISSIONS.filter(
-        (permission) => !token.scopes.includes(permission),
+      assertMetaTokenUsable(
+        token,
+        MESSENGER_REQUIRED_PERMISSIONS,
+        {
+          missing: "MESSENGER_PERMISSION_MISSING",
+          shortLived: "MESSENGER_TOKEN_SHORT_LIVED",
+        },
+        "Page access token",
+        // A Page access token always lists its permissions; one that lists
+        // none is not a token to bind a Page with.
+        { requireListed: true },
       );
-      if (missing.length > 0) {
-        throw new MetaConnectError(
-          400,
-          `This access token is missing the ${missing.join(" and ")} permission${missing.length > 1 ? "s" : ""}. Generate a new Page access token with the permissions listed in the setup guide.`,
-          "MESSENGER_PERMISSION_MISSING",
-        );
-      }
-      if (
-        token.expiresAt &&
-        token.expiresAt - Date.now() / 1000 < MIN_META_TOKEN_LIFETIME_SECONDS
-      ) {
-        throw new MetaConnectError(
-          400,
-          "This access token expires within a day. Generate a long-lived Page access token as the setup guide describes.",
-          "MESSENGER_TOKEN_SHORT_LIVED",
-        );
-      }
       const page = await getMessengerTokenPage(graph, accessToken);
       if (!page || page.id !== pageId) {
         // A user or system-user token answers `me` with a person. Only the
@@ -905,6 +714,9 @@ export function createMessengerMetaModule(
       }
       return {
         externalAccountId: page.id,
+        // The app is installed once per Page, for Messenger and for the
+        // Instagram account linked to the Page alike.
+        subscriptionKey: metaPageSubscriptionKey(page.id),
         displayName: page.name,
         accessToken,
         providerMetadata: {
@@ -960,7 +772,7 @@ export function createMessengerMetaModule(
         );
       } catch (error) {
         if (error instanceof MetaGraphError && error.tokenInvalid) {
-          await markMessengerTokenInvalid(request, request.accessToken);
+          await markMetaTokenInvalid(request, request.accessToken);
           return null;
         }
         throw error;

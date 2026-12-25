@@ -27,13 +27,6 @@ const { dispatchInstagramFollowUp } = await import(
   "../channel-spine/providers/meta/instagram.js"
 );
 const { uploadMedia } = await import("../lib/storage.js");
-// Not a static path: the module exists only once the WhatsApp Business
-// branch is merged, and this file must load either way.
-const readReceiptModule = "../services/channel-read-receipt.service.js";
-const readReceiptHookPresent = await import(readReceiptModule).then(
-  () => true,
-  () => false,
-);
 
 /**
  * Instagram messaging, end to end through the routes: the real Graph client,
@@ -520,7 +513,7 @@ describe("Instagram: connecting an account", () => {
           status: "connected",
           external_scope_id: "meta:instagram",
           external_account_id: igId,
-          capabilities_revision: "instagram:v1",
+          capabilities_revision: "instagram:v2",
         });
         expect(account.provider_metadata).toMatchObject({
           connection: "facebook_page",
@@ -543,7 +536,7 @@ describe("Instagram: connecting an account", () => {
         expect(binding).toEqual({
           channel: "instagram",
           external_account_id: igId,
-          subscription_key: pageId,
+          subscription_key: `page:${pageId}`,
           state: "active",
         });
         // Stored encrypted, never as it was pasted.
@@ -656,7 +649,7 @@ describe("Instagram: connecting an account", () => {
             provider: "meta_cloud",
             channel: "messenger",
             external_account_id: pageId,
-            subscription_key: null,
+            subscription_key: `page:${pageId}`,
             company_id: workspace.companyId,
             channel_account_id: crypto.randomUUID(),
             state: "active",
@@ -2403,9 +2396,8 @@ describe("Instagram: sending", () => {
         const seen = meta.sends.filter(
           (sent) => sent.body.sender_action === "mark_seen",
         );
-        // The hook that queues a read receipt ships with the WhatsApp
-        // Business branch. Where it is present, exactly one is sent.
-        expect(seen).toHaveLength(readReceiptHookPresent ? 1 : 0);
+        // Opening the conversation queues exactly one read receipt.
+        expect(seen).toHaveLength(1);
         for (const action of seen) {
           expect(action.pageId).toBe(pageId);
           expect(action.body.recipient).toEqual({ id: customer });

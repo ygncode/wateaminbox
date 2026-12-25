@@ -340,9 +340,10 @@ export async function deleteCompany(companyId: string): Promise<void> {
   // A soft delete cascades nothing. What the workspace holds outside its own
   // schema - its claim on a WhatsApp number or a Page at Meta, which no
   // other workspace can connect while it stands - is given up here. Loaded
-  // on demand so a deployment without a Meta app pays nothing for it, and
-  // never fatal: the workspace is deleted either way, and the webhook and
-  // the connect check both treat a deleted workspace's claim as released.
+  // on demand to keep this module free of the channel code; on a deployment
+  // without a Meta app it costs one query. Never fatal: the workspace is
+  // deleted either way, and the webhook and the connect check both treat a
+  // deleted workspace's claim as released.
   try {
     const { releaseMetaAccountsOfCompany } = await import(
       "../meta-account.service.js"

@@ -155,7 +155,10 @@ async function fetchTemplates(
   } catch (error) {
     if (error instanceof MetaGraphError && error.kind === "http") {
       if (error.tokenInvalid) {
-        await markMetaTokenInvalid(account.companyId, account.id);
+        await markMetaTokenInvalid(
+          { companyId: account.companyId, channelAccountId: account.id },
+          account.accessToken,
+        );
         throw new ChannelTemplateError(
           409,
           "Meta rejected this account's access token. Connect the account again with a new access token; its conversations are kept.",

@@ -43,7 +43,6 @@ import {
   lastInboundAt,
   markMetaTokenInvalid,
   readMetaAccessTokenForSend,
-  watchMetaTokenFailures,
 } from "./shared.js";
 
 /**
@@ -325,6 +324,7 @@ const ports: WhatsAppTransportPorts = {
   resolveOutboundContext,
   readAttachment,
   recordRecipient,
+  onTokenInvalid: markMetaTokenInvalid,
 };
 
 /** WhatsApp Business Platform (Cloud API) on the shared Meta foundation. */
@@ -345,11 +345,7 @@ export function createWhatsAppMetaModule(
       )?.external_account_id,
     resolveLastInboundAt: ({ companyId, conversationId }) =>
       lastInboundAt(companyId, conversationId),
-    outboundTransport: watchMetaTokenFailures(
-      new WhatsAppCloudTransport(graph, ports),
-      ({ companyId, channelAccountId }) =>
-        markMetaTokenInvalid(companyId, channelAccountId),
-    ),
+    outboundTransport: new WhatsAppCloudTransport(graph, ports),
   });
   return {
     channel: "whatsapp",

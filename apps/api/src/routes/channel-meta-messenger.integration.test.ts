@@ -30,13 +30,6 @@ const { dispatchMessengerFollowUp } = await import(
 const { uploadMedia } = await import("../lib/storage.js");
 const { applyNormalizedChannelEvent, reserveNormalizedChannelEvents } =
   await import("../channel-spine/application/event-processor.js");
-// Not a static path: the module exists only once the WhatsApp Business
-// branch is merged, and this file must load either way.
-const readReceiptModule = "../services/channel-read-receipt.service.js";
-const readReceiptHookPresent = await import(readReceiptModule).then(
-  () => true,
-  () => false,
-);
 
 /**
  * Facebook Messenger, end to end through the routes: the real Graph client,
@@ -489,7 +482,7 @@ describe("Messenger: connecting a Page", () => {
         expect(binding).toMatchObject({
           channel: "messenger",
           state: "active",
-          subscription_key: null,
+          subscription_key: `page:${pageId}`,
         });
 
         // The same Page twice, here or in another workspace, is refused.
@@ -2182,9 +2175,8 @@ describe("Messenger: sending", () => {
         const seen = meta.sends.filter(
           (sent) => sent.body.sender_action === "mark_seen",
         );
-        // The hook that queues a read receipt ships with the WhatsApp
-        // Business branch. Where it is present, exactly one is sent.
-        expect(seen).toHaveLength(readReceiptHookPresent ? 1 : 0);
+        // Opening the conversation queues exactly one read receipt.
+        expect(seen).toHaveLength(1);
         for (const action of seen) {
           expect(action.pageId).toBe(pageId);
           expect(action.body.recipient).toEqual({ id: customer });

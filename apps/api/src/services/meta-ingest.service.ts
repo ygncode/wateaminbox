@@ -177,11 +177,34 @@ export class MetaIngestRequest {
     const onSkip = (skipped: MetaSkippedItem) =>
       this.skip(module.channel, skipped);
 
+    // What the normalizer needs from the workspace. It only reads the
+    // database, so a failure here is a fault that passes (a restart, a lost
+    // connection - which the driver raises without any error code): the
+    // delivery is asked for again, never dropped.
+    let prepared: Awaited<
+      ReturnType<NonNullable<MetaChannelModule["prepareNormalization"]>>
+    > = {};
+    if (module.prepareNormalization) {
+      try {
+        prepared = await module.prepareNormalization(route, delivery);
+      } catch (error) {
+        if (isDeterministicChannelEventFailure(error)) {
+          logger.warn(
+            { err: formatError(error), companyId: route.companyId },
+            "Meta webhook delivery could not be prepared and was dropped",
+          );
+          onSkip({ item: "delivery", reason: "preparation_failed" });
+          return "dropped";
+        }
+        logger.error(
+          { err: formatError(error), companyId: route.companyId },
+          "Meta webhook delivery could not be prepared",
+        );
+        return "retry";
+      }
+    }
     let events: NormalizedChannelEvent[];
     try {
-      const prepared = module.prepareNormalization
-        ? await module.prepareNormalization(route, delivery)
-        : {};
       events = module.adapter.normalizeDelivery(delivery, {
         companyId: route.companyId,
         channelAccountId: route.channelAccountId,
@@ -190,17 +213,8 @@ export class MetaIngestRequest {
         ...prepared,
       });
     } catch (error) {
-      if (
-        !isDeterministicChannelEventFailure(error) &&
-        isDatabaseError(error)
-      ) {
-        logger.error(
-          { err: formatError(error), companyId: route.companyId },
-          "Meta webhook delivery could not be prepared",
-        );
-        return "retry";
-      }
-      // A normalizer that throws does so on every redelivery of the bytes.
+      // Pure code over the delivery's own bytes: it throws the same way on
+      // every redelivery.
       logger.warn(
         {
           err: formatError(error),
@@ -235,12 +249,15 @@ export class MetaIngestRequest {
       });
       return "stored";
     } catch (error) {
+      // Dropped only when the same bytes are certain to fail the same way:
+      // data the database will never take, or a fault in this code. Anything
+      // else - including a driver error that carries no code at all - is a
+      // fault that passes, and Meta is asked to send the delivery again.
       if (
         isDeterministicChannelEventFailure(error) ||
-        !isDatabaseError(error)
+        isProgrammingError(error)
       ) {
-        // The same bytes would fail the same way on a redelivery.
-        logger.warn(
+        logger.error(
           {
             err: formatError(error),
             companyId: route.companyId,
@@ -388,10 +405,18 @@ async function resolveRoute(
   };
 }
 
-/** A failure raised by the database driver rather than by our own code. */
-function isDatabaseError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && code.length > 0;
+/**
+ * A fault in this code rather than in anything it talks to. The language
+ * raises these for a bug (a property of `undefined`, an invalid length); a
+ * database or network failure is never one of them.
+ */
+function isProgrammingError(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    error instanceof RangeError ||
+    error instanceof ReferenceError ||
+    error instanceof SyntaxError
+  );
 }
 
 export interface StoreMetaEventsOptions {

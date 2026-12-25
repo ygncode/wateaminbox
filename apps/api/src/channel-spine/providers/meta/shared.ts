@@ -1,11 +1,12 @@
 import {
   inspectMetaAccessToken,
+  META_DELIVERED_PARTS_KEY,
   MetaGraphClient,
   MetaGraphError,
   MetaLocalFailureError,
-  type MetaOutboundTransport,
   type MetaTokenInfo,
 } from "@wateaminbox/adapter-meta";
+import { sql } from "kysely";
 import {
   ChannelCredentialKeyError,
   readChannelCredential,
@@ -117,18 +118,31 @@ export const MIN_META_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
  * token without the messaging permission receives and cannot send, and the
  * temporary token Meta's setup page offers dies within hours while the
  * account still reads "connected". Meta lists a token's permissions only for
- * some token types; when it lists none, nothing is concluded from that.
+ * some token types; when it lists none, nothing is concluded from that
+ * unless the caller says the token type always lists them. One check for
+ * every Meta channel, on the one `debug_token` answer
+ * `assertTokenBelongsToApp` already fetched.
  */
 export function assertMetaTokenUsable(
   token: MetaTokenInfo,
   requiredPermissions: readonly string[],
   codes: { missing: string; shortLived: string },
   tokenName: string,
+  options: {
+    /**
+     * Refuse a token that lists no permissions at all. For token types that
+     * always list theirs (a Page access token).
+     */
+    requireListed?: boolean;
+  } = {},
 ): void {
   const missing = requiredPermissions.filter(
     (permission) => !token.scopes.includes(permission),
   );
-  if (token.scopes.length > 0 && missing.length > 0) {
+  if (
+    (token.scopes.length > 0 || options.requireListed === true) &&
+    missing.length > 0
+  ) {
     throw new MetaConnectError(
       400,
       `This access token is missing the ${missing.join(" and ")} permission${missing.length > 1 ? "s" : ""}. Generate a new ${tokenName} with the permissions listed in the setup guide.`,
@@ -148,36 +162,15 @@ export function assertMetaTokenUsable(
 }
 
 /**
- * Wrap a channel's transport so a send Meta refuses because the token is
- * dead (Graph code 190) is also recorded on the account.
+ * The subscription key of everything that lives on one Facebook Page.
  *
- * The transport only knows the message failed. Without this the account
- * keeps reading "connected" while every send fails for the same reason.
+ * The app is installed on a Page once (`/{page-id}/subscribed_apps`), and
+ * that one installation delivers the Page's Messenger events and the events
+ * of the Instagram account linked to it. Both channels record this key, so
+ * the installation is removed only when neither needs it.
  */
-export function watchMetaTokenFailures(
-  transport: MetaOutboundTransport,
-  onTokenInvalid: (target: {
-    companyId: string;
-    channelAccountId: string;
-  }) => Promise<void>,
-): MetaOutboundTransport {
-  const watch = async <T extends { outcome: string; errorCode?: string }>(
-    target: { companyId: string; channelAccountId: string },
-    result: T,
-  ): Promise<T> => {
-    if (
-      result.outcome === "permanent_failure" &&
-      result.errorCode?.endsWith("_token_invalid")
-    ) {
-      // Best effort: the send's own result must still be recorded.
-      await onTokenInvalid(target).catch(() => undefined);
-    }
-    return result;
-  };
-  return {
-    send: async (intent) => watch(intent, await transport.send(intent)),
-    perform: async (action) => watch(action, await transport.perform(action)),
-  };
+export function metaPageSubscriptionKey(pageId: string): string {
+  return `page:${pageId}`;
 }
 
 /** Turn a Graph failure during connect into something to show an operator. */
@@ -245,34 +238,114 @@ export const META_TOKEN_INVALID_STATUS = "token_invalid";
  * updates this account in place and keeps its conversations. Incoming
  * messages are still accepted meanwhile: Meta keeps delivering them, and
  * they must not be lost because the sending credential expired.
+ *
+ * `failingToken` is the token the refused request carried. The account is
+ * changed only while that is still its stored token, compared under the
+ * account's row lock: a request that was already on its way with an old
+ * token must not switch off an account whose token was replaced meanwhile.
+ * One function for every Meta channel.
  */
 export async function markMetaTokenInvalid(
-  companyId: string,
-  accountId: string,
+  target: { companyId: string; channelAccountId: string },
+  failingToken: string,
 ): Promise<void> {
+  const { companyId, channelAccountId } = target;
   try {
-    const updated = await getTenantConnection(companyId)
-      .updateTable("channel_accounts")
-      .set({
-        status: "error",
-        provider_status: META_TOKEN_INVALID_STATUS,
-        updated_at: new Date(),
-      })
-      .where("id", "=", accountId)
-      .where("provider", "=", "meta_cloud")
-      .where("status", "=", "connected")
-      .where("archived_at", "is", null)
-      .executeTakeFirst();
-    if (Number(updated.numUpdatedRows ?? 0n) > 0) {
+    const marked = await getTenantConnection(companyId)
+      .transaction()
+      .execute(async (trx) => {
+        const connected = await trx
+          .selectFrom("channel_accounts")
+          .select("id")
+          .where("id", "=", channelAccountId)
+          .where("provider", "=", "meta_cloud")
+          .where("status", "=", "connected")
+          .where("archived_at", "is", null)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!connected) return false;
+        const current = await readChannelCredential(
+          trx,
+          companyId,
+          channelAccountId,
+          META_ACCESS_TOKEN_CREDENTIAL,
+        );
+        if (current !== failingToken) return false;
+        await trx
+          .updateTable("channel_accounts")
+          .set({
+            status: "error",
+            provider_status: META_TOKEN_INVALID_STATUS,
+            updated_at: new Date(),
+          })
+          .where("id", "=", channelAccountId)
+          .execute();
+        return true;
+      });
+    if (marked) {
       logger.warn(
-        { companyId, channelAccountId: accountId },
+        { companyId, channelAccountId },
         "Meta rejected an account's access token; the account needs a new one",
       );
     }
   } catch (error) {
     logger.warn(
-      { err: formatError(error), companyId, channelAccountId: accountId },
+      { err: formatError(error), companyId, channelAccountId },
       "Could not record an invalid Meta access token",
     );
   }
+}
+
+/**
+ * Note a provider message that is one part of a send but not the one the
+ * stored message is named after: a caption sent ahead of its file, or an
+ * earlier piece of a long text.
+ *
+ * Written to two places. On the message (`metadataKey`), so a receipt or an
+ * echo naming the part is recognised as belonging to it. On the intent, in
+ * order, so that when a later part fails and a person presses Retry the
+ * transport skips what the customer already has.
+ */
+export async function recordMetaDeliveredPart(
+  intent: {
+    id: string;
+    companyId: string;
+    channelAccountId: string;
+    messageId?: string;
+  },
+  partMessageId: string,
+  metadataKey: string,
+): Promise<void> {
+  const append = (column: "metadata" | "normalized_payload", key: string) =>
+    sql<Record<string, unknown>>`jsonb_set(
+      COALESCE(${sql.ref(column)}, '{}'::jsonb),
+      ${`{${key}}`}::text[],
+      CASE
+        WHEN COALESCE(${sql.ref(column)} -> ${key}, '[]'::jsonb) @> jsonb_build_array(${partMessageId}::text)
+          THEN COALESCE(${sql.ref(column)} -> ${key}, '[]'::jsonb)
+        ELSE COALESCE(${sql.ref(column)} -> ${key}, '[]'::jsonb) || jsonb_build_array(${partMessageId}::text)
+      END
+    )`;
+  await getTenantConnection(intent.companyId)
+    .transaction()
+    .execute(async (trx) => {
+      await trx
+        .updateTable("outbound_message_intents")
+        .set({
+          normalized_payload: append(
+            "normalized_payload",
+            META_DELIVERED_PARTS_KEY,
+          ),
+        })
+        .where("id", "=", intent.id)
+        .where("channel_account_id", "=", intent.channelAccountId)
+        .execute();
+      if (!intent.messageId) return;
+      await trx
+        .updateTable("messages")
+        .set({ metadata: append("metadata", metadataKey) })
+        .where("id", "=", intent.messageId)
+        .where("channel_account_id", "=", intent.channelAccountId)
+        .execute();
+    });
 }

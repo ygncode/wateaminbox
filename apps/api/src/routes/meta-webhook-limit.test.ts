@@ -7,7 +7,7 @@ import {
 } from "./meta-webhook.js";
 
 /**
- * Review 1, finding 10. The Meta webhook is outside the global per-address
+ * The Meta webhook is outside the global per-address
  * limiter (every tenant's traffic comes from the same few Meta addresses);
  * only requests that fail verification are counted.
  */

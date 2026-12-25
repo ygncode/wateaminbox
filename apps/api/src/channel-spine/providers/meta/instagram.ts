@@ -17,7 +17,6 @@ import {
   InstagramTransport,
   type InstagramTransportPorts,
   type InstagramUserProfile,
-  inspectMetaAccessToken,
   instagramReferenceEvents,
   instagramThreadKey,
   isInstagramScopedId,
@@ -32,7 +31,7 @@ import {
   subscribeInstagramPage,
   unsubscribeInstagramPage,
 } from "@wateaminbox/adapter-meta";
-import { db, type TenantDatabase } from "@wateaminbox/database";
+import type { TenantDatabase } from "@wateaminbox/database";
 import {
   assertNormalizedChannelEvent,
   type NormalizedChannelEvent,
@@ -63,10 +62,13 @@ import {
 } from "./follow-up-lane.js";
 import { type MetaChannelModule, MetaConnectError } from "./module.js";
 import {
+  assertMetaTokenUsable,
   assertTokenBelongsToApp,
   lastInboundAt,
-  META_TOKEN_INVALID_STATUS,
+  markMetaTokenInvalid,
+  metaPageSubscriptionKey,
   readMetaAccessTokenForSend,
+  recordMetaDeliveredPart,
 } from "./shared.js";
 
 const logger = createLogger("InstagramChannel");
@@ -92,8 +94,6 @@ const connectSchema = z.object({
   humanAgent: optIn,
 });
 
-/** A token that dies within a day is not one to build an inbox on. */
-const MIN_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
 /** How long Instagram has to fetch an outbound file. */
 const ATTACHMENT_URL_TTL_SECONDS = 10 * 60;
 /** How many stored messages one read receipt may move at a time. */
@@ -217,6 +217,16 @@ async function resolveAttachment(
   }
 }
 
+const ports: InstagramTransportPorts = {
+  resolveOutboundContext,
+  resolveAttachment,
+  // Kept with the message, so the part's echo is known to be ours, and with
+  // the intent, so Retry does not send the part a second time.
+  recordPartMessageId: (intent, messageId) =>
+    recordMetaDeliveredPart(intent, messageId, PARTS_METADATA_KEY),
+  onTokenInvalid: markMetaTokenInvalid,
+};
+
 /** Add one Instagram message ID to the parts a stored message is made of. */
 function appendPartId(messageId: string) {
   return sql<Record<string, unknown>>`jsonb_set(
@@ -230,78 +240,6 @@ function appendPartId(messageId: string) {
       ) AS part
     )
   )`;
-}
-
-const ports: InstagramTransportPorts = {
-  resolveOutboundContext,
-  resolveAttachment,
-
-  async recordPartMessageId(intent, messageId) {
-    if (!intent.messageId) return;
-    await getTenantConnection(intent.companyId)
-      .updateTable("messages")
-      .set({ metadata: appendPartId(messageId) })
-      .where("id", "=", intent.messageId)
-      .where("channel_account_id", "=", intent.channelAccountId)
-      .execute();
-  },
-
-  onTokenInvalid: markInstagramTokenInvalid,
-};
-
-/**
- * Meta said the token is dead: show the account as needing a new one.
- *
- * Only while it is still the account's current token. A send that was
- * already on its way with the old token must not switch off an account
- * whose token was replaced in the meantime.
- */
-async function markInstagramTokenInvalid(
-  target: { companyId: string; channelAccountId: string },
-  accessToken: string,
-): Promise<void> {
-  try {
-    const tenantDb = getTenantConnection(target.companyId);
-    await tenantDb.transaction().execute(async (trx) => {
-      const connected = await trx
-        .selectFrom("channel_accounts")
-        .select("id")
-        .where("id", "=", target.channelAccountId)
-        .where("channel", "=", "instagram")
-        .where("provider", "=", "meta_cloud")
-        .where("status", "=", "connected")
-        .where("archived_at", "is", null)
-        .forUpdate()
-        .executeTakeFirst();
-      if (!connected) return;
-      const current = await readChannelCredential(
-        trx,
-        target.companyId,
-        target.channelAccountId,
-        META_ACCESS_TOKEN_CREDENTIAL,
-      );
-      if (current !== accessToken) return;
-      await trx
-        .updateTable("channel_accounts")
-        .set({
-          status: "error",
-          // The shared status: the webhook keeps accepting messages for
-          // such an account, and the connections page offers a new token.
-          provider_status: META_TOKEN_INVALID_STATUS,
-          updated_at: new Date(),
-        })
-        .where("id", "=", target.channelAccountId)
-        .execute();
-    });
-  } catch {
-    logger.warn(
-      {
-        companyId: target.companyId,
-        channelAccountId: target.channelAccountId,
-      },
-      "Could not record Instagram credential failure",
-    );
-  }
 }
 
 /** The stored message an Instagram message ID belongs to, if any. */
@@ -367,13 +305,23 @@ function comparable(value: string): string {
   return value.normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
-/** Which part of a send an echo is: the message itself, or a piece of it. */
+/**
+ * Which part of a send a text echo is: the message itself, or a piece of
+ * it. Null when it is neither.
+ *
+ * An echo that carries a file never matches. Instagram gives no way to tell
+ * one photo from another (no name, no size, a different URL), so "an
+ * unconfirmed photo and then a photo" proves nothing: the second may be one
+ * a teammate sent from the Instagram app. Such an echo is stored as the
+ * message it is, and the unanswered send stays "unconfirmed" for a person
+ * to check.
+ */
 function echoRole(
   echo: Pick<InstagramEcho, "text" | "hasAttachments">,
   message: { normalized_type: string | null; text_content: string | null },
 ): "message" | "part" | null {
+  if (echo.hasAttachments) return null;
   const media = (message.normalized_type ?? "text") !== "text";
-  if (echo.hasAttachments) return media ? "message" : null;
   const text = echo.text ? comparable(echo.text) : "";
   if (!text) return null;
   const pieces = splitInstagramText(message.text_content ?? "").map(comparable);
@@ -408,8 +356,9 @@ type EchoDecision =
  *    Its answer arrives within seconds and brings the ID, which makes this
  *    case 1 or case 4. Nothing is guessed from the text meanwhile.
  * 3. A send to this person was given up on as "outcome unknown" and its
- *    content matches: ours, and the echo - the only proof that it went out -
- *    settles it.
+ *    text matches: ours, and the echo - the only proof that it went out -
+ *    settles it. Text only: a file's echo never settles a send (see
+ *    `echoRole`).
  * 4. Otherwise: somebody else sent it.
  */
 async function decideEcho(
@@ -1175,7 +1124,7 @@ export function createInstagramMetaModule(
     channel: "instagram",
     webhookObject: "instagram",
     adapter,
-    capabilitiesRevision: "instagram:v1",
+    capabilitiesRevision: "instagram:v2",
     connectSchema,
 
     async resolveIdentity(input) {
@@ -1187,30 +1136,18 @@ export function createInstagramMetaModule(
           "META_INPUT_INVALID",
         );
       }
-      await assertTokenBelongsToApp(graph, app, accessToken);
-      const token = await inspectMetaAccessToken(graph, app, accessToken);
+      const token = await assertTokenBelongsToApp(graph, app, accessToken);
       // Meta lists what a token may do. When it does, a missing permission
       // is named here rather than discovered as a silent inbox.
-      const missing = INSTAGRAM_REQUIRED_PERMISSIONS.filter(
-        (permission) => !token.scopes.includes(permission),
+      assertMetaTokenUsable(
+        token,
+        INSTAGRAM_REQUIRED_PERMISSIONS,
+        {
+          missing: "INSTAGRAM_PERMISSION_MISSING",
+          shortLived: "INSTAGRAM_TOKEN_SHORT_LIVED",
+        },
+        "Page access token",
       );
-      if (token.scopes.length > 0 && missing.length > 0) {
-        throw new MetaConnectError(
-          400,
-          `This access token is missing the ${missing.join(", ")} permission${missing.length > 1 ? "s" : ""}. Generate a new Page access token with the permissions listed in the setup guide.`,
-          "INSTAGRAM_PERMISSION_MISSING",
-        );
-      }
-      if (
-        token.expiresAt &&
-        token.expiresAt - Date.now() / 1000 < MIN_TOKEN_LIFETIME_SECONDS
-      ) {
-        throw new MetaConnectError(
-          400,
-          "This access token expires within a day. Generate a long-lived Page access token as the setup guide describes.",
-          "INSTAGRAM_TOKEN_SHORT_LIVED",
-        );
-      }
       const page = await getInstagramTokenPage(graph, accessToken);
       if (!page || page.id !== pageId) {
         // A user or system-user token answers `me` with a person. Instagram
@@ -1236,9 +1173,10 @@ export function createInstagramMetaModule(
       return {
         // What webhooks name the account by.
         externalAccountId: account.id,
-        // The app is installed per Page. Recorded so anything else that
-        // manages the same Page's subscription can see this account needs it.
-        subscriptionKey: page.id,
+        // The app is installed once per Page, for the Page's Messenger
+        // account and for this one alike; the shared key is what keeps the
+        // installation in place until neither needs it.
+        subscriptionKey: metaPageSubscriptionKey(page.id),
         displayName: account.name ?? account.username ?? page.name,
         accessToken,
         providerMetadata: {
@@ -1265,17 +1203,8 @@ export function createInstagramMetaModule(
     async unsubscribe(account, accessToken) {
       const pageId = pageIdOf(account.providerMetadata);
       if (!pageId) return;
-      // The same Page can be connected as a Messenger account, here or in
-      // another workspace, and that account lives on the same installation.
-      const messenger = await db
-        .selectFrom("channel_external_bindings")
-        .select("id")
-        .where("provider", "=", "meta_cloud")
-        .where("channel", "=", "messenger")
-        .where("external_account_id", "=", pageId)
-        .where("state", "in", ["pending", "active"])
-        .executeTakeFirst();
-      if (messenger) return;
+      // Called only when no other account - Instagram or Messenger, in any
+      // workspace - shares this Page's installation.
       await unsubscribeInstagramPage(graph, accessToken, pageId);
     },
 
