@@ -50,6 +50,30 @@ import { getTenantConnection, type TenantDatabase } from "./tenant.service.js";
 
 const logger = createLogger("ChannelOutbound");
 const LEASE_MS = 30_000;
+/** How often a send in flight extends its lease. */
+const LEASE_RENEW_MS = 10_000;
+/**
+ * The longest a send is kept alive by renewals. Every adapter bounds its own
+ * requests well inside this; the limit only stops a call that never returns
+ * from holding its intent for ever.
+ */
+const LEASE_RENEW_MAX_MS = 5 * 60_000;
+/**
+ * Sends the poller keeps in flight at once, never two for one account (an
+ * account's messages leave in order). One slow provider call - a large
+ * upload to a provider having a bad minute - therefore delays only the
+ * account it belongs to, not every workspace behind it in the queue.
+ */
+export const MAX_CONCURRENT_SENDS = 4;
+/**
+ * How long a send that keeps failing for a passing reason (rate limit,
+ * provider or storage unavailable) is retried, from when it was queued or
+ * last retried by a person. After that it is failed: a reply delivered a day
+ * late is no longer the reply that was written, and a queue that never gives
+ * up hides the problem from the sender.
+ */
+export const TRANSIENT_RETRY_MAX_AGE_MS = 24 * 60 * 60_000;
+export const TRANSIENT_RETRY_EXPIRED_CODE = "retry_window_expired";
 const LEASE_EXPIRED_ERROR_CODE = "dispatch_lease_expired_outcome_unknown";
 let lastLeaseRecoveryAt = 0;
 
@@ -183,8 +207,70 @@ export async function insertNeutralOutboundSend(
   return { messageId };
 }
 
+/** Claim and send one intent, waiting for its result. For tests and tools. */
 export async function dispatchNextChannelOutbound(): Promise<number> {
-  return (await runChannelOutboundPass()).worked ? 1 : 0;
+  return (await runChannelOutboundPass(false)).worked ? 1 : 0;
+}
+
+/** Sends started by the poller and not settled yet, by account. */
+const inFlight = new Map<string, Promise<void>>();
+
+/** Resolves once every send the poller started has settled. */
+export async function settleChannelOutboundInFlight(): Promise<void> {
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight.values()]);
+}
+
+/**
+ * One poller pass: start the next due send in the background, up to
+ * {@link MAX_CONCURRENT_SENDS} at once.
+ */
+export async function runChannelOutboundPollerPass(): Promise<TickResult> {
+  if (inFlight.size >= MAX_CONCURRENT_SENDS) {
+    await Promise.race([...inFlight.values()]);
+    return { worked: true };
+  }
+  return runChannelOutboundPass(true);
+}
+
+/**
+ * Keep a claimed intent's lease alive while `work` runs.
+ *
+ * A send can outlast the lease (an upload, a slow provider). Without this,
+ * lease recovery - here or on another replica - marks the intent uncertain
+ * while the request is still in flight, and the real result, arriving later,
+ * is discarded by the lease fence: a delivered message stays "unconfirmed"
+ * and its provider ID is lost.
+ */
+export async function withLeaseRenewal<T>(
+  tenantDb: Awaited<ReturnType<typeof getTenantConnection>>,
+  claim: Pick<ClaimedIntent, "id" | "leaseToken">,
+  work: () => Promise<T>,
+  /** Shortened in tests. */
+  renewEveryMs: number = LEASE_RENEW_MS,
+): Promise<T> {
+  const startedAt = Date.now();
+  let renewing = false;
+  const timer = setInterval(() => {
+    if (renewing || Date.now() - startedAt > LEASE_RENEW_MAX_MS) return;
+    renewing = true;
+    void tenantDb
+      .updateTable("outbound_message_intents")
+      .set({ lease_expires_at: new Date(Date.now() + LEASE_MS) })
+      .where("id", "=", claim.id)
+      .where("status", "=", "dispatching")
+      .where("lease_token", "=", claim.leaseToken)
+      .execute()
+      // A missed renewal is not an error: the next one, or the fence, decides.
+      .catch(() => undefined)
+      .finally(() => {
+        renewing = false;
+      });
+  }, renewEveryMs);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+  }
 }
 
 /**
@@ -199,7 +285,9 @@ export const outboundDue = (schema: string, company: ChannelPollingCompany) =>
       WHERE account.id = channel_account_id
         AND account.provider = ANY(${providerArray(company.authority.enabledProviders)}))`;
 
-async function runChannelOutboundPass(): Promise<TickResult> {
+async function runChannelOutboundPass(
+  background: boolean,
+): Promise<TickResult> {
   // Workspaces with nothing pending are skipped after one probe for all of
   // them. A workspace whose probe fails is reported due, so it runs the same
   // path as before and fails - and is logged - in the same place.
@@ -247,6 +335,13 @@ async function runChannelOutboundPass(): Promise<TickResult> {
           ])
           .where("intent.status", "=", "pending")
           .where("intent.next_attempt_at", "<=", new Date())
+          // An account with a send in flight waits its turn, so its
+          // messages leave in the order they were written.
+          .$if(inFlight.size > 0, (qb) =>
+            qb.where("intent.channel_account_id", "not in", [
+              ...inFlight.keys(),
+            ]),
+          )
           .where("account.archived_at", "is", null)
           // A linked-device account mirrors a WhatsApp connection, and the
           // connection is the authority for whether that phone is online. The
@@ -318,83 +413,24 @@ async function runChannelOutboundPass(): Promise<TickResult> {
         };
       });
       if (!claim) continue;
-
-      let result: ProviderSendResult;
-      if (!(await isClaimStillAuthorized(claim))) {
-        result = {
-          outcome: "permanent_failure",
-          errorCode: "authorization_or_resource_state_revoked",
-        };
-        await completeClaim(company.id, claim, result);
+      if (!background) {
+        await dispatchClaim(tenantDb, company.id, claim);
         return { worked: true };
       }
-      try {
-        // Capability resolution is part of the fail-closed dispatch path, not a
-        // UI-only hint. Invalid provider capability state cannot send.
-        const capabilities = await resolveAdapterCapabilities(
-          channelAdapterRegistry,
-          claim.channel,
-          claim.provider,
-          {
-            companyId: company.id,
-            channelAccountId: claim.channelAccountId,
-            conversationId: claim.conversationId,
-            messageId: claim.messageId,
-            now: new Date().toISOString(),
-          },
-        );
-        if (
-          !capabilities.outboundInitiation &&
-          claim.operation === "initiate"
-        ) {
-          result = {
-            outcome: "permanent_failure",
-            errorCode: "outbound_initiation_unsupported",
-          };
-        } else if (claim.operation.startsWith("action:")) {
-          const action = await channelAdapterRegistry
-            .get(claim.channel, claim.provider)
-            .perform({
-              companyId: claim.companyId,
-              channelAccountId: claim.channelAccountId,
-              conversationId: claim.conversationId,
-              operation: claim.operation.slice("action:".length),
-              idempotencyKey: claim.idempotencyKey,
-              payload: claim.normalizedPayload,
-            });
-          if (action.outcome === "accepted" || action.outcome === "confirmed") {
-            result = {
-              outcome: action.outcome,
-              providerRequestId: action.providerRequestId,
-            };
-          } else {
-            const actionFailure = action as Exclude<
-              ProviderActionResult,
-              { outcome: "accepted" | "confirmed" }
-            >;
-            result = {
-              outcome:
-                actionFailure.outcome === "transient_failure"
-                  ? "transient_failure"
-                  : actionFailure.outcome === "uncertain"
-                    ? "uncertain"
-                    : "permanent_failure",
-              errorCode: actionFailure.errorCode,
-              retryAfterMs: actionFailure.retryAfterMs,
-            };
-          }
-        } else {
-          result = await channelAdapterRegistry
-            .get(claim.channel, claim.provider)
-            .send(claim);
-        }
-      } catch {
-        result = {
-          outcome: "uncertain",
-          errorCode: "adapter_outcome_unknown",
-        };
-      }
-      await completeClaim(company.id, claim, result);
+      const accountId = claim.channelAccountId;
+      const work = dispatchClaim(tenantDb, company.id, claim)
+        .catch((error) =>
+          logger.warn(
+            { err: formatError(error), companyId: company.id },
+            "Outbound dispatch failed after its claim",
+          ),
+        )
+        .finally(() => {
+          inFlight.delete(accountId);
+          // The account's next message, if any, can go now.
+          wakeChannelOutbound();
+        });
+      inFlight.set(accountId, work);
       return { worked: true };
     } catch (error) {
       logger.warn(
@@ -404,6 +440,90 @@ async function runChannelOutboundPass(): Promise<TickResult> {
     }
   }
   return { worked: false, nextDueMs: nextDueInMs };
+}
+
+/** Send one claimed intent and record what came of it. */
+async function dispatchClaim(
+  tenantDb: Awaited<ReturnType<typeof getTenantConnection>>,
+  companyId: string,
+  claim: ClaimedIntent,
+): Promise<void> {
+  let result: ProviderSendResult;
+  if (!(await isClaimStillAuthorized(claim))) {
+    result = {
+      outcome: "permanent_failure",
+      errorCode: "authorization_or_resource_state_revoked",
+    };
+    await completeClaim(companyId, claim, result);
+    return;
+  }
+  result = await withLeaseRenewal(tenantDb, claim, async () => {
+    try {
+      // Capability resolution is part of the fail-closed dispatch path, not a
+      // UI-only hint. Invalid provider capability state cannot send.
+      const capabilities = await resolveAdapterCapabilities(
+        channelAdapterRegistry,
+        claim.channel,
+        claim.provider,
+        {
+          companyId: companyId,
+          channelAccountId: claim.channelAccountId,
+          conversationId: claim.conversationId,
+          messageId: claim.messageId,
+          now: new Date().toISOString(),
+        },
+      );
+      if (!capabilities.outboundInitiation && claim.operation === "initiate") {
+        result = {
+          outcome: "permanent_failure",
+          errorCode: "outbound_initiation_unsupported",
+        };
+      } else if (claim.operation.startsWith("action:")) {
+        const action = await channelAdapterRegistry
+          .get(claim.channel, claim.provider)
+          .perform({
+            companyId: claim.companyId,
+            channelAccountId: claim.channelAccountId,
+            conversationId: claim.conversationId,
+            operation: claim.operation.slice("action:".length),
+            idempotencyKey: claim.idempotencyKey,
+            payload: claim.normalizedPayload,
+          });
+        if (action.outcome === "accepted" || action.outcome === "confirmed") {
+          result = {
+            outcome: action.outcome,
+            providerRequestId: action.providerRequestId,
+          };
+        } else {
+          const actionFailure = action as Exclude<
+            ProviderActionResult,
+            { outcome: "accepted" | "confirmed" }
+          >;
+          result = {
+            outcome:
+              actionFailure.outcome === "transient_failure"
+                ? "transient_failure"
+                : actionFailure.outcome === "uncertain"
+                  ? "uncertain"
+                  : "permanent_failure",
+            errorCode: actionFailure.errorCode,
+            retryAfterMs: actionFailure.retryAfterMs,
+          };
+        }
+      } else {
+        result = await channelAdapterRegistry
+          .get(claim.channel, claim.provider)
+          .send(claim);
+      }
+    } catch {
+      result = {
+        outcome: "uncertain",
+        errorCode: "adapter_outcome_unknown",
+      };
+    }
+    return result;
+  });
+  await completeClaim(companyId, claim, result);
 }
 
 /**
@@ -526,9 +646,10 @@ async function completeClaimTransaction(
   result: ProviderSendResult,
 ): Promise<void> {
   await tenantDb.transaction().execute(async (trx) => {
+    let expired = false;
     const fenced = await trx
       .selectFrom("outbound_message_intents")
-      .select(["id", "attempts", "message_id"])
+      .select(["id", "attempts", "message_id", "created_at"])
       .where("id", "=", claim.id)
       .where("status", "=", "dispatching")
       .where("lease_token", "=", claim.leaseToken)
@@ -611,10 +732,29 @@ async function completeClaimTransaction(
       }
       return;
     }
-    const failure = result as Exclude<
+    let failure = result as Exclude<
       ProviderSendResult,
       { outcome: "accepted" | "confirmed" }
     >;
+    if (
+      failure.outcome === "transient_failure" &&
+      Date.now() - new Date(fenced.created_at).getTime() >
+        TRANSIENT_RETRY_MAX_AGE_MS
+    ) {
+      logger.warn(
+        {
+          companyId,
+          intentId: claim.id,
+          provider: claim.provider,
+          errorCode: failure.errorCode,
+        },
+        "Outbound intent gave up after its retry window",
+      );
+      // The provider's own reason is what the sender is shown; the intent
+      // records that it was the age, not the reason, that ended it.
+      failure = { outcome: "permanent_failure", errorCode: failure.errorCode };
+      expired = true;
+    }
     const transient = failure.outcome === "transient_failure";
     await trx
       .updateTable("outbound_message_intents")
@@ -635,7 +775,9 @@ async function completeClaimTransaction(
                   )),
             )
           : new Date(),
-        last_error_code: failure.errorCode,
+        last_error_code: expired
+          ? `${TRANSIENT_RETRY_EXPIRED_CODE}:${failure.errorCode}`.slice(0, 200)
+          : failure.errorCode,
       })
       .where("id", "=", claim.id)
       .execute();
@@ -825,7 +967,7 @@ const poller = registerChannelPoller(
         lastLeaseRecoveryAt = Date.now();
         await recoverExpiredLeases();
       }
-      const result = await runChannelOutboundPass();
+      const result = await runChannelOutboundPollerPass();
       // Never sleep past the next lease recovery, whatever the idle ceiling:
       // expired leases are recovered every 30 s, as before.
       return {
@@ -867,4 +1009,7 @@ export async function shutdownChannelOutbound(): Promise<void> {
   // caller tears down the pools it uses.
   await startup;
   await poller.stop();
+  // Sends already handed to a provider finish and record their result
+  // before the caller closes the pools they write to.
+  await settleChannelOutboundInFlight();
 }

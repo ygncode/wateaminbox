@@ -32,6 +32,30 @@ export const eventRetryDue = (schema: string, company: ChannelPollingCompany) =>
     WHERE status = 'pending'
       AND external_event_scope = ANY(${providerArray(company.authority.enabledProviders)})`;
 
+/**
+ * The workspace the previous pass served. A pass applies one event and
+ * returns, so without this every pass would start again from the lowest
+ * company id: a workspace with a long list of due events (each failing and
+ * being rescheduled) would be served to the end before any workspace
+ * ordered after it got a single turn.
+ */
+let lastServedCompanyId: string | null = null;
+
+/** The due workspaces, starting after the one served last (round robin). */
+function afterCursor<T extends { id: string }>(companies: readonly T[]): T[] {
+  const cursor = lastServedCompanyId;
+  if (cursor === null) return [...companies];
+  const next = companies.findIndex(({ id }) => id > cursor);
+  return next <= 0
+    ? [...companies]
+    : [...companies.slice(next), ...companies.slice(0, next)];
+}
+
+/** For tests: forget which workspace was served last. */
+export function resetChannelEventRetryCursor(): void {
+  lastServedCompanyId = null;
+}
+
 async function runChannelEventRetryPass(): Promise<TickResult> {
   // One probe for every workspace; only those with an event due are visited.
   const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
@@ -39,7 +63,7 @@ async function runChannelEventRetryPass(): Promise<TickResult> {
     eventRetryDue,
     new Date(),
   );
-  for (const company of companies) {
+  for (const company of afterCursor(companies)) {
     // Read fresh: the candidate list is not an authorization gate.
     const authority = await getChannelSpineWorkspaceAuthority(company.id);
     if (authority.writeAuthority !== "neutral") continue;
@@ -60,6 +84,9 @@ async function runChannelEventRetryPass(): Promise<TickResult> {
       .orderBy("received_at")
       .executeTakeFirst();
     if (!row) continue;
+    // Whatever happens to this event, the next pass starts with the next
+    // workspace.
+    lastServedCompanyId = company.id;
     let event: NormalizedChannelEvent;
     try {
       event = row.normalized_event as unknown as NormalizedChannelEvent;
