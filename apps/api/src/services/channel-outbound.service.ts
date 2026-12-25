@@ -66,13 +66,21 @@ const LEASE_RENEW_MAX_MS = 5 * 60_000;
  */
 export const MAX_CONCURRENT_SENDS = 4;
 /**
- * How long a send that keeps failing for a passing reason (rate limit,
- * provider or storage unavailable) is retried, from when it was queued or
- * last retried by a person. After that it is failed: a reply delivered a day
- * late is no longer the reply that was written, and a queue that never gives
- * up hides the problem from the sender.
+ * When a send that keeps failing for a passing reason (rate limit, provider
+ * or storage unavailable) is given up on: once it is older than this *and*
+ * has been tried at least {@link TRANSIENT_RETRY_MIN_ATTEMPTS} times.
+ *
+ * Both, because age alone is not retrying. An intent is not claimed at all
+ * while its account is offline, so a message queued for a phone or a
+ * gateway that was down for a day is a day old on its first attempt - and
+ * the errors that follow a reconnect are exactly the passing kind. Such a
+ * message still gets its attempts (about two and a half minutes of them at
+ * the usual backoff) before it is failed. A reply delivered a day late is no
+ * longer the reply that was written, and a queue that never gives up hides
+ * the problem from the sender.
  */
 export const TRANSIENT_RETRY_MAX_AGE_MS = 24 * 60 * 60_000;
+export const TRANSIENT_RETRY_MIN_ATTEMPTS = 5;
 export const TRANSIENT_RETRY_EXPIRED_CODE = "retry_window_expired";
 const LEASE_EXPIRED_ERROR_CODE = "dispatch_lease_expired_outcome_unknown";
 let lastLeaseRecoveryAt = 0;
@@ -739,7 +747,9 @@ async function completeClaimTransaction(
     if (
       failure.outcome === "transient_failure" &&
       Date.now() - new Date(fenced.created_at).getTime() >
-        TRANSIENT_RETRY_MAX_AGE_MS
+        TRANSIENT_RETRY_MAX_AGE_MS &&
+      // Counts the attempt that just failed.
+      fenced.attempts >= TRANSIENT_RETRY_MIN_ATTEMPTS
     ) {
       logger.warn(
         {

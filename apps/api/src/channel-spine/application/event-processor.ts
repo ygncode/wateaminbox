@@ -42,17 +42,20 @@ export const MESSAGE_DEPENDENCY_MISSING = "message_dependency_missing";
 /** The code of such an event once it has stopped being retried. */
 export const MESSAGE_DEPENDENCY_EXPIRED = "message_dependency_expired";
 /**
- * How long an event may wait for the message it is about.
+ * How long an event may wait for the message it is about, from when it was
+ * first received.
  *
  * A status or a reaction can overtake its message by seconds, which is what
  * the retry is for. One that names a message this workspace will never hold
  * (sent by another tool on the same number, or before the account was
  * connected) would otherwise be retried every fifteen minutes for ever, and
- * such events arrive in volume. After this long, or this many attempts,
- * whichever comes first, the event is quarantined.
+ * such events arrive in volume. After this long the event is quarantined.
+ *
+ * Age alone decides, never the number of attempts: a provider that delivers
+ * the same event again while it waits (a gateway resends within seconds)
+ * adds attempts, and must not shorten the wait.
  */
 export const MESSAGE_DEPENDENCY_MAX_AGE_MINUTES = 60;
-export const MESSAGE_DEPENDENCY_MAX_ATTEMPTS = 12;
 
 /** An event about a message that is not stored (yet, or ever). */
 export class ChannelEventDependencyMissingError extends Error {
@@ -1686,13 +1689,11 @@ async function recordApplicationFailure(
     // attempt. Integrity violations (class 23) are left to retry: a race
     // between two events can raise one that the next attempt does not.
     (state?.startsWith("22") ?? false);
-  // A missing message gets a bounded wait, measured on the row itself.
+  // A missing message gets a bounded wait, measured from when the row was
+  // first received.
   const expired =
     error instanceof ChannelEventDependencyMissingError
-      ? sql<boolean>`(
-          received_at < statement_timestamp() - make_interval(mins => ${MESSAGE_DEPENDENCY_MAX_AGE_MINUTES})
-          OR attempts + 1 >= ${MESSAGE_DEPENDENCY_MAX_ATTEMPTS}
-        )`
+      ? sql<boolean>`received_at < statement_timestamp() - make_interval(mins => ${MESSAGE_DEPENDENCY_MAX_AGE_MINUTES})`
       : sql<boolean>`false`;
   await db
     .updateTable("channel_event_inbox")
@@ -1709,6 +1710,9 @@ async function recordApplicationFailure(
     .where("channel_account_id", "=", event.channelAccountId)
     .where("external_event_scope", "=", event.provider)
     .where("external_event_id", "=", event.eventId)
+    // A row that was given up on keeps the reason it was given up for: a
+    // provider delivering the event yet again changes nothing about it.
+    .where("status", "=", "pending")
     .execute();
 }
 
