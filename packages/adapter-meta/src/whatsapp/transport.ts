@@ -10,7 +10,7 @@ import {
   MetaLocalFailureError,
   toMetaActionFailure,
 } from "../core/errors.js";
-import type { MetaGraphClient } from "../core/graph.js";
+import { type MetaGraphClient, MetaGraphError } from "../core/graph.js";
 import { isRecord } from "../core/webhook.js";
 import { metaMessagingWindow } from "../core/window.js";
 import {
@@ -72,6 +72,15 @@ export interface WhatsAppTransportPorts {
   recordRecipient?(
     target: WhatsAppOutboundTarget,
     recipient: { sentTo: string; waId?: string; userId?: string },
+  ): Promise<void>;
+  /**
+   * Meta said the access token is dead. The host is given the token the
+   * refused request carried, so it can check that it is still the account's
+   * current one before it marks the account as needing a new token.
+   */
+  onTokenInvalid?(
+    target: WhatsAppOutboundTarget,
+    accessToken: string,
   ): Promise<void>;
 }
 
@@ -152,8 +161,10 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
     // Everything before the send request leaves is safe to retry; only a
     // failure of the send itself can leave the outcome unknown.
     let sendAttempted = false;
+    let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(intent);
+      accessToken = context.accessToken;
       const address = recipientAddress(context.recipient);
       const payload = intent.normalizedPayload;
       const messageType = stringValue(payload.messageType) ?? "text";
@@ -259,11 +270,24 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
         externalIdentityScope: WHATSAPP_CLOUD_MESSAGE_SCOPE,
       };
     } catch (error) {
+      await this.#reportInvalidToken(error, intent, accessToken);
       return classifyMetaSendFailure(error, {
         prefix: "whatsapp",
         knownCodes: WHATSAPP_ERROR_CODES,
         sendAttempted,
       });
+    }
+  }
+
+  async #reportInvalidToken(
+    error: unknown,
+    target: WhatsAppOutboundTarget,
+    accessToken: string | undefined,
+  ): Promise<void> {
+    if (accessToken && error instanceof MetaGraphError && error.tokenInvalid) {
+      await this.#ports
+        .onTokenInvalid?.(target, accessToken)
+        .catch(() => undefined);
     }
   }
 
@@ -275,8 +299,10 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
         errorCode: "whatsapp_action_unsupported",
       };
     }
+    let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(action);
+      accessToken = context.accessToken;
       const messageId = stringValue(action.payload.externalMessageId);
       if (!messageId) {
         return {
@@ -314,6 +340,7 @@ export class WhatsAppCloudTransport implements MetaOutboundTransport {
       );
       return { outcome: "confirmed" };
     } catch (error) {
+      await this.#reportInvalidToken(error, action, accessToken);
       return toMetaActionFailure(
         classifyMetaSendFailure(error, {
           prefix: "whatsapp",

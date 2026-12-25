@@ -173,8 +173,8 @@ export async function markWhatsAppMessageRead(
 
 /**
  * How long one media upload may take. The dispatcher sends one message at a
- * time per workspace and holds a lease on it meanwhile, so an upload must
- * not be allowed minutes: a file Meta cannot take in this long is retried
+ * time per account and holds a lease on it meanwhile, so an upload must not
+ * be allowed minutes: a file Meta cannot take in this long is retried
  * (nothing was sent yet), not waited on.
  */
 export const WHATSAPP_UPLOAD_TIMEOUT_MS = 45_000;

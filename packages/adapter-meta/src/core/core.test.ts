@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { META_DELIVERED_PARTS_KEY, metaDeliveredPartCount } from "./adapter";
 import { classifyMetaSendFailure, MetaLocalFailureError } from "./errors";
 import {
   type MetaFetch,
@@ -9,6 +10,7 @@ import {
 } from "./graph";
 import { downloadMetaMedia, isMetaMediaUrl } from "./media";
 import {
+  isWellFormedMetaSignature,
   signMetaPayload,
   verifyMetaChallenge,
   verifyMetaSignature,
@@ -104,6 +106,23 @@ describe("webhook signature", () => {
   });
 });
 
+describe("signature shape", () => {
+  test("a header that cannot be a Meta signature is known before the body is read", () => {
+    expect(isWellFormedMetaSignature(signMetaPayload("{}", SECRET))).toBe(true);
+    expect(isWellFormedMetaSignature(` sha256=${"A".repeat(64)} `)).toBe(true);
+    for (const header of [
+      undefined,
+      null,
+      "",
+      "sha256=abc",
+      `sha1=${"a".repeat(40)}`,
+      `sha256=${"g".repeat(64)}`,
+    ]) {
+      expect(isWellFormedMetaSignature(header)).toBe(false);
+    }
+  });
+});
+
 describe("webhook envelope", () => {
   test("reads entries and skips the unreadable ones", () => {
     const envelope = parseMetaWebhook(
@@ -141,7 +160,7 @@ describe("webhook envelope", () => {
 });
 
 describe("text a database can store", () => {
-  // Review finding 1. PostgreSQL rejects a NUL (22P05) and an unpaired
+  // PostgreSQL rejects a NUL (22P05) and an unpaired
   // surrogate (22P02) in text and jsonb, the same way on every redelivery.
   test("strips NUL and replaces unpaired surrogates", () => {
     expect(sanitizeMetaText("a\u0000b")).toBe("ab");
@@ -232,6 +251,20 @@ describe("bounded deliveries", () => {
       { item: "entry", reason: "not_an_object" },
       { item: "entry", reason: "id_missing" },
     ]);
+  });
+});
+
+describe("parts of a send that were already delivered", () => {
+  test("are counted from the intent's payload", () => {
+    expect(metaDeliveredPartCount({})).toBe(0);
+    expect(metaDeliveredPartCount({ [META_DELIVERED_PARTS_KEY]: "m_1" })).toBe(
+      0,
+    );
+    expect(
+      metaDeliveredPartCount({
+        [META_DELIVERED_PARTS_KEY]: ["m_1", "", 7, "m_2"],
+      }),
+    ).toBe(2);
   });
 });
 
@@ -483,7 +516,7 @@ describe("send failure classification", () => {
   });
 
   test("a code the channel names is final, even one Meta calls a rate limit", () => {
-    // Review finding 12: 131048 is a restriction on a flagged number, lifted
+    // 131048 is a restriction on a flagged number, lifted
     // in days. Retried every minute it never stopped, and an outdated
     // template went out when the restriction lifted.
     const restricted = new MetaGraphError("http", {

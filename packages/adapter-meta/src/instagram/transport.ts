@@ -4,7 +4,10 @@ import type {
   ProviderActionResult,
   ProviderSendResult,
 } from "@wateaminbox/shared";
-import type { MetaOutboundTransport } from "../core/adapter.js";
+import {
+  type MetaOutboundTransport,
+  metaDeliveredPartCount,
+} from "../core/adapter.js";
 import {
   classifyMetaSendFailure,
   MetaLocalFailureError,
@@ -81,7 +84,9 @@ export interface InstagramTransportPorts {
    * Note an Instagram message that is part of this send but not the one the
    * stored message is named after: a caption sent ahead of its file, or the
    * earlier pieces of a long text. Without it the echo of that part would be
-   * taken for a message somebody typed in the Instagram app.
+   * taken for a message somebody typed in the Instagram app. The host also
+   * keeps it with the intent, in order, which is what lets a later Retry
+   * skip the parts the customer already has (`META_DELIVERED_PARTS_KEY`).
    */
   recordPartMessageId?(
     intent: OutboundMessageIntent,
@@ -202,7 +207,9 @@ export class InstagramTransport implements MetaOutboundTransport {
     // Everything before a request that delivers something is safe to retry;
     // after one, a blind retry could deliver it twice.
     let sendAttempted = false;
-    let partsDelivered = 0;
+    // Parts an earlier attempt delivered. They are not sent again.
+    const alreadyDelivered = metaDeliveredPartCount(intent.normalizedPayload);
+    let partsDelivered = alreadyDelivered;
     let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(intent);
@@ -245,7 +252,7 @@ export class InstagramTransport implements MetaOutboundTransport {
         if (pieces.length === 0) {
           throw new MetaLocalFailureError("instagram_message_empty");
         }
-        for (const piece of pieces.slice(0, -1)) {
+        for (const piece of pieces.slice(0, -1).slice(alreadyDelivered)) {
           await delivered(await sendText(piece));
         }
         messageId = await sendText(pieces[pieces.length - 1]!);
@@ -273,7 +280,7 @@ export class InstagramTransport implements MetaOutboundTransport {
         }
         // Instagram attachments carry no caption. It goes first, as a
         // message of its own, so it reads above the file it describes.
-        for (const piece of pieces) {
+        for (const piece of pieces.slice(alreadyDelivered)) {
           await delivered(await sendText(piece));
         }
         sendAttempted = true;
@@ -301,9 +308,11 @@ export class InstagramTransport implements MetaOutboundTransport {
       // idempotency key to retry with; the echo Instagram delivers for a
       // message that did go out is what settles it, and the host holds that
       // echo until this send has an outcome.
-      if (partsDelivered > 0 && failure.outcome === "transient_failure") {
-        // Retrying would deliver the first part a second time. The message
-        // is failed instead, and the sender decides whether to send again.
+      if (partsDelivered > 0 && failure.outcome !== "uncertain") {
+        // Whatever stopped the rest, the customer has the first part, and
+        // the sender is told exactly that. The message is failed rather
+        // than retried by the queue; a person's Retry sends only what is
+        // still missing.
         return {
           outcome: "permanent_failure",
           errorCode: "instagram_partially_sent",

@@ -9,7 +9,10 @@ import {
   type MetaNormalizationContext,
 } from "../core/adapter.js";
 import type { MetaRoutedDelivery, MetaWebhookEntry } from "../core/webhook.js";
-import { INSTAGRAM_MEDIA_LIMIT_BYTES } from "./api.js";
+import {
+  INSTAGRAM_IMAGE_LIMIT_BYTES,
+  INSTAGRAM_MEDIA_LIMIT_BYTES,
+} from "./api.js";
 import {
   type InstagramNormalization,
   instagramReferenceEvents,
@@ -153,7 +156,11 @@ export function instagramCapabilities(
     caption: { enabled: true, maxLength: INSTAGRAM_TEXT_LIMIT },
     attachment: {
       maxCount: 1,
-      maxBytes: INSTAGRAM_MEDIA_LIMIT_BYTES,
+      // Instagram takes a smaller image than it takes video or audio.
+      maxBytes:
+        type === "image"
+          ? INSTAGRAM_IMAGE_LIMIT_BYTES
+          : INSTAGRAM_MEDIA_LIMIT_BYTES,
       acceptedContentTypes: INSTAGRAM_ACCEPTED_CONTENT_TYPES.filter(
         (contentType) => contentType.startsWith(`${type}/`),
       ),
@@ -276,6 +283,6 @@ export function instagramCapabilities(
           : WINDOW_CLOSED_MESSAGE,
       },
     },
-    version: "instagram:v1",
+    version: "instagram:v2",
   };
 }

@@ -500,7 +500,7 @@ describe("WhatsApp Cloud inbound normalization", () => {
 });
 
 describe("WhatsApp business-scoped user IDs", () => {
-  // Review finding 2. Field names as in Meta's "Business-scoped user IDs"
+  // Field names as in Meta's "Business-scoped user IDs"
   // document: `from_user_id` on a message, `user_id` on a contact,
   // `recipient_user_id` on a status.
   const PARENT = "US.ENT.11815799212886844830";
@@ -780,7 +780,7 @@ describe("WhatsApp business-scoped user IDs", () => {
   });
 
   test("a number change is a system notice, and the new identifiers follow the person", () => {
-    // Review finding 20: stored as `inbound` it raised unread, opened a
+    // stored as `inbound` it raised unread, opened a
     // case and opened the 24-hour window.
     const identities = new Map([
       [CUSTOMER, { externalId: CUSTOMER, phone: CUSTOMER }],
@@ -900,7 +900,7 @@ describe("WhatsApp business-scoped user IDs", () => {
   });
 
   test("text PostgreSQL cannot store never reaches an event", () => {
-    // Review finding 1: a cut through an emoji left a lone surrogate, and a
+    // a cut through an emoji left a lone surrogate, and a
     // NUL passed through; both made the delivery unstorable for ever.
     const long = `a${"😀".repeat(5000)}`;
     const events = run({
@@ -1253,7 +1253,7 @@ describe("WhatsApp Cloud outbound", () => {
   });
 
   test("a file WhatsApp documents no way to send is refused before any upload", async () => {
-    // Review finding 17: these were uploaded with their own type "as a
+    // these were uploaded with their own type "as a
     // document", which Meta's media endpoint rejects.
     for (const [messageType, contentType] of [
       ["audio", "audio/webm;codecs=opus"],
@@ -1326,7 +1326,7 @@ describe("WhatsApp Cloud outbound", () => {
   });
 
   test("addresses a customer known only by a BSUID with `recipient`", async () => {
-    // Review finding 2. Meta: `to` for a phone number, `recipient` for a
+    // Meta: `to` for a phone number, `recipient` for a
     // business-scoped user ID.
     const recorded: unknown[] = [];
     const { transport, calls } = harness({
@@ -1376,7 +1376,7 @@ describe("WhatsApp Cloud outbound", () => {
   });
 
   test("reports the WhatsApp ID a send was really delivered to", async () => {
-    // Review finding 16: Mexico, Brazil and Argentina answer with a `wa_id`
+    // Mexico, Brazil and Argentina answer with a `wa_id`
     // that differs from the number dialled.
     const recorded: unknown[] = [];
     const { transport } = harness({
@@ -1849,7 +1849,7 @@ describe("WhatsApp templates", () => {
   });
 
   test("positional values are sent by number, whatever order the text uses them in", () => {
-    // Review finding 7: "Bestellung {{2}} für {{1}}" sent ["#1042", "Ada"],
+    // "Bestellung {{2}} für {{1}}" sent ["#1042", "Ada"],
     // and the customer read "Bestellung Ada für #1042".
     const template = parseWhatsAppTemplate({
       name: "bestellung",
@@ -1893,7 +1893,6 @@ describe("WhatsApp templates", () => {
   });
 
   test("asks Meta for one template by name, keeping only the exact match", async () => {
-    // Review finding 22.
     const urls: string[] = [];
     const graph = new MetaGraphClient({
       version: "v24.0",

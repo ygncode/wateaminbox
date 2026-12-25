@@ -210,7 +210,15 @@ function normalizeItem(
   result: MessengerNormalization,
   options: { followUpOnly?: boolean; appId?: string },
 ): NormalizedChannelEvent[] {
-  if (!isRecord(item)) return [];
+  // The follow-up pass reads the same delivery a second time; only the
+  // first reading reports, so nothing is counted twice.
+  const skip = (reason: string): NormalizedChannelEvent[] => {
+    if (!options.followUpOnly) {
+      context.onSkip?.({ item: "messaging", reason });
+    }
+    return [];
+  };
+  if (!isRecord(item)) return skip("not_an_object");
   const senderId = isRecord(item.sender) ? metaId(item.sender.id) : undefined;
   const recipientId = isRecord(item.recipient)
     ? metaId(item.recipient.id)
@@ -226,7 +234,10 @@ function normalizeItem(
       psid === pageId ||
       (echo ? senderId : recipientId) !== pageId
     )
-      return [];
+      return skip("participant_missing");
+    if (!optionalString(item.message.mid, 512)) {
+      return skip("message_id_missing");
+    }
     return normalizeMessage(
       item.message,
       psid,
@@ -243,7 +254,7 @@ function normalizeItem(
     senderId === pageId ||
     recipientId !== pageId
   )
-    return [];
+    return skip("sender_missing");
   const psid = senderId;
 
   if (isRecord(item.postback)) {
@@ -286,7 +297,8 @@ function normalizeItem(
     return [];
   }
   // Opt-ins, account linking, handover and policy notices are not messages.
-  return [];
+  // Counted, so a kind of event this version does not read shows in the log.
+  return skip("kind_not_read");
 }
 
 function references(
@@ -703,13 +715,19 @@ function normalizeReaction(
 ): NormalizedChannelEvent[] {
   const target = optionalString(reaction.mid, 512);
   const action = optionalString(reaction.action, 32);
-  if (!target || (action !== "react" && action !== "unreact")) return [];
+  const incomplete = (): NormalizedChannelEvent[] => {
+    context.onSkip?.({ item: "messaging", reason: "reaction_incomplete" });
+    return [];
+  };
+  if (!target || (action !== "react" && action !== "unreact")) {
+    return incomplete();
+  }
   const stamp = timestampKey(item.timestamp);
-  if (!stamp) return [];
+  if (!stamp) return incomplete();
   const emoji =
     optionalString(reaction.emoji, 64) ?? optionalString(reaction.reaction, 64);
   const removing = action === "unreact";
-  if (!removing && !emoji) return [];
+  if (!removing && !emoji) return incomplete();
   const key = `${target}:reaction:${psid}:${stamp}`;
   return [
     ...references(key, psid, occurredAt, context),

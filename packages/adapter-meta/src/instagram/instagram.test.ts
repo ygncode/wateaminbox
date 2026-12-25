@@ -626,6 +626,39 @@ describe("Instagram inbound normalization", () => {
     ]);
   });
 
+  test("reports every item it does not turn into an event", () => {
+    const skipped: string[] = [];
+    normalizeInstagramDelivery(
+      {
+        externalAccountId: ACCOUNT,
+        payload: {
+          messaging: [
+            "junk",
+            { sender: { id: IGSID } },
+            fromCustomer({ message: { text: "no id" } }),
+            fromCustomer({ reaction: { mid: "m_1", action: "explode" } }),
+            fromCustomer({ read: {} }),
+            fromCustomer({ optin: { ref: "x" } }),
+            fromCustomer({ message: { mid: "m_ok", text: "kept" } }),
+          ],
+          standby: [],
+        },
+      },
+      {
+        ...context,
+        onSkip: (item) => skipped.push(`${item.item}:${item.reason}`),
+      },
+    );
+    expect(skipped).toEqual([
+      "messaging:not_an_object",
+      "messaging:kind_not_read",
+      "messaging:message_id_missing",
+      "messaging:reaction_incomplete",
+      "messaging:read_incomplete",
+      "messaging:kind_not_read",
+    ]);
+  });
+
   test("oversized input is bounded", () => {
     const { events } = normalize(
       fromCustomer({
@@ -1384,6 +1417,88 @@ describe("Instagram outbound", () => {
       errorCode: "instagram_partially_sent",
     });
     expect(calls).toHaveLength(2);
+  });
+
+  test("any failure after a delivered part says so, and a retry sends only what is missing", async () => {
+    // A file Instagram refuses outright, after its caption went out: the
+    // sender is told the caption arrived, not only that the file was bad.
+    const refused = harness({
+      respond: (_call, index) =>
+        index === 0
+          ? Response.json({ recipient_id: IGSID, message_id: "m_caption" })
+          : Response.json(
+              { error: { code: 100, error_subcode: 2018047 } },
+              { status: 400 },
+            ),
+    });
+    const payload = {
+      messageType: "image",
+      textContent: "caption",
+      attachments: [{ storageUri: "s3://b/k" }],
+    };
+    expect(await refused.transport.send(intent(payload))).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "instagram_partially_sent",
+    });
+    expect(refused.parts).toEqual(["m_caption"]);
+
+    // The host kept the delivered part with the intent. Sending the same
+    // intent again sends the file alone.
+    const retried = harness({});
+    expect(
+      await retried.transport.send(
+        intent({ ...payload, deliveredPartMessageIds: ["m_caption"] }),
+      ),
+    ).toMatchObject({ outcome: "confirmed" });
+    expect(retried.calls).toHaveLength(1);
+    expect(
+      (retried.calls[0]!.body as { message: Record<string, unknown> }).message,
+    ).toHaveProperty("attachment");
+    expect(retried.parts).toEqual([]);
+
+    // A long text cut into three pieces, two of which arrived.
+    const text = `${"a".repeat(990)} ${"b".repeat(990)} ${"c".repeat(990)}`;
+    const rest = harness({});
+    expect(
+      await rest.transport.send(
+        intent({
+          messageType: "text",
+          textContent: text,
+          deliveredPartMessageIds: ["m_1", "m_2"],
+        }),
+      ),
+    ).toMatchObject({ outcome: "confirmed" });
+    expect(
+      rest.calls.map(
+        (call) => (call.body as { message: { text: string } }).message.text,
+      ),
+    ).toEqual(["c".repeat(990)]);
+
+    // A send whose answer was lost stays "uncertain": nothing is known.
+    const lost = harness({
+      respond: (_call, index) => {
+        if (index === 0) {
+          return Response.json({ recipient_id: IGSID, message_id: "m_cap" });
+        }
+        throw new Error("socket closed");
+      },
+    });
+    expect((await lost.transport.send(intent(payload))).outcome).toBe(
+      "uncertain",
+    );
+  });
+
+  test("an image is offered at Instagram's own, smaller limit", () => {
+    const capabilities = instagramCapabilities({
+      open: true,
+      mode: "standard",
+    });
+    const limit = (type: string) =>
+      capabilities.messageTypes.find((entry) => entry.type === type)?.attachment
+        ?.maxBytes;
+    expect(limit("image")).toBe(8 * 1024 * 1024);
+    expect(limit("video")).toBe(25 * 1024 * 1024);
+    expect(limit("audio")).toBe(25 * 1024 * 1024);
   });
 
   test("a failure to reach storage is retried; nothing was sent", async () => {

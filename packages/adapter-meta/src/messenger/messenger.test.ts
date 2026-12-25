@@ -522,6 +522,42 @@ describe("Messenger inbound normalization", () => {
     ]);
   });
 
+  test("reports every item it does not turn into an event, once", () => {
+    const skipped: string[] = [];
+    const messaging = [
+      "junk",
+      { sender: {}, message: { mid: "m_x", text: "no sender" } },
+      inbound({ message: { text: "no mid" } }),
+      inbound({ reaction: { mid: "m_1", action: "explode" } }),
+      inbound({ optin: { ref: "x" } }),
+      inbound({ message: { mid: "m_ok", text: "kept" } }),
+    ];
+    const delivery = {
+      externalAccountId: PAGE,
+      payload: { messaging, standby: [] },
+    };
+    normalizeMessengerDelivery(delivery, {
+      ...context,
+      onSkip: (item) => skipped.push(`${item.item}:${item.reason}`),
+    });
+    expect(skipped).toEqual([
+      "messaging:not_an_object",
+      "messaging:participant_missing",
+      "messaging:message_id_missing",
+      "messaging:reaction_incomplete",
+      "messaging:kind_not_read",
+    ]);
+    // The second reading of the same delivery, for follow-up work, does
+    // not count the same items again.
+    const again: string[] = [];
+    normalizeMessengerDelivery(
+      delivery,
+      { ...context, onSkip: (item) => again.push(item.reason) },
+      { followUpOnly: true },
+    );
+    expect(again).toEqual([]);
+  });
+
   test("validates the item's Page and bounds messaging plus standby", () => {
     const items = Array.from({ length: 1001 }, (_, index) =>
       inbound({ message: { mid: `m_${index}`, text: "hello" } }),
@@ -1230,6 +1266,58 @@ describe("Messenger outbound", () => {
       errorCode: "messenger_attachment_failed_after_caption",
     });
     expect(calls).toHaveLength(2);
+  });
+
+  test("any failure after the caption says so, and a retry sends the file alone", async () => {
+    const recorded: string[] = [];
+    const refused = harness({
+      respond: (_call, index) =>
+        index === 0
+          ? Response.json({ message_id: "m_caption" })
+          : Response.json(
+              { error: { code: 100, error_subcode: 2018047 } },
+              { status: 400 },
+            ),
+      ports: {
+        recordPartMessageId: async (_intent, messageId) => {
+          recorded.push(messageId);
+        },
+      },
+    });
+    const payload = {
+      messageType: "image",
+      textContent: "caption",
+      attachments: [{ storageUri: "x" }],
+    };
+    // Not `messenger_media_rejected` alone: the customer has the caption.
+    expect(await refused.transport.send(intent(payload))).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "messenger_attachment_failed_after_caption",
+    });
+    expect(recorded).toEqual(["m_caption"]);
+
+    // The host kept the caption's ID with the intent; a retry skips it.
+    const retried = harness({});
+    expect(
+      await retried.transport.send(
+        intent({ ...payload, deliveredPartMessageIds: ["m_caption"] }),
+      ),
+    ).toMatchObject({ outcome: "confirmed" });
+    expect(retried.calls).toHaveLength(1);
+    expect(retried.calls[0]?.body).toBeInstanceOf(FormData);
+
+    // A host that cannot record the part does not stop the file.
+    const unrecorded = harness({
+      ports: {
+        recordPartMessageId: async () => {
+          throw new Error("database is down");
+        },
+      },
+    });
+    expect((await unrecorded.transport.send(intent(payload))).outcome).toBe(
+      "confirmed",
+    );
+    expect(unrecorded.calls).toHaveLength(2);
   });
 
   test("performs typing and mark_seen as sender actions", async () => {

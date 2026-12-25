@@ -335,7 +335,9 @@ function normalizeItem(
   context: MetaNormalizationContext,
   result: InstagramNormalization,
 ): void {
-  if (!isRecord(item)) return;
+  const skip = (reason: string) =>
+    context.onSkip?.({ item: "messaging", reason });
+  if (!isRecord(item)) return skip("not_an_object");
   const senderId = isRecord(item.sender) ? metaId(item.sender.id) : undefined;
   const recipientId = isRecord(item.recipient)
     ? metaId(item.recipient.id)
@@ -350,9 +352,11 @@ function normalizeItem(
     const igsid = echo ? recipientId : senderId;
     // A message the account sent to itself (Meta's webhook test) has no
     // customer on either side.
-    if (!isInstagramScopedId(igsid) || igsid === accountId) return;
+    if (!isInstagramScopedId(igsid) || igsid === accountId) {
+      return skip("participant_missing");
+    }
     const mid = optionalString(message.mid, 512);
-    if (!mid) return;
+    if (!mid) return skip("message_id_missing");
     if (message.is_deleted === true) {
       result.references.push({
         kind: "delete",
@@ -389,13 +393,15 @@ function normalizeItem(
   }
 
   // Everything else is something the person did.
-  if (!isInstagramScopedId(senderId) || senderId === accountId) return;
+  if (!isInstagramScopedId(senderId) || senderId === accountId) {
+    return skip("sender_missing");
+  }
   const igsid = senderId;
 
   if (isRecord(item.message_edit)) {
     const mid = optionalString(item.message_edit.mid, 512);
     const text = optionalString(item.message_edit.text, MAX_TEXT);
-    if (!mid || text === undefined) return;
+    if (!mid || text === undefined) return skip("edit_incomplete");
     const count = item.message_edit.num_edit;
     result.references.push({
       kind: "edit",
@@ -416,11 +422,13 @@ function normalizeItem(
   if (isRecord(item.reaction)) {
     const mid = optionalString(item.reaction.mid, 512);
     const action = optionalString(item.reaction.action, 32);
-    if (!mid || !stamp || (action !== "react" && action !== "unreact")) return;
+    if (!mid || !stamp || (action !== "react" && action !== "unreact")) {
+      return skip("reaction_incomplete");
+    }
     const emoji =
       optionalString(item.reaction.emoji, 64) ??
       reactionEmoji(optionalString(item.reaction.reaction, 64));
-    if (action === "react" && !emoji) return;
+    if (action === "react" && !emoji) return skip("reaction_incomplete");
     result.references.push({
       kind: action,
       igsid,
@@ -433,7 +441,7 @@ function normalizeItem(
   }
   if (isRecord(item.read)) {
     const mid = optionalString(item.read.mid, 512);
-    if (!mid) return;
+    if (!mid) return skip("read_incomplete");
     result.references.push({
       kind: "read",
       igsid,
@@ -454,8 +462,11 @@ function normalizeItem(
     result.events.push(
       ...referralEvents(item.referral, igsid, stamp, occurredAt, context),
     );
+    return;
   }
-  // Opt-ins, handover and policy notices are not messages.
+  // Opt-ins, handover and policy notices are not messages. Counted, so a
+  // kind of event this version does not read shows up in the log.
+  skip("kind_not_read");
 }
 
 /** Instagram names its original reactions; newer ones carry the emoji. */

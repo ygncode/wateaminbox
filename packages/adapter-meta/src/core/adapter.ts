@@ -58,6 +58,25 @@ export interface MetaNormalizationContext {
   identities?: ReadonlyMap<string, MetaResolvedIdentity>;
 }
 
+/**
+ * `normalizedPayload` key under which a host records, in order, the provider
+ * message IDs of the parts of a send that were delivered before a later
+ * part failed (a caption sent ahead of its file, the first pieces of a long
+ * text). A transport that sends in parts reads it and skips that many, so a
+ * person's Retry does not deliver them to the customer a second time.
+ */
+export const META_DELIVERED_PARTS_KEY = "deliveredPartMessageIds";
+
+/** How many parts of this send an earlier attempt already delivered. */
+export function metaDeliveredPartCount(
+  payload: Readonly<Record<string, unknown>>,
+): number {
+  const parts = payload[META_DELIVERED_PARTS_KEY];
+  return Array.isArray(parts)
+    ? parts.filter((part) => typeof part === "string" && part).length
+    : 0;
+}
+
 export interface MetaOutboundTransport {
   send(intent: OutboundMessageIntent): Promise<ProviderSendResult>;
   perform(action: ChannelActionIntent): Promise<ProviderActionResult>;

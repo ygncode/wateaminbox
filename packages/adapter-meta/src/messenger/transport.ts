@@ -4,7 +4,10 @@ import type {
   ProviderActionResult,
   ProviderSendResult,
 } from "@wateaminbox/shared";
-import type { MetaOutboundTransport } from "../core/adapter.js";
+import {
+  type MetaOutboundTransport,
+  metaDeliveredPartCount,
+} from "../core/adapter.js";
 import {
   classifyMetaSendFailure,
   MetaLocalFailureError,
@@ -74,6 +77,17 @@ export interface MessengerTransportPorts {
     companyId: string,
     attachment: Record<string, unknown> | undefined,
   ): Promise<MessengerOutboundFile>;
+  /**
+   * Note a Messenger message that is part of this send but not the one the
+   * stored message is named after: the caption sent ahead of a file. The
+   * host keeps it with the intent, which is what lets a later Retry skip
+   * the caption (see `META_DELIVERED_PARTS_KEY`), and with the message, so a
+   * receipt naming the caption is understood.
+   */
+  recordPartMessageId?(
+    intent: OutboundMessageIntent,
+    messageId: string,
+  ): Promise<void>;
   /** The host checks the token is still current before disabling the account. */
   onTokenInvalid?(
     target: MessengerOutboundTarget,
@@ -143,7 +157,9 @@ export class MessengerTransport implements MetaOutboundTransport {
     // Everything before a request that delivers something is safe to retry;
     // after one, a blind retry could deliver it twice.
     let sendAttempted = false;
-    let captionDelivered = false;
+    // An earlier attempt may have delivered the caption already; the
+    // customer must not get it twice.
+    let captionDelivered = metaDeliveredPartCount(intent.normalizedPayload) > 0;
     let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(intent);
@@ -206,11 +222,11 @@ export class MessengerTransport implements MetaOutboundTransport {
         // as an image) is delivered as a file rather than refused.
         const kind =
           type !== "file" && contentType.startsWith(`${type}/`) ? type : "file";
-        if (text.trim()) {
+        if (text.trim() && !captionDelivered) {
           // Messenger attachments carry no caption. It goes first, as a
           // message of its own, so it reads above the file it describes.
           sendAttempted = true;
-          await sendMessengerText(
+          const captionId = await sendMessengerText(
             this.#graph,
             context.accessToken,
             // Marked apart: its echo proves the caption went out, not the
@@ -219,6 +235,11 @@ export class MessengerTransport implements MetaOutboundTransport {
             text,
           );
           captionDelivered = true;
+          try {
+            await this.#ports.recordPartMessageId?.(intent, captionId);
+          } catch {
+            // Never fatal: the file still has to follow its caption.
+          }
         }
         sendAttempted = true;
         messageId = await sendMessengerAttachment(
@@ -247,9 +268,10 @@ export class MessengerTransport implements MetaOutboundTransport {
     } catch (error) {
       await this.#reportInvalidToken(error, intent, accessToken);
       const failure = classifyMessengerFailure(error, sendAttempted);
-      if (captionDelivered && failure.outcome === "transient_failure") {
-        // Retrying would deliver the caption a second time. The message is
-        // failed instead, and the sender decides whether to send again.
+      if (captionDelivered && failure.outcome !== "uncertain") {
+        // Whatever stopped the file, the customer has the caption, and the
+        // sender is told exactly that. The message is failed rather than
+        // retried by the queue; a person's Retry sends the file alone.
         return {
           outcome: "permanent_failure",
           errorCode: "messenger_attachment_failed_after_caption",

@@ -8,11 +8,7 @@
 // media storage are injected by the host application.
 
 export * from "./core/index.js";
-// EXTENSION POINT: one export per channel sub-module. A channel replaces
-// only its own slot line, so branches adding different channels merge clean.
-// instagram:
+// One export per channel sub-module.
 export * from "./instagram/index.js";
-// messenger:
 export * from "./messenger/index.js";
-// whatsapp:
 export * from "./whatsapp/index.js";

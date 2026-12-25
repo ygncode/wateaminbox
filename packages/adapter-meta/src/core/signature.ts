@@ -10,6 +10,22 @@ export class MetaIngressVerificationError extends Error {
   }
 }
 
+const SIGNATURE_PATTERN = /^sha256=([0-9a-f]{64})$/i;
+
+/**
+ * Whether a signature header has the shape Meta sends, whatever it signs.
+ * A request without one cannot be Meta's, which a host can know before it
+ * reads the body.
+ */
+export function isWellFormedMetaSignature(
+  signatureHeader: string | null | undefined,
+): signatureHeader is string {
+  return (
+    typeof signatureHeader === "string" &&
+    SIGNATURE_PATTERN.test(signatureHeader.trim())
+  );
+}
+
 /**
  * Verify `X-Hub-Signature-256` over the exact bytes Meta sent.
  *
@@ -24,7 +40,7 @@ export function verifyMetaSignature(
   appSecret: string | null | undefined,
 ): boolean {
   if (!appSecret || !signatureHeader) return false;
-  const match = /^sha256=([0-9a-f]{64})$/i.exec(signatureHeader.trim());
+  const match = SIGNATURE_PATTERN.exec(signatureHeader.trim());
   if (!match) return false;
   const presented = Buffer.from(match[1]!, "hex");
   const expected = createHmac("sha256", appSecret).update(rawBody).digest();
