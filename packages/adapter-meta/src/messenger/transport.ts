@@ -274,8 +274,11 @@ export class MessengerTransport implements MetaOutboundTransport {
       if (!isMessengerPsid(context.recipient)) {
         throw new MetaLocalFailureError("messenger_conversation_invalid");
       }
-      // Sender actions are subject to the same window as messages.
-      this.#messagingType(context);
+      // Sender actions are allowed only inside the standard window; the
+      // HUMAN_AGENT tag applies to messages, not to them.
+      if (this.#messagingType(context).messagingType !== "RESPONSE") {
+        throw new MetaLocalFailureError(MESSENGER_WINDOW_CLOSED_CODE);
+      }
       const senderAction: MessengerSenderAction =
         action.operation === "mark_read"
           ? "mark_seen"

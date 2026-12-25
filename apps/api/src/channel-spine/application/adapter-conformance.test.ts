@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  MessengerAdapter,
   type MetaChannelAdapter,
   signMetaPayload,
   WhatsAppCloudAdapter,
@@ -117,6 +118,7 @@ describe("channel adapter conformance", () => {
   });
   const linkedDevice = new WhatsAppLinkedDeviceAdapter();
   const META_APP_SECRET = "0123456789abcdef0123456789abcdef";
+  const MESSENGER_PAGE_ID = "104567890123456";
   const whatsAppCloud = new WhatsAppCloudAdapter({
     resolveAppSecret: () => META_APP_SECRET,
     resolveExternalAccountId: async () => "106540352242922",
@@ -128,7 +130,10 @@ describe("channel adapter conformance", () => {
     // instagram:
     // (slot: new InstagramAdapter({ resolveAppSecret: () => META_APP_SECRET }),)
     // messenger:
-    // (slot: new MessengerAdapter({ resolveAppSecret: () => META_APP_SECRET }),)
+    new MessengerAdapter({
+      resolveAppSecret: () => META_APP_SECRET,
+      resolveExternalAccountId: async () => MESSENGER_PAGE_ID,
+    }),
     // whatsapp:
     whatsAppCloud,
   ];
@@ -556,6 +561,90 @@ describe("channel adapter conformance", () => {
     expect(replay.map(channelEventPayloadDigest)).toEqual(
       events.map(channelEventPayloadDigest),
     );
+  });
+
+  test("Messenger ingress is scoped to the trusted account's Page", async () => {
+    const messenger = metaAdapters.find(
+      (adapter) => adapter.channel === "messenger",
+    );
+    if (!messenger) throw new Error("Messenger adapter is not registered");
+    const item = (pageId: string, mid: string, text: string) => ({
+      sender: { id: "6543210987654321" },
+      recipient: { id: pageId },
+      timestamp: 1_788_868_800_000,
+      message: { mid, text },
+    });
+    const body = encoder.encode(
+      JSON.stringify({
+        object: "page",
+        entry: [
+          {
+            id: MESSENGER_PAGE_ID,
+            time: 1_788_868_800_000,
+            messaging: [
+              item(MESSENGER_PAGE_ID, "m_1", "mine"),
+              // Our own send coming back must not become a second message.
+              {
+                sender: { id: MESSENGER_PAGE_ID },
+                recipient: { id: "6543210987654321" },
+                timestamp: 1_788_868_801_000,
+                message: {
+                  mid: "m_2",
+                  is_echo: true,
+                  text: "our reply",
+                  metadata: "wateaminbox:intent-1",
+                },
+              },
+            ],
+          },
+          {
+            id: "999999999999999",
+            time: 1_788_868_800_000,
+            messaging: [item("999999999999999", "m_3", "another tenant's")],
+          },
+        ],
+      }),
+    );
+    const read = (receivedAt: string) =>
+      messenger.verifyAndNormalizeIngress({
+        rawBody: body,
+        headers: {
+          "X-Hub-Signature-256": signMetaPayload(body, META_APP_SECRET),
+        },
+        receivedAt,
+        trustedContext: {
+          companyId: context.companyId,
+          channelAccountId: context.channelAccountId,
+        },
+      });
+    const events = await read("2026-09-08T12:00:01.000Z");
+    expect(events.map(({ kind }) => kind)).toEqual([
+      "endpoint.upsert",
+      "conversation.upsert",
+      "message.upsert",
+    ]);
+    for (const event of events) {
+      assertNormalizedChannelEvent(event);
+      expect(event.companyId).toBe(context.companyId);
+      expect(event.channelAccountId).toBe(context.channelAccountId);
+      expect(event.channel).toBe("messenger");
+      expect(event.provider).toBe("meta_cloud");
+    }
+    expect(JSON.stringify(events)).not.toContain("another tenant's");
+    expect(JSON.stringify(events)).not.toContain("our reply");
+    expect(JSON.stringify(events)).not.toContain(META_APP_SECRET);
+    // Meta redelivers: identity and digest must not depend on receive time.
+    const replay = await read("2026-09-08T12:05:00.000Z");
+    expect(replay.map(({ eventId }) => eventId)).toEqual(
+      events.map(({ eventId }) => eventId),
+    );
+    expect(replay.map(channelEventPayloadDigest)).toEqual(
+      events.map(channelEventPayloadDigest),
+    );
+    // A Page cannot write first, and says so.
+    const capabilities = await messenger.resolveCapabilities(context);
+    expect(capabilities.outboundInitiation).toBe(false);
+    expect(capabilities.constraints.contactLookup).toEqual([]);
   });
 
   test("attachment storage pins inert MIME types", () => {

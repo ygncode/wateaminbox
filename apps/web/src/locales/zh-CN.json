@@ -1837,7 +1837,15 @@
         "accessTokenHint": "具有 whatsapp_business_messaging 和 whatsapp_business_management 权限的系统用户令牌。",
         "helpLink": "打开 WhatsApp Cloud API 指南"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "粘贴 Meta 应用中的公共主页 ID 和长期公共主页访问令牌。客户会向这个 Facebook 公共主页发消息。",
+        "pageId": "公共主页 ID",
+        "pageIdHint": "在 Meta Business Suite 中：设置，然后是公共主页详情。不是公共主页名称。",
+        "accessTokenHint": "此公共主页的长期公共主页访问令牌，具有 pages_messaging 和 pages_manage_metadata 权限。",
+        "humanAgent": "最长 7 天内回复（Human Agent）",
+        "humanAgentHint": "在客户最后一条消息后的 24 小时至 7 天内，使用 HUMAN_AGENT 标签发送回复。仅当 Meta 已为你的应用批准 Human Agent 权限时才开启，否则这些回复会失败。",
+        "helpLink": "打开 Messenger Platform 指南"
+      }
     }
   },
   "sla": {

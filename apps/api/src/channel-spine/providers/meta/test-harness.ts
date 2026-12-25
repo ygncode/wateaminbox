@@ -205,7 +205,15 @@ type GraphHandler = (
  * Requests to any other host go to the real network (object storage). Call
  * `restore()` in `afterAll`.
  */
-export function installFakeMetaGraph(handler: GraphHandler): {
+export function installFakeMetaGraph(
+  handler: GraphHandler,
+  /**
+   * Answers downloads from Meta's media hosts (`*.fbsbx.com`, `*.fbcdn.net`,
+   * `*.cdninstagram.com`). Without it they answer 404; they never reach the
+   * real network.
+   */
+  media?: (url: URL, token: string) => Response | Promise<Response>,
+): {
   calls: MetaGraphCall[];
   restore(): void;
 } {
@@ -213,6 +221,12 @@ export function installFakeMetaGraph(handler: GraphHandler): {
   const calls: MetaGraphCall[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
+    if (/\.(fbsbx\.com|fbcdn\.net|cdninstagram\.com)$/.test(url.hostname)) {
+      const token = (
+        ((init?.headers ?? {}) as Record<string, string>).authorization ?? ""
+      ).replace(/^Bearer /, "");
+      return media ? media(url, token) : new Response(null, { status: 404 });
+    }
     if (
       url.origin !== "https://graph.facebook.com" &&
       url.origin !== "https://graph.instagram.com"

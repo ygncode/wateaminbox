@@ -1957,7 +1957,15 @@
         "accessTokenHint": "رمز مستخدم نظام يملك الإذنين whatsapp_business_messaging و whatsapp_business_management.",
         "helpLink": "فتح دليل WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "الصق معرّف الصفحة ورمز وصول طويل الأمد للصفحة من تطبيق Meta الخاص بك. يراسل العملاء صفحة فيسبوك هذه.",
+        "pageId": "معرّف الصفحة",
+        "pageIdHint": "في Meta Business Suite: الإعدادات ثم تفاصيل الصفحة. وليس اسم الصفحة.",
+        "accessTokenHint": "رمز وصول طويل الأمد لهذه الصفحة يملك الإذنين pages_messaging و pages_manage_metadata.",
+        "humanAgent": "الرد لمدة تصل إلى 7 أيام (Human Agent)",
+        "humanAgentHint": "يرسل الردود بين 24 ساعة و7 أيام بعد آخر رسالة من العميل مع الوسم HUMAN_AGENT. فعّله فقط إذا وافقت Meta على إذن Human Agent لتطبيقك، وإلا ستفشل تلك الردود.",
+        "helpLink": "فتح دليل Messenger Platform"
+      }
     }
   },
   "sla": {

@@ -220,14 +220,25 @@ async function applyReceipt(
   const watermark = receipt.watermark ? new Date(receipt.watermark) : null;
   const ids = receipt.messageIds;
   if (!watermark && ids.length === 0) return { unmatched: [] };
-  const rows = await tenantDb
-    .selectFrom("messages")
-    .select(["external_message_id", "status"])
-    .where("conversation_id", "=", conversation.id)
-    .where("channel_account_id", "=", context.channelAccountId)
-    .where("direction", "=", "outbound")
-    .where("external_identity_scope", "=", MESSENGER_MESSAGE_SCOPE)
-    .where("external_message_id", "is not", null)
+  const sent = () =>
+    tenantDb
+      .selectFrom("messages")
+      .select("external_message_id")
+      .where("conversation_id", "=", conversation.id)
+      .where("channel_account_id", "=", context.channelAccountId)
+      .where("direction", "=", "outbound")
+      .where("external_identity_scope", "=", MESSENGER_MESSAGE_SCOPE)
+      .where("external_message_id", "is not", null);
+  // Only messages the receipt would move forward: a repeated watermark, or
+  // a delivery receipt arriving after the read, finds nothing to do.
+  const due = await sent()
+    .where(
+      "status",
+      "in",
+      receipt.status === "read"
+        ? ["pending", "sent", "delivered"]
+        : ["pending", "sent"],
+    )
     .where((eb) =>
       eb.or([
         ...(watermark ? [eb("timestamp", "<=", watermark)] : []),
@@ -237,18 +248,20 @@ async function applyReceipt(
     .orderBy("timestamp", "desc")
     .limit(MAX_RECEIPT_MESSAGES)
     .execute();
-  const found = new Set(rows.map((row) => row.external_message_id));
-  const due = rows
-    .filter((row) =>
-      receipt.status === "read"
-        ? row.status !== "read" && row.status !== "failed"
-        : row.status === "sent" || row.status === "pending",
-    )
-    .flatMap((row) => row.external_message_id ?? []);
-  for (const event of messengerStatusEvents(due, receipt.status, context)) {
+  for (const event of messengerStatusEvents(
+    due.flatMap((row) => row.external_message_id ?? []),
+    receipt.status,
+    context,
+  )) {
     await applyNormalizedChannelEvent(tenantDb, event);
   }
-  return { unmatched: ids.filter((id) => !found.has(id)) };
+  if (ids.length === 0) return { unmatched: [] };
+  const known = new Set(
+    (await sent().where("external_message_id", "in", ids).execute()).map(
+      (row) => row.external_message_id,
+    ),
+  );
+  return { unmatched: ids.filter((id) => !known.has(id)) };
 }
 
 /**
@@ -383,6 +396,24 @@ async function applyKnownName(
 const pause = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Follow-up work started by deliveries and still running.
+ *
+ * It runs after the webhook has been answered, so Meta is never kept
+ * waiting on a profile lookup. Bounded: under a flood of deliveries the
+ * optional part (looking people up by name) is skipped, and the avatar pass
+ * names them later.
+ */
+const backgroundWork = new Set<Promise<void>>();
+const MAX_BACKGROUND_PROFILE_WORK = 50;
+
+/** Resolves once every follow-up started so far has finished. For tests. */
+export async function settleMessengerBackgroundWork(): Promise<void> {
+  while (backgroundWork.size > 0) {
+    await Promise.allSettled([...backgroundWork]);
+  }
+}
+
 /** Messenger on the shared Meta foundation: a Facebook Page's inbox. */
 export function createMessengerMetaModule(
   app: MetaAppConfig,
@@ -471,7 +502,10 @@ export function createMessengerMetaModule(
         });
       });
     }
-    if (observation.senders.length > 0) {
+    if (
+      observation.senders.length > 0 &&
+      backgroundWork.size <= MAX_BACKGROUND_PROFILE_WORK
+    ) {
       await step("profile", () =>
         nameSenders(tenantDb, context, observation.senders),
       );
@@ -508,7 +542,10 @@ export function createMessengerMetaModule(
       };
     },
     observe: (context, observation) => {
-      void observe(context, observation);
+      const work = observe(context, observation).finally(() =>
+        backgroundWork.delete(work),
+      );
+      backgroundWork.add(work);
     },
     outboundTransport: new MessengerTransport(graph, ports),
   });

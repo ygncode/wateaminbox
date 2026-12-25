@@ -644,7 +644,7 @@ describe("Messenger capabilities", () => {
     expect(capabilities.outboundInitiation).toBe(false);
     expect(capabilities.reactions).toBe(false);
     expect(capabilities.templates).toBe(false);
-    expect(capabilities.typing).toBe(true);
+    expect(capabilities.typing).toBe(false);
     expect(capabilities.readReceipts).toBe(true);
     expect(capabilities.constraints).toMatchObject({
       messagingWindowOpen: true,
@@ -1299,6 +1299,14 @@ describe("Messenger outbound", () => {
       errorCode: "messenger_window_closed",
     });
     expect(closed.calls).toHaveLength(0);
+    // The HUMAN_AGENT tag is for messages; it does not cover sender actions.
+    const tagged = harness({
+      context: { lastInboundAt: "2026-09-06T12:00:00.000Z", humanAgent: true },
+    });
+    expect(await tagged.transport.perform(action)).toMatchObject({
+      errorCode: "messenger_window_closed",
+    });
+    expect(tagged.calls).toHaveLength(0);
     const lost = harness({
       respond: () => {
         throw new Error("socket hang up");

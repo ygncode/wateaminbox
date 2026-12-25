@@ -148,7 +148,10 @@ export function messengerCapabilities(
     ...closed,
   });
   return {
-    typing: true,
+    // The Send API has a typing indicator and the transport can send it,
+    // but the inbox does not forward a teammate's typing to a channel yet.
+    // Reported as it behaves today, not as the API could.
+    typing: false,
     readReceipts: true,
     // People can react to a Page's messages, and those reactions are shown.
     // The Send API gives a Page no way to react back.
@@ -213,6 +216,10 @@ export function messengerCapabilities(
       providerSideScheduling: false,
     },
     unavailableReasons: {
+      typing: {
+        code: "messenger_typing_not_forwarded",
+        message: "Typing is not shown to the person on Messenger yet",
+      },
       reactions: {
         code: "messenger_reactions_unsupported",
         message: "A Page cannot react to a message through the Messenger API",

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -115,7 +116,9 @@ export function MetaConnectDialog({
                   fields: Object.fromEntries(
                     definition.fields.map((field) => [
                       field.name,
-                      trimmed(field.name),
+                      field.checkbox
+                        ? String(trimmed(field.name) === "true")
+                        : trimmed(field.name),
                     ]),
                   ),
                   displayName: displayName.trim() || undefined,
@@ -169,6 +172,38 @@ export function MetaConnectDialog({
               {definition.fields.map((field, index) => {
                 const id = `meta-connect-${field.name}`;
                 const value = values[field.name] ?? "";
+                if (field.checkbox) {
+                  return (
+                    <div key={field.name} className="flex items-start gap-3">
+                      <Checkbox
+                        id={id}
+                        checked={value === "true"}
+                        onCheckedChange={(checked) =>
+                          setValues((current) => ({
+                            ...current,
+                            [field.name]: checked === true ? "true" : "false",
+                          }))
+                        }
+                        aria-describedby={`${id}-hint`}
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0">
+                        <label
+                          htmlFor={id}
+                          className="block text-sm font-medium"
+                        >
+                          {t(field.labelKey)}
+                        </label>
+                        <p
+                          id={`${id}-hint`}
+                          className="mt-1 text-xs leading-5 text-fg-muted"
+                        >
+                          {t(field.hintKey)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }
                 const showError =
                   touched[field.name] &&
                   value.trim().length > 0 &&

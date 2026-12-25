@@ -1861,7 +1861,15 @@
         "accessTokenHint": "Ein Systemnutzer-Token mit den Berechtigungen whatsapp_business_messaging und whatsapp_business_management.",
         "helpLink": "Leitfaden zur WhatsApp Cloud API öffnen"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Füge die Seiten-ID und ein langlebiges Seiten-Zugriffstoken aus deiner Meta-App ein. Kunden schreiben an diese Facebook-Seite.",
+        "pageId": "Seiten-ID",
+        "pageIdHint": "In der Meta Business Suite: Einstellungen, dann Seitendetails. Nicht der Seitenname.",
+        "accessTokenHint": "Ein langlebiges Seiten-Zugriffstoken für diese Seite mit den Berechtigungen pages_messaging und pages_manage_metadata.",
+        "humanAgent": "Bis zu 7 Tage lang antworten (Human Agent)",
+        "humanAgentHint": "Sendet Antworten zwischen 24 Stunden und 7 Tagen nach der letzten Nachricht des Kunden mit dem Tag HUMAN_AGENT. Nur aktivieren, wenn Meta die Berechtigung „Human Agent“ für deine App genehmigt hat, sonst schlagen diese Antworten fehl.",
+        "helpLink": "Leitfaden zur Messenger Platform öffnen"
+      }
     }
   },
   "sla": {
