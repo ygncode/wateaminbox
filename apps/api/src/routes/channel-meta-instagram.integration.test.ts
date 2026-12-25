@@ -23,7 +23,7 @@ const { dispatchNextChannelAttachmentFetch } = await import(
 const { dispatchNextEndpointAvatar } = await import(
   "../services/channel-endpoint-avatar.service.js"
 );
-const { settleInstagramBackgroundWork } = await import(
+const { dispatchInstagramFollowUp } = await import(
   "../channel-spine/providers/meta/instagram.js"
 );
 const { uploadMedia } = await import("../lib/storage.js");
@@ -303,7 +303,42 @@ function echoOf(
   };
 }
 
-/** Deliver a webhook and wait for the follow-up work it started. */
+/** Apply the follow-up work deliveries reserved, as the poller would. */
+async function settleInstagramBackgroundWork(): Promise<void> {
+  for (let pass = 0; pass < 30; pass += 1) {
+    if (!(await dispatchInstagramFollowUp()).worked) return;
+  }
+  throw new Error("Instagram follow-up did not drain");
+}
+
+/** Follow-up rows of a workspace that are still waiting. */
+function waitingFollowUps(workspace: MetaTestWorkspace) {
+  return workspace.tenantDb
+    .selectFrom("channel_event_inbox")
+    .select(["kind", "status", "last_error_code"])
+    .where("external_event_scope", "=", "instagram:follow-up:v1")
+    .where("status", "=", "pending")
+    .orderBy("kind")
+    .execute();
+}
+
+/** Make waiting follow-up work due now, `ageMs` after it was reserved. */
+async function ageFollowUps(
+  workspace: MetaTestWorkspace,
+  ageMs: number,
+): Promise<void> {
+  await workspace.tenantDb
+    .updateTable("channel_event_inbox")
+    .set({
+      received_at: new Date(Date.now() - ageMs),
+      next_attempt_at: new Date(Date.now() - 1_000),
+    })
+    .where("external_event_scope", "=", "instagram:follow-up:v1")
+    .where("status", "=", "pending")
+    .execute();
+}
+
+/** Deliver a webhook, then apply the follow-up work it reserved. */
 async function deliver(igId: string, ...messaging: unknown[]) {
   const response = await postMetaWebhook(
     loaded,
@@ -1358,8 +1393,9 @@ describe("Instagram: receiving", () => {
           ["m_typo", false],
         ]);
 
-        // Anything about a message that is not here is dropped, not queued
-        // to wait for a message that will never come.
+        // Something about a message that is not here waits a moment, in
+        // case the message is still on its way in, and is then given up:
+        // nothing retries for ever.
         expect(
           (
             await deliver(
@@ -1378,10 +1414,32 @@ describe("Instagram: receiving", () => {
             )
           ).status,
         ).toBe(200);
+        expect(await waitingFollowUps(workspace)).toEqual([
+          {
+            kind: "instagram.delete",
+            status: "pending",
+            last_error_code: "message_dependency_missing",
+          },
+          {
+            kind: "instagram.react",
+            status: "pending",
+            last_error_code: "message_dependency_missing",
+          },
+          {
+            kind: "instagram.read",
+            status: "pending",
+            last_error_code: "message_dependency_missing",
+          },
+        ]);
+        await ageFollowUps(workspace, 60_000);
+        await settleInstagramBackgroundWork();
+        expect(await waitingFollowUps(workspace)).toEqual([]);
+        // Nothing of it reached the generic retry queue either.
         expect(
           await workspace.tenantDb
             .selectFrom("channel_event_inbox")
             .select("external_event_id")
+            .where("external_event_scope", "=", "meta_cloud")
             .where("status", "!=", "applied")
             .execute(),
         ).toEqual([]);
@@ -1568,6 +1626,117 @@ describe("Instagram: sending", () => {
           1,
         );
         expect(stored[1]?.sent_by_user_id).toBe(workspace.userId);
+        expect(await waitingFollowUps(workspace)).toEqual([]);
+      });
+    },
+  );
+
+  integration(
+    "an echo is never guessed at while a send is in flight",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { igId } = await connect(workspace);
+        const customer = newCustomer();
+        await deliver(
+          igId,
+          fromCustomer(igId, customer, {
+            message: { mid: "m_in", text: "hello" },
+          }),
+        );
+        const conversationId = await conversationOf(workspace);
+        let duringSend: Awaited<ReturnType<typeof waitingFollowUps>> = [];
+        // While our send is open, a teammate types the very same words in
+        // the Instagram app, and both echoes arrive before the answer.
+        meta.nextSend = async () => {
+          await deliver(
+            igId,
+            echoOf(igId, customer, { mid: "m_typed", text: "Same words" }),
+            echoOf(igId, customer, { mid: "m_ours", text: "Same words" }),
+          );
+          duringSend = await waitingFollowUps(workspace);
+          return Response.json({ recipient_id: "1", message_id: "m_ours" });
+        };
+        expect(
+          (
+            await send(workspace, conversationId, "same", {
+              content: "Same words",
+            })
+          ).status,
+        ).toBe(202);
+        await drainOutbound();
+        // Both were held, undecided, until the send had its ID.
+        expect(duringSend.map((row) => row.kind)).toEqual([
+          "instagram.echo",
+          "instagram.echo",
+        ]);
+        await ageFollowUps(workspace, 2_000);
+        await settleInstagramBackgroundWork();
+        expect(await waitingFollowUps(workspace)).toEqual([]);
+        expect(await intentOf(workspace, "same")).toMatchObject({
+          intent_status: "confirmed",
+          external_message_id: "m_ours",
+        });
+        // Ours once, with its teammate; the typed one as its own message.
+        const outbound = (await messages(workspace)).filter(
+          (m) => m.direction === "outbound",
+        );
+        expect(
+          outbound
+            .map((m) => [m.external_message_id, m.sent_by_user_id])
+            .sort(),
+        ).toEqual(
+          [
+            ["m_ours", workspace.userId],
+            ["m_typed", null],
+          ].sort(),
+        );
+      });
+    },
+  );
+
+  integration(
+    "follow-up work survives a restart and is applied once",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { igId } = await connect(workspace);
+        const customer = newCustomer();
+        // Acknowledged, and nothing applied yet: as if the process stopped
+        // right after answering Meta.
+        const response = await postMetaWebhook(
+          loaded,
+          instagramDelivery(
+            igId,
+            fromCustomer(igId, customer, {
+              message: { mid: "m_in", text: "hello" },
+            }),
+            echoOf(igId, customer, { mid: "m_app", text: "From the app" }),
+            fromCustomer(igId, customer, { read: { mid: "m_app" } }),
+          ),
+        );
+        expect(response.status).toBe(200);
+        expect((await messages(workspace)).map((m) => m.content)).toEqual([
+          "hello",
+        ]);
+        expect(
+          (await waitingFollowUps(workspace)).map((row) => row.kind),
+        ).toEqual(["instagram.echo", "instagram.profile", "instagram.read"]);
+        // The redelivery of an acknowledged webhook adds nothing.
+        await postMetaWebhook(
+          loaded,
+          instagramDelivery(
+            igId,
+            echoOf(igId, customer, { mid: "m_app", text: "From the app" }),
+          ),
+        );
+        expect(await waitingFollowUps(workspace)).toHaveLength(3);
+        await settleInstagramBackgroundWork();
+        expect(await waitingFollowUps(workspace)).toEqual([]);
+        expect(
+          (await messages(workspace)).map((m) => [m.content, m.status]),
+        ).toEqual([
+          ["hello", "delivered"],
+          ["From the app", "read"],
+        ]);
       });
     },
   );
@@ -2012,12 +2181,17 @@ describe("Instagram: sending", () => {
           last_error_code: "instagram_recipient_unavailable",
           message_status: "failed",
         });
+        // A restriction is not a throttle: failed once, never retried.
         meta.nextSend = () =>
-          Response.json({ error: { code: 190 } }, { status: 401 });
-        expect(await outcome("revoked")).toMatchObject({
+          Response.json({ error: { code: 613 } }, { status: 400 });
+        const restrictedAt = meta.sends.length;
+        expect(await outcome("restricted")).toMatchObject({
           intent_status: "failed",
-          last_error_code: "instagram_token_invalid",
+          last_error_code: "instagram_sending_restricted",
+          message_status: "failed",
         });
+        await drainOutbound();
+        expect(meta.sends).toHaveLength(restrictedAt + 1);
 
         // No answer at all: it may have been delivered, so it is neither
         // failed nor sent again.
@@ -2061,19 +2235,19 @@ describe("Instagram: sending", () => {
         );
         expect((await intentOf(workspace, "lost")).message_status).toBe("read");
 
-        // The echo landed while the request was still waiting to give up:
-        // the transport finds it and never reports the send as unknown.
+        // The echo lands while the request is still waiting to give up:
+        // it is held until the send has an outcome, then settles it.
         meta.nextSend = async () => {
-          await postMetaWebhook(
-            loaded,
-            instagramDelivery(
-              igId,
-              echoOf(igId, customer, { mid: "m_in_time", text: "in time" }),
-            ),
+          await deliver(
+            igId,
+            echoOf(igId, customer, { mid: "m_in_time", text: "in time" }),
           );
           throw new Error("socket hang up");
         };
-        expect(await outcome("in time")).toMatchObject({
+        expect((await outcome("in time")).intent_status).toBe("uncertain");
+        await ageFollowUps(workspace, 2_000);
+        await settleInstagramBackgroundWork();
+        expect(await intentOf(workspace, "in time")).toMatchObject({
           intent_status: "confirmed",
           message_status: "sent",
           external_message_id: "m_in_time",
@@ -2081,6 +2255,99 @@ describe("Instagram: sending", () => {
         expect(
           (await messages(workspace)).filter((m) => m.content === "in time"),
         ).toHaveLength(1);
+
+        // A message typed in the app with the words of a send that already
+        // has its ID is a message of its own.
+        meta.nextSend = () =>
+          Response.json({ recipient_id: "1", message_id: "m_answered" });
+        expect((await outcome("twice")).external_message_id).toBe("m_answered");
+        await deliver(
+          igId,
+          echoOf(igId, customer, { mid: "m_typed_later", text: "twice" }),
+        );
+        expect(
+          (await messages(workspace))
+            .filter((m) => m.content === "twice")
+            .map((m) => m.external_message_id)
+            .sort(),
+        ).toEqual(["m_answered", "m_typed_later"]);
+      });
+    },
+  );
+
+  integration(
+    "a dead token flags the account, and a new token keeps the history",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId, igId, accountId } = await connect(workspace);
+        const customer = newCustomer();
+        await deliver(
+          igId,
+          fromCustomer(igId, customer, {
+            message: { mid: "m_in", text: "hello" },
+          }),
+        );
+        const conversationId = await conversationOf(workspace);
+        const account = () =>
+          workspace.tenantDb
+            .selectFrom("channel_accounts")
+            .select(["status", "provider_status"])
+            .where("id", "=", accountId)
+            .executeTakeFirst();
+        meta.nextSend = () =>
+          Response.json({ error: { code: 190 } }, { status: 401 });
+        expect(
+          (
+            await send(workspace, conversationId, "revoked", {
+              content: "reply",
+            })
+          ).status,
+        ).toBe(202);
+        await drainOutbound();
+        expect(await intentOf(workspace, "revoked")).toMatchObject({
+          intent_status: "failed",
+          last_error_code: "instagram_token_invalid",
+        });
+        expect(await account()).toEqual({
+          status: "error",
+          provider_status: "instagram_token_invalid",
+        });
+        // Connecting the same account again with a new token repairs it in
+        // place: same account, same conversation, same messages.
+        const replacement = await connectRequest(workspace, pageId, {
+          accessToken: `${TOKEN}_replacement`,
+        });
+        expect(replacement.status).toBe(201);
+        expect(await json(replacement)).toMatchObject({
+          data: { id: accountId, status: "connected" },
+        });
+        expect(await conversationOf(workspace)).toBe(conversationId);
+        expect(await messages(workspace)).toHaveLength(2);
+
+        // A token error that comes back for the old token, after it was
+        // replaced, does not switch the repaired account off.
+        let replaced = false;
+        meta.nextSend = async () => {
+          const pause = await app.request(
+            `/api/channel-accounts/${accountId}/disconnect`,
+            { method: "POST", headers: workspace.headers },
+          );
+          const again = await connectRequest(workspace, pageId, {
+            accessToken: `${TOKEN}_second`,
+          });
+          replaced = pause.status === 200 && again.status === 201;
+          return Response.json({ error: { code: 190 } }, { status: 401 });
+        };
+        expect(
+          (await send(workspace, conversationId, "late", { content: "x" }))
+            .status,
+        ).toBe(202);
+        await drainOutbound();
+        expect(replaced).toBe(true);
+        expect(await account()).toEqual({
+          status: "connected",
+          provider_status: null,
+        });
       });
     },
   );

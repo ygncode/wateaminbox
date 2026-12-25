@@ -10,7 +10,11 @@ import {
   MetaLocalFailureError,
   toMetaActionFailure,
 } from "../core/errors.js";
-import { type MetaGraphClient, MetaGraphError } from "../core/graph.js";
+import {
+  type MetaGraphClient,
+  MetaGraphError,
+  metaRetryAfterMs,
+} from "../core/graph.js";
 import { isRecord } from "../core/webhook.js";
 import {
   INSTAGRAM_IMAGE_LIMIT_BYTES,
@@ -84,13 +88,13 @@ export interface InstagramTransportPorts {
     messageId: string,
   ): Promise<void>;
   /**
-   * The `mid` of the echo Instagram delivered for this intent's message, if
-   * one has arrived. Asked only when a send got no answer: the echo is then
-   * the proof that the message went out after all.
+   * Meta said the access token is dead. The host checks it is still the
+   * account's current token before it marks the account as needing a new one.
    */
-  findEchoedMessageId?(
-    intent: OutboundMessageIntent,
-  ): Promise<string | null | undefined>;
+  onTokenInvalid?(
+    target: InstagramOutboundTarget,
+    accessToken: string,
+  ): Promise<void>;
 }
 
 /**
@@ -152,15 +156,16 @@ export const INSTAGRAM_SEND_ERROR_CODES: Readonly<Record<number, string>> = {
 };
 
 /**
- * Subcodes that say more than their code does. 2018278 and 2018108: outside
- * the allowed window after all (clocks differ, or the Human Agent permission
- * is missing). 2534022: the same, in Instagram's own numbering. 2018001 and
- * 2534014: the person cannot be found or reached. 2534068: a feature Meta
+ * Subcodes that say more than their code does. 2018278: outside the allowed
+ * window after all (clocks differ, or the Human Agent permission is
+ * missing). 2534022: the same, in Instagram's own numbering. 2018108 ("this
+ * person can't receive your messages right now"), 2018001 and 2534014: the
+ * person cannot be found or reached. 2534068: a feature Meta
  * has not switched on for this account.
  */
 const INSTAGRAM_SEND_ERROR_SUBCODES: Readonly<Record<number, string>> = {
   2018278: INSTAGRAM_WINDOW_CLOSED_CODE,
-  2018108: INSTAGRAM_WINDOW_CLOSED_CODE,
+  2018108: "instagram_recipient_unavailable",
   2534022: INSTAGRAM_WINDOW_CLOSED_CODE,
   2018001: "instagram_recipient_unavailable",
   2534014: "instagram_recipient_unavailable",
@@ -198,8 +203,10 @@ export class InstagramTransport implements MetaOutboundTransport {
     // after one, a blind retry could deliver it twice.
     let sendAttempted = false;
     let partsDelivered = 0;
+    let accessToken: string | undefined;
     try {
       const context = await this.#ports.resolveOutboundContext(intent);
+      accessToken = context.accessToken;
       if (!isInstagramScopedId(context.recipient)) {
         throw new MetaLocalFailureError("instagram_conversation_invalid");
       }
@@ -288,17 +295,12 @@ export class InstagramTransport implements MetaOutboundTransport {
         externalIdentityScope: INSTAGRAM_MESSAGE_SCOPE,
       };
     } catch (error) {
+      await this.#reportInvalidToken(error, intent, accessToken);
       const failure = classifyInstagramFailure(error, sendAttempted);
-      if (failure.outcome === "uncertain") {
-        const echoed = await this.#echoedMessageId(intent);
-        if (echoed) {
-          return {
-            outcome: "confirmed",
-            externalMessageId: echoed,
-            externalIdentityScope: INSTAGRAM_MESSAGE_SCOPE,
-          };
-        }
-      }
+      // An "uncertain" outcome is not looked into here. There is no
+      // idempotency key to retry with; the echo Instagram delivers for a
+      // message that did go out is what settles it, and the host holds that
+      // echo until this send has an outcome.
       if (partsDelivered > 0 && failure.outcome === "transient_failure") {
         // Retrying would deliver the first part a second time. The message
         // is failed instead, and the sender decides whether to send again.
@@ -319,6 +321,7 @@ export class InstagramTransport implements MetaOutboundTransport {
         errorCode: "instagram_action_unsupported",
       };
     }
+    let accessToken: string | undefined;
     try {
       let senderAction: InstagramSenderAction;
       if (action.operation === "reaction") {
@@ -353,6 +356,7 @@ export class InstagramTransport implements MetaOutboundTransport {
         };
       }
       const context = await this.#ports.resolveOutboundContext(action);
+      accessToken = context.accessToken;
       if (!isInstagramScopedId(context.recipient)) {
         throw new MetaLocalFailureError("instagram_conversation_invalid");
       }
@@ -370,29 +374,30 @@ export class InstagramTransport implements MetaOutboundTransport {
       );
       return { outcome: "confirmed" };
     } catch (error) {
-      return toMetaActionFailure(
+      await this.#reportInvalidToken(error, action, accessToken);
+      const failure = toMetaActionFailure(
         // Reacting, or showing "typing" or "seen", twice changes nothing, so
-        // an unanswered request is simply retried.
+        // an unanswered request may simply be repeated.
         classifyInstagramFailure(error, false),
       );
+      // A "seen" mark or a typing signal is a courtesy of the moment. One
+      // that could not be given is dropped, never queued to be given late.
+      return action.operation !== "reaction" &&
+        failure.outcome === "transient_failure"
+        ? { outcome: "permanent_failure", errorCode: failure.errorCode }
+        : failure;
     }
   }
 
-  /**
-   * Whether the echo of an unanswered send has already come back.
-   *
-   * There is no idempotency key to retry with, so without this an answer
-   * lost on the way back leaves a delivered message marked "unconfirmed".
-   * The echo usually lands within a second, well inside the time the
-   * request took to give up.
-   */
-  async #echoedMessageId(
-    intent: OutboundMessageIntent,
-  ): Promise<string | undefined> {
-    try {
-      return (await this.#ports.findEchoedMessageId?.(intent)) ?? undefined;
-    } catch {
-      return undefined;
+  async #reportInvalidToken(
+    error: unknown,
+    target: InstagramOutboundTarget,
+    accessToken: string | undefined,
+  ): Promise<void> {
+    if (accessToken && error instanceof MetaGraphError && error.tokenInvalid) {
+      await this.#ports
+        .onTokenInvalid?.(target, accessToken)
+        .catch(() => undefined);
     }
   }
 
@@ -410,7 +415,30 @@ export class InstagramTransport implements MetaOutboundTransport {
   }
 }
 
+/** The one subcode of error 613 that means "slow down and try again". */
+const THROTTLED_SUBCODE = 2534040;
+
 function classifyInstagramFailure(error: unknown, sendAttempted: boolean) {
+  if (
+    error instanceof MetaGraphError &&
+    error.kind === "http" &&
+    error.code === 613
+  ) {
+    // 613 covers both a passing throttle and a restriction Meta placed on
+    // the account. Only the first is worth repeating; a restricted account
+    // retried every minute sends nothing, and delivers stale replies the day
+    // the restriction lifts.
+    return error.subcode === THROTTLED_SUBCODE
+      ? {
+          outcome: "transient_failure" as const,
+          errorCode: "instagram_rate_limited",
+          retryAfterMs: metaRetryAfterMs(error),
+        }
+      : {
+          outcome: "permanent_failure" as const,
+          errorCode: "instagram_sending_restricted",
+        };
+  }
   if (
     error instanceof MetaGraphError &&
     error.kind === "http" &&

@@ -42,30 +42,18 @@ export interface InstagramAdapterDependencies extends MetaAdapterDependencies {
     humanAgent: boolean;
   }>;
   /**
-   * Decide what a delivery's echoes and message references are, against
-   * what the host has stored, and return every event to apply.
+   * The host takes a delivery's echoes and message references itself.
    *
-   * Instagram reports each message of the account back, whoever sent it.
-   * Only the host knows which of those it sent itself (and must not store
-   * again) and which a person typed in the Instagram app (and must appear).
-   * Likewise only the host knows whether a reaction, a read receipt or an
-   * unsend names a message it holds. Without this, everything is turned
-   * into events as it is: see {@link instagramUnresolvedEvents}.
+   * Instagram reports each message of the account back, whoever sent it, and
+   * marks none of them. Only a host can tell which it sent itself (and must
+   * not store again) and which a person typed in the Instagram app (and must
+   * appear); likewise only a host knows whether a reaction, a read receipt
+   * or an unsend names a message it holds. A host that sets this reads them
+   * with `normalizeInstagramDelivery` and `normalizeDelivery` returns only
+   * what people wrote. Without it everything is turned into events as it
+   * is: see {@link instagramUnresolvedEvents}.
    */
-  resolveDelivery?: (
-    context: MetaNormalizationContext,
-    normalization: InstagramNormalization,
-  ) => Promise<NormalizedChannelEvent[]>;
-  /**
-   * Called once a delivery's events are decided, with the people who wrote
-   * in it, so the host can do what has to wait until the delivery is stored
-   * (look people up by name, tell open screens). Best effort: must not
-   * throw or block.
-   */
-  observeDelivery?: (
-    context: MetaNormalizationContext,
-    senders: readonly string[],
-  ) => void;
+  hostResolvesFollowUp?: boolean;
 }
 
 export class InstagramAdapter extends MetaChannelAdapter {
@@ -73,56 +61,26 @@ export class InstagramAdapter extends MetaChannelAdapter {
   readonly webhookObject = "instagram" as const;
 
   readonly #resolveConversationWindow?: InstagramAdapterDependencies["resolveConversationWindow"];
-  readonly #resolveDelivery?: InstagramAdapterDependencies["resolveDelivery"];
-  readonly #observeDelivery?: InstagramAdapterDependencies["observeDelivery"];
+  readonly #hostResolvesFollowUp: boolean;
 
   constructor(dependencies: InstagramAdapterDependencies) {
     super(dependencies);
     this.#resolveConversationWindow = dependencies.resolveConversationWindow;
-    this.#resolveDelivery = dependencies.resolveDelivery;
-    this.#observeDelivery = dependencies.observeDelivery;
+    this.#hostResolvesFollowUp = dependencies.hostResolvesFollowUp === true;
   }
 
   splitEntry(entry: MetaWebhookEntry): MetaRoutedDelivery[] {
     return splitInstagramEntry(entry);
   }
 
-  async normalizeDelivery(
+  normalizeDelivery(
     delivery: MetaRoutedDelivery,
     context: MetaNormalizationContext,
-  ): Promise<NormalizedChannelEvent[]> {
+  ): NormalizedChannelEvent[] {
     const normalization = normalizeInstagramDelivery(delivery, context);
-    let events: NormalizedChannelEvent[];
-    if (
-      this.#resolveDelivery &&
-      (normalization.echoes.length > 0 || normalization.references.length > 0)
-    ) {
-      try {
-        events = await this.#resolveDelivery(context, normalization);
-      } catch {
-        // The host could not say what the echoes and references are. What
-        // people wrote is kept; guessing at the rest could store one of the
-        // account's own messages a second time.
-        events = normalization.events;
-      }
-    } else if (this.#resolveDelivery) {
-      events = normalization.events;
-    } else {
-      events = instagramUnresolvedEvents(normalization, context);
-    }
-    if (
-      this.#observeDelivery &&
-      (normalization.senders.length > 0 ||
-        normalization.echoes.length > 0 ||
-        normalization.references.length > 0)
-    ) {
-      try {
-        this.#observeDelivery(context, normalization.senders);
-      } catch {
-        // An observer's fault must never cost the delivery its events.
-      }
-    }
-    return events;
+    return this.#hostResolvesFollowUp
+      ? normalization.events
+      : instagramUnresolvedEvents(normalization, context);
   }
 
   async resolveCapabilities(
@@ -156,7 +114,7 @@ export class InstagramAdapter extends MetaChannelAdapter {
  * reference for one about a message stored under the ID it names.
  *
  * This is what an adapter without a host does. A host that sends messages
- * must supply `resolveDelivery` instead, or its own sends come back as
+ * must set `hostResolvesFollowUp` instead, or its own sends come back as
  * second copies.
  */
 export function instagramUnresolvedEvents(

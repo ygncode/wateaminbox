@@ -86,17 +86,11 @@ export abstract class MetaChannelAdapter implements ChannelAdapter {
   /** Split one webhook entry into the accounts it concerns. Never throws. */
   abstract splitEntry(entry: MetaWebhookEntry): MetaRoutedDelivery[];
 
-  /**
-   * Normalize one account's share of an entry.
-   *
-   * May answer asynchronously: a channel whose deliveries only make sense
-   * against what the host has stored (Instagram's echoes of the account's
-   * own messages) asks the host before it answers.
-   */
+  /** Normalize one account's share of an entry. */
   abstract normalizeDelivery(
     delivery: MetaRoutedDelivery,
     context: MetaNormalizationContext,
-  ): NormalizedChannelEvent[] | Promise<NormalizedChannelEvent[]>;
+  ): NormalizedChannelEvent[];
 
   abstract resolveCapabilities(
     context: CapabilityContext,
@@ -129,10 +123,10 @@ export abstract class MetaChannelAdapter implements ChannelAdapter {
       for (const delivery of this.splitEntry(entry)) {
         if (delivery.externalAccountId !== externalAccountId) continue;
         events.push(
-          ...(await this.normalizeDelivery(delivery, {
+          ...this.normalizeDelivery(delivery, {
             ...input.trustedContext,
             receivedAt: input.receivedAt,
-          })),
+          }),
         );
       }
     }

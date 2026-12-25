@@ -18,21 +18,26 @@ import {
   type InstagramTransportPorts,
   type InstagramUserProfile,
   inspectMetaAccessToken,
-  instagramFileNameFromUrl,
   instagramReferenceEvents,
   instagramThreadKey,
   isInstagramScopedId,
   isMetaObjectId,
   isUsableMetaAccessToken,
+  fileNameFromUrl,
   type MetaGraphClient,
   MetaLocalFailureError,
   type MetaNormalizationContext,
+  normalizeInstagramDelivery,
   splitInstagramText,
   subscribeInstagramPage,
   unsubscribeInstagramPage,
 } from "@wateaminbox/adapter-meta";
 import { db, type TenantDatabase } from "@wateaminbox/database";
-import type { NormalizedChannelEvent } from "@wateaminbox/shared";
+import {
+  assertNormalizedChannelEvent,
+  type NormalizedChannelEvent,
+} from "@wateaminbox/shared";
+import { createHash } from "node:crypto";
 import { type Kysely, sql } from "kysely";
 import { z } from "zod";
 import { createLogger, formatError } from "../../../lib/logger.js";
@@ -47,7 +52,15 @@ import {
 } from "../../../services/channel-message-fanout.service.js";
 import { broadcastToConversationViewers } from "../../../services/message-broadcast.service.js";
 import { getTenantConnection } from "../../../services/tenant.service.js";
+import { applyNormalizedChannelEvent } from "../../application/event-processor.js";
 import { META_ACCESS_TOKEN_CREDENTIAL, type MetaAppConfig } from "./config.js";
+import {
+  createMetaFollowUpLane,
+  type MetaFollowUpJob,
+  type MetaFollowUpOutcome,
+  type MetaFollowUpRun,
+  pendingFollowUps,
+} from "./follow-up-lane.js";
 import { type MetaChannelModule, MetaConnectError } from "./module.js";
 import {
   assertTokenBelongsToApp,
@@ -86,14 +99,17 @@ const ATTACHMENT_URL_TTL_SECONDS = 10 * 60;
 const MAX_READ_MESSAGES = 200;
 /** People looked up by name per delivery; the rest wait for the avatar pass. */
 const MAX_PROFILE_LOOKUPS = 10;
+/** People named per delivery. */
+const MAX_PROFILE_SENDERS = 50;
 /**
  * How far back a send whose answer was lost can still be claimed by its
  * echo. Instagram echoes within seconds; anything older is another message.
  */
 const ECHO_SETTLE_WINDOW_MS = 15 * 60 * 1000;
+/** The durable inbox scope of this channel's follow-up work. */
+const FOLLOW_UP_SCOPE = "instagram:follow-up:v1";
 
-/** `messages.metadata` keys this channel keeps. */
-const ECHO_METADATA_KEY = "instagramEchoMessageId";
+/** `messages.metadata` key: the Instagram IDs one stored message is made of. */
 const PARTS_METADATA_KEY = "instagramPartMessageIds";
 /** `contact_endpoints.provider_metadata` key of a person's handle. */
 const USERNAME_METADATA_KEY = "username";
@@ -229,17 +245,61 @@ const ports: InstagramTransportPorts = {
       .execute();
   },
 
-  async findEchoedMessageId(intent) {
-    if (!intent.messageId) return null;
-    const row = await getTenantConnection(intent.companyId)
-      .selectFrom("messages")
-      .select(sql<string | null>`metadata ->> ${ECHO_METADATA_KEY}`.as("mid"))
-      .where("id", "=", intent.messageId)
-      .where("channel_account_id", "=", intent.channelAccountId)
-      .executeTakeFirst();
-    return row?.mid || null;
-  },
+  onTokenInvalid: markInstagramTokenInvalid,
 };
+
+/**
+ * Meta said the token is dead: show the account as needing a new one.
+ *
+ * Only while it is still the account's current token. A send that was
+ * already on its way with the old token must not switch off an account
+ * whose token was replaced in the meantime.
+ */
+async function markInstagramTokenInvalid(
+  target: { companyId: string; channelAccountId: string },
+  accessToken: string,
+): Promise<void> {
+  try {
+    const tenantDb = getTenantConnection(target.companyId);
+    await tenantDb.transaction().execute(async (trx) => {
+      const connected = await trx
+        .selectFrom("channel_accounts")
+        .select("id")
+        .where("id", "=", target.channelAccountId)
+        .where("channel", "=", "instagram")
+        .where("provider", "=", "meta_cloud")
+        .where("status", "=", "connected")
+        .where("archived_at", "is", null)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!connected) return;
+      const current = await readChannelCredential(
+        trx,
+        target.companyId,
+        target.channelAccountId,
+        META_ACCESS_TOKEN_CREDENTIAL,
+      );
+      if (current !== accessToken) return;
+      await trx
+        .updateTable("channel_accounts")
+        .set({
+          status: "error",
+          provider_status: "instagram_token_invalid",
+          updated_at: new Date(),
+        })
+        .where("id", "=", target.channelAccountId)
+        .execute();
+    });
+  } catch {
+    logger.warn(
+      {
+        companyId: target.companyId,
+        channelAccountId: target.channelAccountId,
+      },
+      "Could not record Instagram credential failure",
+    );
+  }
+}
 
 /** The stored message an Instagram message ID belongs to, if any. */
 async function findStoredMessage(
@@ -306,7 +366,7 @@ function comparable(value: string): string {
 
 /** Which part of a send an echo is: the message itself, or a piece of it. */
 function echoRole(
-  echo: InstagramEcho,
+  echo: Pick<InstagramEcho, "text" | "hasAttachments">,
   message: { normalized_type: string | null; text_content: string | null },
 ): "message" | "part" | null {
   const media = (message.normalized_type ?? "text") !== "text";
@@ -321,41 +381,57 @@ function echoRole(
   return !media && index === pieces.length - 1 ? "message" : "part";
 }
 
+type EchoDecision =
+  /** One of our own sends; nothing to store. */
+  | "ours"
+  /** Sent from the Instagram app or another tool; store it. */
+  | "foreign"
+  /** A send of ours is still in flight; its answer will settle the question. */
+  | "undecided";
+
 /**
- * Whether an echo is the account's own send coming back, and if so, make
- * sure the send knows.
+ * Whether an echo is the account's own send coming back.
  *
  * Instagram reports every message of the account - those this application
  * sent and those a person typed in the Instagram app - the same way, and
- * (unlike Messenger) gives nothing to mark our own with. So an echo is ours
- * when its ID is one a send already recorded, or when it matches a send to
- * the same person whose answer has not arrived yet. For a send whose answer
- * never arrives, the echo is the only proof it went out, and settles it.
+ * (unlike Messenger, whose sends carry a reference) gives nothing to mark
+ * our own with. The decision is therefore made against what is stored, in
+ * this order:
+ *
+ * 1. The ID is one a send of ours already has, or recorded as one of its
+ *    parts: ours. A send that has its ID is never matched any other way, so
+ *    a message typed in the app is never mistaken for it.
+ * 2. A send of ours to this person is still with the dispatcher: undecided.
+ *    Its answer arrives within seconds and brings the ID, which makes this
+ *    case 1 or case 4. Nothing is guessed from the text meanwhile.
+ * 3. A send to this person was given up on as "outcome unknown" and its
+ *    content matches: ours, and the echo - the only proof that it went out -
+ *    settles it.
+ * 4. Otherwise: somebody else sent it.
  */
-async function claimEcho(
+async function decideEcho(
   tenantDb: Kysely<TenantDatabase>,
-  context: MetaNormalizationContext,
-  echo: InstagramEcho,
-): Promise<boolean> {
+  run: { companyId: string; channelAccountId: string; final: boolean },
+  echo: Pick<InstagramEcho, "igsid" | "messageId" | "text" | "hasAttachments">,
+): Promise<EchoDecision> {
   const conversation = await tenantDb
     .selectFrom("conversations")
     .select("id")
-    .where("channel_account_id", "=", context.channelAccountId)
+    .where("channel_account_id", "=", run.channelAccountId)
     .where("client_thread_key", "=", instagramThreadKey(echo.igsid))
     .executeTakeFirst();
   const stored = await findStoredMessage(
     tenantDb,
-    context.channelAccountId,
+    run.channelAccountId,
     conversation?.id ?? null,
     echo.messageId,
   );
-  if (stored) return stored.own;
-  if (!conversation) return false;
+  // Our own, or already stored as an app-sent message by an earlier run.
+  if (stored) return "ours";
+  if (!conversation) return "foreign";
 
   return tenantDb.transaction().execute(async (trx) => {
-    // Sends to this person that are out and unanswered: still with the
-    // dispatcher, or given up on as "outcome unknown".
-    const candidates = await trx
+    const unanswered = await trx
       .selectFrom("outbound_message_intents as intent")
       .innerJoin("messages as message", "message.id", "intent.message_id")
       .select([
@@ -364,9 +440,8 @@ async function claimEcho(
         "message.id as message_id",
         "message.normalized_type",
         "message.text_content",
-        "message.metadata",
       ])
-      .where("intent.channel_account_id", "=", context.channelAccountId)
+      .where("intent.channel_account_id", "=", run.channelAccountId)
       .where("intent.conversation_id", "=", conversation.id)
       .where("intent.operation", "=", "send")
       .where("intent.status", "in", ["dispatching", "uncertain"])
@@ -379,43 +454,31 @@ async function claimEcho(
       .orderBy("intent.created_at")
       .forUpdate("intent")
       .execute();
-    for (const candidate of candidates) {
+    // `final`: the echo has waited as long as it may; a send still shown as
+    // in flight by then is treated like one that was given up on.
+    if (
+      !run.final &&
+      unanswered.some((intent) => intent.intent_status === "dispatching")
+    ) {
+      return "undecided";
+    }
+    for (const candidate of unanswered) {
       const role = echoRole(echo, candidate);
       if (!role) continue;
-      const metadata = (candidate.metadata ?? {}) as Record<string, unknown>;
-      if (role === "part") {
+      // A send still with the dispatcher keeps its outcome: the echo is
+      // only noted as belonging to it, so it is not stored a second time.
+      if (role === "part" || candidate.intent_status === "dispatching") {
         await trx
           .updateTable("messages")
           .set({ metadata: appendPartId(echo.messageId) })
           .where("id", "=", candidate.message_id)
           .execute();
-        return true;
+        return "ours";
       }
-      // Already claimed by an earlier echo: this one is another message.
-      if (
-        typeof metadata[ECHO_METADATA_KEY] === "string" &&
-        metadata[ECHO_METADATA_KEY] !== echo.messageId
-      ) {
-        continue;
-      }
-      const note = JSON.stringify({ [ECHO_METADATA_KEY]: echo.messageId });
-      if (candidate.intent_status === "dispatching") {
-        // The answer may still come; the dispatcher owns the outcome. The
-        // ID is kept where the transport looks before it gives up.
-        await trx
-          .updateTable("messages")
-          .set({
-            metadata: sql`COALESCE(metadata, '{}'::jsonb) || ${note}::jsonb`,
-          })
-          .where("id", "=", candidate.message_id)
-          .execute();
-        return true;
-      }
-      // Given up on. The echo proves it went out, and names it.
       const settled = await trx
         .updateTable("messages")
         .set({
-          metadata: sql`(COALESCE(metadata, '{}'::jsonb) - 'error' - 'error_message') || ${note}::jsonb`,
+          metadata: sql`COALESCE(metadata, '{}'::jsonb) - 'error' - 'error_message'`,
           message_id: echo.messageId,
           external_message_id: echo.messageId,
           external_identity_scope: INSTAGRAM_MESSAGE_SCOPE,
@@ -437,47 +500,73 @@ async function claimEcho(
         .execute();
       await enqueueOutboundRealtimeFanout(
         trx,
-        context.companyId,
-        context.channelAccountId,
+        run.companyId,
+        run.channelAccountId,
         conversation.id,
         candidate.message_id,
       );
-      return true;
+      return "ours";
     }
-    return false;
+    return "foreign";
   });
 }
 
+/** Whether something not stored yet could still bring a message in. */
+async function messageMayStillArrive(
+  tenantDb: Kysely<TenantDatabase>,
+  channelAccountId: string,
+  conversationId: string | null,
+): Promise<boolean> {
+  // An echo waiting on a send, or not applied yet.
+  const echo = await pendingFollowUps(
+    tenantDb,
+    FOLLOW_UP_SCOPE,
+    channelAccountId,
+  )
+    .select("external_event_id")
+    .where("kind", "=", "instagram.echo")
+    .limit(1)
+    .executeTakeFirst();
+  if (echo) return true;
+  if (!conversationId) return false;
+  // A send whose answer, and so whose ID, is still outstanding.
+  const send = await tenantDb
+    .selectFrom("outbound_message_intents as intent")
+    .innerJoin("messages as message", "message.id", "intent.message_id")
+    .select("intent.id")
+    .where("intent.channel_account_id", "=", channelAccountId)
+    .where("intent.conversation_id", "=", conversationId)
+    .where("intent.operation", "=", "send")
+    .where("intent.status", "in", ["dispatching", "uncertain"])
+    .where(
+      "intent.updated_at",
+      ">",
+      new Date(Date.now() - ECHO_SETTLE_WINDOW_MS),
+    )
+    .where("message.external_message_id", "is", null)
+    .limit(1)
+    .executeTakeFirst();
+  return Boolean(send);
+}
+
 /**
- * The events for something that happened to a message Instagram named.
- *
- * Nothing is produced for a message that is not stored here: an event for
- * it would wait in the retry queue for a message that never comes.
+ * The events for something that happened to a message Instagram named, or
+ * null when the message is not stored here.
  */
 async function referenceEvents(
   tenantDb: Kysely<TenantDatabase>,
   context: MetaNormalizationContext,
   reference: InstagramMessageReference,
-  /** Message IDs this same delivery is about to store. */
-  arriving: ReadonlySet<string>,
-): Promise<NormalizedChannelEvent[]> {
-  if (arriving.has(reference.messageId)) {
-    return instagramReferenceEvents(reference, reference.messageId, context);
-  }
-  const conversation = await tenantDb
-    .selectFrom("conversations")
-    .select("id")
-    .where("channel_account_id", "=", context.channelAccountId)
-    .where("client_thread_key", "=", instagramThreadKey(reference.igsid))
-    .executeTakeFirst();
-  if (!conversation) return [];
+  conversationId: string | null,
+): Promise<NormalizedChannelEvent[] | null> {
+  if (!conversationId) return null;
   const stored = await findStoredMessage(
     tenantDb,
     context.channelAccountId,
-    conversation.id,
+    conversationId,
     reference.messageId,
   );
-  if (!stored?.externalMessageId) return [];
+  if (!stored?.externalMessageId) return null;
   const events = instagramReferenceEvents(
     reference,
     stored.externalMessageId,
@@ -489,7 +578,7 @@ async function referenceEvents(
       .selectFrom("messages")
       .select("external_message_id")
       .where("channel_account_id", "=", context.channelAccountId)
-      .where("conversation_id", "=", conversation.id)
+      .where("conversation_id", "=", conversationId)
       .where("external_identity_scope", "=", INSTAGRAM_MESSAGE_SCOPE)
       .where(
         sql<boolean>`provider_metadata ->> 'partOf' = ${reference.messageId}`,
@@ -514,7 +603,7 @@ async function referenceEvents(
       .selectFrom("messages")
       .select("external_message_id")
       .where("channel_account_id", "=", context.channelAccountId)
-      .where("conversation_id", "=", conversation.id)
+      .where("conversation_id", "=", conversationId)
       .where("direction", "=", "outbound")
       .where("external_identity_scope", "=", INSTAGRAM_MESSAGE_SCOPE)
       .where("external_message_id", "is not", null)
@@ -538,53 +627,10 @@ async function referenceEvents(
   return events;
 }
 
-/** What a delivery leaves to do once its events are stored. */
-interface DeliveryFollowUp {
-  /** Messages sent from the Instagram app, now shown as outbound. */
-  shown: InstagramEcho[];
-  /** Unsends and edits of stored messages. */
-  changed: Extract<
-    NormalizedChannelEvent,
-    { kind: "message.delete" | "message.edit" }
-  >[];
-}
-
-/** Every event of a delivery, decided against what is stored. */
-async function resolveDelivery(
-  context: MetaNormalizationContext,
-  normalization: InstagramNormalization,
-): Promise<{ events: NormalizedChannelEvent[] } & DeliveryFollowUp> {
-  const tenantDb = getTenantConnection(context.companyId);
-  const events = [...normalization.events];
-  const shown: InstagramEcho[] = [];
-  for (const echo of normalization.echoes) {
-    if (await claimEcho(tenantDb, context, echo)) continue;
-    // Somebody answered from the Instagram app, or another tool did.
-    events.push(...echo.events);
-    shown.push(echo);
-  }
-  const arriving = new Set<string>();
-  for (const event of events) {
-    if (event.kind === "message.upsert") {
-      arriving.add(event.payload.externalMessageId);
-    }
-  }
-  const changed: DeliveryFollowUp["changed"] = [];
-  for (const reference of normalization.references) {
-    for (const event of await referenceEvents(
-      tenantDb,
-      context,
-      reference,
-      arriving,
-    )) {
-      events.push(event);
-      if (event.kind === "message.delete" || event.kind === "message.edit") {
-        changed.push(event);
-      }
-    }
-  }
-  return { events, shown, changed };
-}
+type MessageChangeEvent = Extract<
+  NormalizedChannelEvent,
+  { kind: "message.delete" | "message.edit" }
+>;
 
 /**
  * Tell open screens that a stored message was unsent or edited.
@@ -595,7 +641,7 @@ async function resolveDelivery(
 async function announceChange(
   tenantDb: Kysely<TenantDatabase>,
   context: MetaNormalizationContext,
-  event: DeliveryFollowUp["changed"][number],
+  event: MessageChangeEvent,
 ): Promise<void> {
   const message = await tenantDb
     .selectFrom("messages as message")
@@ -649,8 +695,8 @@ async function announceChange(
  */
 async function recordAppSentActivity(
   tenantDb: Kysely<TenantDatabase>,
-  context: MetaNormalizationContext,
-  echo: InstagramEcho,
+  context: Pick<MetaNormalizationContext, "channelAccountId">,
+  echo: Pick<InstagramEcho, "messageId">,
 ): Promise<void> {
   const message = await tenantDb
     .selectFrom("messages as message")
@@ -769,24 +815,243 @@ async function nameMessages(
     .execute();
 }
 
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
+/**
+ * How long a reaction, receipt, unsend or edit waits for a message that a
+ * delivery racing with it may still be storing, when nothing else says the
+ * message is on its way.
+ */
+const REFERENCE_GRACE_MS = 30_000;
+
+/** Names the people of a delivery; set by the module, which has the client. */
+let nameSenders:
+  | ((
+      tenantDb: Kysely<TenantDatabase>,
+      context: { companyId: string; channelAccountId: string },
+      senders: readonly string[],
+    ) => Promise<void>)
+  | null = null;
+
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** The stored events of a job, checked again before they are applied. */
+function storedEvents(
+  value: unknown,
+  run: MetaFollowUpRun,
+): NormalizedChannelEvent[] {
+  const events: NormalizedChannelEvent[] = [];
+  for (const candidate of Array.isArray(value) ? value : []) {
+    assertNormalizedChannelEvent(candidate);
+    if (
+      candidate.companyId !== run.companyId ||
+      candidate.channelAccountId !== run.channelAccountId ||
+      candidate.provider !== "meta_cloud" ||
+      candidate.channel !== "instagram"
+    ) {
+      throw new Error("Instagram follow-up event names another account");
+    }
+    events.push(candidate);
+  }
+  return events;
+}
+
+async function applyEcho(
+  run: MetaFollowUpRun,
+  payload: Record<string, unknown>,
+): Promise<MetaFollowUpOutcome> {
+  const echo = record(payload.echo);
+  if (
+    !isInstagramScopedId(echo.igsid) ||
+    typeof echo.messageId !== "string" ||
+    !echo.messageId
+  ) {
+    return "drop";
+  }
+  const decision = await decideEcho(run.tenantDb, run, {
+    igsid: echo.igsid,
+    messageId: echo.messageId,
+    text: typeof echo.text === "string" ? echo.text : undefined,
+    hasAttachments: echo.hasAttachments === true,
+  });
+  if (decision === "undecided") return "wait";
+  if (decision === "ours") return "done";
+  // Somebody answered from the Instagram app, or another tool did.
+  for (const event of storedEvents(echo.events, run)) {
+    await applyNormalizedChannelEvent(run.tenantDb, event);
+  }
+  await recordAppSentActivity(run.tenantDb, run, {
+    messageId: echo.messageId,
+  });
+  return "done";
+}
+
+async function applyReference(
+  run: MetaFollowUpRun,
+  payload: Record<string, unknown>,
+): Promise<MetaFollowUpOutcome> {
+  const reference = record(
+    payload.reference,
+  ) as Partial<InstagramMessageReference>;
+  if (
+    !isInstagramScopedId(reference.igsid) ||
+    typeof reference.messageId !== "string" ||
+    typeof reference.stamp !== "string" ||
+    !["read", "delete", "edit", "react", "unreact"].includes(
+      String(reference.kind),
+    )
+  ) {
+    return "drop";
+  }
+  const context: MetaNormalizationContext = {
+    companyId: run.companyId,
+    channelAccountId: run.channelAccountId,
+    receivedAt:
+      typeof payload.receivedAt === "string"
+        ? payload.receivedAt
+        : run.receivedAt.toISOString(),
+  };
+  const conversation = await run.tenantDb
+    .selectFrom("conversations")
+    .select("id")
+    .where("channel_account_id", "=", run.channelAccountId)
+    .where("client_thread_key", "=", instagramThreadKey(reference.igsid))
+    .executeTakeFirst();
+  const events = await referenceEvents(
+    run.tenantDb,
+    context,
+    reference as InstagramMessageReference,
+    conversation?.id ?? null,
+  );
+  if (!events) {
+    // Not stored. Worth another look only while something could still
+    // bring the message in; otherwise it is a message from before the
+    // account was connected, and waiting would never end.
+    if (run.final) return "drop";
+    if (Date.now() - run.receivedAt.getTime() < REFERENCE_GRACE_MS) {
+      return "wait";
+    }
+    return (await messageMayStillArrive(
+      run.tenantDb,
+      run.channelAccountId,
+      conversation?.id ?? null,
+    ))
+      ? "wait"
+      : "drop";
+  }
+  for (const event of events) {
+    await applyNormalizedChannelEvent(run.tenantDb, event);
+    if (event.kind === "message.delete" || event.kind === "message.edit") {
+      await announceChange(run.tenantDb, context, event);
+    }
+  }
+  return "done";
+}
+
+async function applyFollowUp(
+  run: MetaFollowUpRun,
+): Promise<MetaFollowUpOutcome> {
+  const payload = record(run.payload);
+  switch (payload.type) {
+    case "echo":
+      return applyEcho(run, payload);
+    case "reference":
+      return applyReference(run, payload);
+    case "profile": {
+      const senders = (Array.isArray(payload.senders) ? payload.senders : [])
+        .filter(isInstagramScopedId)
+        .slice(0, MAX_PROFILE_SENDERS);
+      try {
+        await nameSenders?.(run.tenantDb, run, senders);
+      } catch (error) {
+        // Optional: the avatar pass names whoever this missed.
+        logger.warn(
+          {
+            err: formatError(error),
+            companyId: run.companyId,
+            channelAccountId: run.channelAccountId,
+          },
+          "Instagram profile could not be applied",
+        );
+      }
+      return "done";
+    }
+    default:
+      return "drop";
+  }
+}
 
 /**
- * Follow-up work started by deliveries and still running.
+ * Everything a delivery leaves to do beyond storing what people wrote:
+ * echoes, reactions, receipts, unsends, edits and naming people.
  *
- * It runs after the webhook has been answered, so Meta is never kept
- * waiting on a profile lookup. Bounded: under a flood of deliveries the
- * optional part is skipped, and the avatar pass names people later.
+ * It is written to the tenant's event inbox before the webhook is
+ * acknowledged and applied from there, so none of it is lost to a restart
+ * and none of it holds up the answer to Meta. Messenger keeps its echo and
+ * receipt work the same way, behind the same `reserveDeliveryFollowUp` hook.
  */
-const backgroundWork = new Set<Promise<void>>();
-const MAX_BACKGROUND_WORK = 50;
+const followUpLane = createMetaFollowUpLane({
+  scope: FOLLOW_UP_SCOPE,
+  channel: "instagram",
+  apply: applyFollowUp,
+});
 
-/** Resolves once every follow-up started so far has finished. For tests. */
-export async function settleInstagramBackgroundWork(): Promise<void> {
-  while (backgroundWork.size > 0) {
-    await Promise.allSettled([...backgroundWork]);
+/** The follow-up jobs of one delivery. Exported for tests. */
+export function instagramFollowUpJobs(
+  normalization: InstagramNormalization,
+  context: MetaNormalizationContext,
+): MetaFollowUpJob[] {
+  const jobs: MetaFollowUpJob[] = [];
+  for (const echo of normalization.echoes) {
+    jobs.push({
+      key: `echo:${echo.messageId}`,
+      kind: "echo",
+      payload: { type: "echo", echo: { ...echo } },
+    });
   }
+  for (const reference of normalization.references) {
+    jobs.push({
+      key: `reference:${reference.kind}:${reference.igsid}:${reference.messageId}:${reference.stamp}`,
+      kind: reference.kind,
+      payload: {
+        type: "reference",
+        reference: { ...reference },
+        receivedAt: context.receivedAt,
+      },
+    });
+  }
+  const senders = normalization.senders.slice(0, MAX_PROFILE_SENDERS);
+  if (senders.length > 0) {
+    jobs.push({
+      // One per delivery: each delivery that stores a message of a person
+      // rewrites their address from the webhook, which has no handle.
+      key: `profile:${createHash("sha256")
+        .update(
+          JSON.stringify([
+            senders,
+            normalization.events.map((event) => event.eventId),
+          ]),
+        )
+        .digest("hex")}`,
+      kind: "profile",
+      payload: { type: "profile", senders },
+    });
+  }
+  return jobs;
+}
+
+/** Apply due follow-up work now. For tests and the poller. */
+export function dispatchInstagramFollowUp() {
+  return followUpLane.dispatch();
+}
+
+export function initializeInstagramFollowUp(): void {
+  followUpLane.start();
+}
+
+export function shutdownInstagramFollowUp(): Promise<void> {
+  return followUpLane.stop();
 }
 
 /**
@@ -802,11 +1067,8 @@ export function createInstagramMetaModule(
   graph: MetaGraphClient,
 ): MetaChannelModule {
   /** Name the people who just wrote, and keep their handles in place. */
-  async function nameSenders(
-    tenantDb: Kysely<TenantDatabase>,
-    context: MetaNormalizationContext,
-    senders: readonly string[],
-  ): Promise<void> {
+  nameSenders = async (tenantDb, context, senders) => {
+    if (senders.length === 0) return;
     const known = await tenantDb
       .selectFrom("contact_endpoints")
       .select(["external_id", "display_name", "provider_metadata"])
@@ -871,76 +1133,7 @@ export function createInstagramMetaModule(
         );
       }
     }
-  }
-
-  async function followUp(
-    context: MetaNormalizationContext,
-    senders: readonly string[],
-    { shown, changed }: DeliveryFollowUp,
-  ): Promise<void> {
-    const tenantDb = getTenantConnection(context.companyId);
-    // The events of this delivery are being applied as this runs; give the
-    // rows a moment to exist.
-    await pause(250);
-    const step = async (name: string, run: () => Promise<void>) => {
-      try {
-        await run();
-      } catch (error) {
-        // Best effort throughout: the avatar pass names whoever was missed,
-        // and the next message moves the conversation in the list.
-        logger.warn(
-          {
-            err: formatError(error),
-            companyId: context.companyId,
-            channelAccountId: context.channelAccountId,
-          },
-          `Instagram ${name} could not be applied`,
-        );
-      }
-    };
-    for (const echo of shown) {
-      await step("app-sent message", () =>
-        recordAppSentActivity(tenantDb, context, echo),
-      );
-    }
-    for (const event of changed) {
-      await step("message change", () =>
-        announceChange(tenantDb, context, event),
-      );
-    }
-    if (senders.length > 0) {
-      await step("profile", () => nameSenders(tenantDb, context, senders));
-    }
-  }
-
-  function startFollowUp(
-    context: MetaNormalizationContext,
-    senders: readonly string[],
-    pending: DeliveryFollowUp,
-  ): void {
-    if (
-      senders.length === 0 &&
-      pending.shown.length === 0 &&
-      pending.changed.length === 0
-    ) {
-      return;
-    }
-    if (backgroundWork.size >= MAX_BACKGROUND_WORK) return;
-    const work = followUp(context, senders, pending).finally(() =>
-      backgroundWork.delete(work),
-    );
-    backgroundWork.add(work);
-  }
-
-  /**
-   * What the delivery being normalized leaves to do, for the follow-up the
-   * adapter starts once it has the delivery's events. Keyed by the context
-   * object the adapter passes to both hooks.
-   */
-  const pendingFollowUps = new WeakMap<
-    MetaNormalizationContext,
-    DeliveryFollowUp
-  >();
+  };
 
   const adapter = new InstagramAdapter({
     resolveAppSecret: () => app.appSecret,
@@ -971,22 +1164,7 @@ export function createInstagramMetaModule(
         humanAgent: humanAgentEnabled(account?.provider_metadata),
       };
     },
-    resolveDelivery: async (context, normalization) => {
-      const { events, ...pending } = await resolveDelivery(
-        context,
-        normalization,
-      );
-      pendingFollowUps.set(context, pending);
-      return events;
-    },
-    observeDelivery: (context, senders) => {
-      startFollowUp(
-        context,
-        senders,
-        pendingFollowUps.get(context) ?? { shown: [], changed: [] },
-      );
-      pendingFollowUps.delete(context);
-    },
+    hostResolvesFollowUp: true,
     outboundTransport: new InstagramTransport(graph, ports),
   });
 
@@ -1098,6 +1276,17 @@ export function createInstagramMetaModule(
       await unsubscribeInstagramPage(graph, accessToken, pageId);
     },
 
+    async reserveDeliveryFollowUp(tenantDb, delivery, context) {
+      await followUpLane.reserve(
+        tenantDb,
+        context.channelAccountId,
+        instagramFollowUpJobs(
+          normalizeInstagramDelivery(delivery, context),
+          context,
+        ),
+      );
+    },
+
     async downloadAttachment(request) {
       // The normalizer stored the CDN URL the webhook carried. It expires,
       // so the attachment queue fetches it as soon as the message is in;
@@ -1108,7 +1297,7 @@ export function createInstagramMetaModule(
       );
       return {
         ...downloaded,
-        fileName: instagramFileNameFromUrl(request.providerAttachmentId),
+        fileName: fileNameFromUrl(request.providerAttachmentId),
       };
     },
 

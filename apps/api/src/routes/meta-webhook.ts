@@ -207,7 +207,7 @@ async function deliver(
   };
   let events: NormalizedChannelEvent[];
   try {
-    events = await module.adapter.normalizeDelivery(delivery, context);
+    events = module.adapter.normalizeDelivery(delivery, context);
   } catch (error) {
     logger.warn(
       {

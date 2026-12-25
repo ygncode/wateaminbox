@@ -92,6 +92,98 @@ const ERROR_MESSAGES: Record<string, [key: string, fallback: string]> = {
     "chat.sendErrors.messengerRequestRejected",
     "Messenger rejected this message. Check its contents before trying again.",
   ],
+  instagram_window_closed: [
+    "chat.sendErrors.instagramWindowClosed",
+    "The Instagram reply window has closed. Wait for the customer to write again.",
+  ],
+  instagram_recipient_unavailable: [
+    "chat.sendErrors.instagramRecipientUnavailable",
+    "This person can’t receive your Instagram messages right now.",
+  ],
+  instagram_token_invalid: [
+    "chat.sendErrors.instagramTokenInvalid",
+    "The access token is no longer valid. Connect the same Instagram account with a new token in Settings → Connections.",
+  ],
+  instagram_credential_unavailable: [
+    "chat.sendErrors.instagramTokenInvalid",
+    "The access token is no longer valid. Connect the same Instagram account with a new token in Settings → Connections.",
+  ],
+  instagram_credential_key_unavailable: [
+    "chat.sendErrors.instagramTokenInvalid",
+    "The access token is no longer valid. Connect the same Instagram account with a new token in Settings → Connections.",
+  ],
+  instagram_sending_restricted: [
+    "chat.sendErrors.instagramSendingRestricted",
+    "Meta has restricted sending from this Instagram account. Check the account’s status before trying again.",
+  ],
+  instagram_permission_denied: [
+    "chat.sendErrors.instagramPermissionDenied",
+    "Meta denied this action. Check the app’s permissions and the access token.",
+  ],
+  instagram_media_rejected: [
+    "chat.sendErrors.instagramMediaRejected",
+    "Instagram did not accept this file. Send a JPEG or PNG image, or an MP4 video.",
+  ],
+  instagram_media_format_unsupported: [
+    "chat.sendErrors.instagramMediaRejected",
+    "Instagram did not accept this file. Send a JPEG or PNG image, or an MP4 video.",
+  ],
+  instagram_message_type_unsupported: [
+    "chat.sendErrors.instagramMediaRejected",
+    "Instagram did not accept this file. Send a JPEG or PNG image, or an MP4 video.",
+  ],
+  instagram_media_too_large: [
+    "chat.sendErrors.instagramMediaTooLarge",
+    "This file is too large for Instagram: images up to 8 MB, video and audio up to 25 MB.",
+  ],
+  instagram_attachment_missing: [
+    "chat.sendErrors.instagramAttachmentMissing",
+    "The file is no longer available. Attach it again.",
+  ],
+  instagram_attachment_unavailable: [
+    "chat.sendErrors.instagramAttachmentMissing",
+    "The file is no longer available. Attach it again.",
+  ],
+  instagram_partially_sent: [
+    "chat.sendErrors.instagramPartiallySent",
+    "Only part of this message was sent. Check the conversation, then send the rest again.",
+  ],
+  instagram_conversation_invalid: [
+    "chat.sendErrors.instagramConversationUnavailable",
+    "This Instagram conversation is unavailable. Check the connection and try again.",
+  ],
+  instagram_conversation_unavailable: [
+    "chat.sendErrors.instagramConversationUnavailable",
+    "This Instagram conversation is unavailable. Check the connection and try again.",
+  ],
+  instagram_text_too_long: [
+    "chat.sendErrors.instagramTextTooLong",
+    "This message is too long for Instagram. Shorten it or send it in several messages.",
+  ],
+  instagram_request_invalid: [
+    "chat.sendErrors.instagramRequestRejected",
+    "Instagram rejected this message. Check its contents before trying again.",
+  ],
+  instagram_message_empty: [
+    "chat.sendErrors.instagramRequestRejected",
+    "Instagram rejected this message. Check its contents before trying again.",
+  ],
+  instagram_error: [
+    "chat.sendErrors.instagramRequestRejected",
+    "Instagram rejected this message. Check its contents before trying again.",
+  ],
+  instagram_feature_unavailable: [
+    "chat.sendErrors.instagramFeatureUnavailable",
+    "Meta has not enabled this feature for the Instagram account.",
+  ],
+  instagram_reaction_unsupported: [
+    "chat.sendErrors.instagramReactionUnsupported",
+    "Instagram accepts only the heart reaction, and only within 24 hours of the customer’s last message.",
+  ],
+  instagram_rate_limited: [
+    "chat.sendErrors.rateLimit",
+    "Too many messages. Please try again later",
+  ],
   delivery_timeout: [
     "chat.sendErrors.deliveryTimeout",
     "Message delivery timed out",
@@ -110,8 +202,8 @@ export function getErrorMessage(
   customErrorMessage?: string,
 ): string {
   if (customErrorMessage) return customErrorMessage;
-  const code =
-    error && /^messenger_error_\d+$/.test(error) ? "messenger_error" : error;
+  // `<channel>_error_<n>`: a Meta error code this application has no name for.
+  const code = error?.replace(/^(messenger|instagram)_error_\d+$/, "$1_error");
   const [key, fallback] = ERROR_MESSAGES[code || ""] ?? ERROR_MESSAGES.unknown;
   return t(key, fallback);
 }

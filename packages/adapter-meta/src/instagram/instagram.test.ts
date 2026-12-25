@@ -23,7 +23,6 @@ import {
 import {
   INSTAGRAM_MESSAGE_SCOPE,
   type InstagramNormalization,
-  instagramFileNameFromUrl,
   instagramReferenceEvents,
   normalizeInstagramDelivery,
   splitInstagramEntry,
@@ -644,16 +643,6 @@ describe("Instagram inbound normalization", () => {
     expect(messages).toHaveLength(30);
     expect(messages[0]?.textContent?.length).toBe(8192);
   });
-
-  test("file names come only from a URL's last path segment", () => {
-    expect(
-      instagramFileNameFromUrl("https://cdn.fbsbx.com/a/b/c.pdf?x=1"),
-    ).toBe("c.pdf");
-    expect(
-      instagramFileNameFromUrl("https://cdn.fbsbx.com/a/"),
-    ).toBeUndefined();
-    expect(instagramFileNameFromUrl("not a url")).toBeUndefined();
-  });
 });
 
 describe("Instagram adapter ingress", () => {
@@ -752,57 +741,20 @@ describe("Instagram adapter ingress", () => {
     ]);
   });
 
-  test("the host decides what echoes and references are", async () => {
-    const seen: InstagramNormalization[] = [];
-    const observed: string[][] = [];
+  test("a host that takes the follow-up gets only what people wrote", () => {
     const adapter = new InstagramAdapter({
       resolveAppSecret: () => SECRET,
       resolveExternalAccountId: async () => ACCOUNT,
-      resolveDelivery: async (_context, normalization) => {
-        seen.push(normalization);
-        // Ours: the echo is dropped, only what people wrote is applied.
-        return normalization.events;
-      },
-      observeDelivery: (_context, senders) => {
-        observed.push([...senders]);
-      },
+      hostResolvesFollowUp: true,
     });
-    const events = await adapter.normalizeDelivery(
+    const events = adapter.normalizeDelivery(
       {
         externalAccountId: ACCOUNT,
         payload: {
           messaging: [
             echo({ mid: "m_ours", text: "our own send" }),
             fromCustomer({ message: { mid: "m_in", text: "thanks" } }),
-          ],
-        },
-      },
-      context,
-    );
-    expect(seen).toHaveLength(1);
-    expect(upserts(events).map((message) => message.textContent)).toEqual([
-      "thanks",
-    ]);
-    expect(observed).toEqual([[IGSID]]);
-  });
-
-  test("a host that cannot answer costs the echoes, never people's messages", async () => {
-    const adapter = new InstagramAdapter({
-      resolveAppSecret: () => SECRET,
-      resolveDelivery: async () => {
-        throw new Error("database is away");
-      },
-      observeDelivery: () => {
-        throw new Error("observer is broken");
-      },
-    });
-    const events = await adapter.normalizeDelivery(
-      {
-        externalAccountId: ACCOUNT,
-        payload: {
-          messaging: [
-            echo({ mid: "m_ours", text: "our own send" }),
-            fromCustomer({ message: { mid: "m_in", text: "thanks" } }),
+            fromCustomer({ read: { mid: "m_ours" } }),
           ],
         },
       },
@@ -811,6 +763,9 @@ describe("Instagram adapter ingress", () => {
     expect(upserts(events).map((message) => message.textContent)).toEqual([
       "thanks",
     ]);
+    expect(events.some((event) => event.kind === "delivery.update")).toBe(
+      false,
+    );
   });
 
   test("unresolved events cover everything a delivery holds", () => {
@@ -1031,6 +986,12 @@ function harness(
   );
   return { transport, calls, parts };
 }
+
+const graphError = (
+  status: number,
+  error: Record<string, unknown>,
+  headers: Record<string, string> = {},
+) => Response.json({ error }, { status, headers });
 
 function intent(
   normalizedPayload: Record<string, unknown>,
@@ -1299,12 +1260,6 @@ describe("Instagram outbound", () => {
       const { transport } = harness({ respond: response });
       return transport.send(intent({ messageType: "text", textContent: "hi" }));
     };
-    const graphError = (
-      status: number,
-      error: Record<string, unknown>,
-      headers: Record<string, string> = {},
-    ) => Response.json({ error }, { status, headers });
-
     expect(
       await answer(() =>
         graphError(400, { code: 10, error_subcode: 2534022, message: "x" }),
@@ -1331,7 +1286,11 @@ describe("Instagram outbound", () => {
     });
     expect(
       await answer(() =>
-        graphError(429, { code: 613 }, { "retry-after": "30" }),
+        graphError(
+          429,
+          { code: 613, error_subcode: 2534040 },
+          { "retry-after": "30" },
+        ),
       ),
     ).toEqual({
       outcome: "transient_failure",
@@ -1357,28 +1316,15 @@ describe("Instagram outbound", () => {
     });
   });
 
-  test("an unanswered send is confirmed when its echo already arrived", async () => {
-    const { transport } = harness({
-      respond: () => {
-        throw new Error("socket hang up");
-      },
-      ports: { findEchoedMessageId: async () => "m_from_echo" },
-    });
-    expect(
-      await transport.send(intent({ messageType: "text", textContent: "hi" })),
-    ).toEqual({
-      outcome: "confirmed",
-      externalMessageId: "m_from_echo",
-      externalIdentityScope: INSTAGRAM_MESSAGE_SCOPE,
-    });
-  });
-
   test("a file that fails after its caption is not retried", async () => {
     const { transport, calls } = harness({
       respond: (_call, index) =>
         index === 0
           ? Response.json({ recipient_id: IGSID, message_id: "m_caption" })
-          : Response.json({ error: { code: 613 } }, { status: 429 }),
+          : Response.json(
+              { error: { code: 613, error_subcode: 2534040 } },
+              { status: 429 },
+            ),
     });
     expect(
       await transport.send(
@@ -1506,7 +1452,7 @@ describe("Instagram outbound", () => {
       errorCode: "instagram_window_closed",
     });
     expect(late.calls).toHaveLength(0);
-    // An unanswered action is safe to repeat.
+    // A "seen" mark that could not be given is dropped, not queued.
     const lost = harness({
       respond: () => {
         throw new Error("timeout");
@@ -1517,9 +1463,63 @@ describe("Instagram outbound", () => {
         action("mark_read", { externalMessageId: "m" }),
       ),
     ).toEqual({
-      outcome: "transient_failure",
+      outcome: "permanent_failure",
       errorCode: "instagram_unavailable",
     });
+  });
+
+  test("a restricted account is failed, only a throttle is retried", async () => {
+    const answer = async (error: Record<string, unknown>) =>
+      harness({ respond: () => graphError(400, error) }).transport.send(
+        intent({ messageType: "text", textContent: "hi" }),
+      );
+    // Bare 613, or one with a subcode that names a restriction.
+    expect(await answer({ code: 613 })).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "instagram_sending_restricted",
+    });
+    expect(await answer({ code: 613, error_subcode: 1893063 })).toEqual({
+      outcome: "permanent_failure",
+      errorCode: "instagram_sending_restricted",
+    });
+    expect((await answer({ code: 613, error_subcode: 2534040 })).outcome).toBe(
+      "transient_failure",
+    );
+  });
+
+  test("a dead token is reported to the host, with the token it was", async () => {
+    const reported: string[] = [];
+    const dead = () =>
+      harness({
+        respond: () => graphError(401, { code: 190 }),
+        ports: {
+          onTokenInvalid: async (_target, accessToken) => {
+            reported.push(accessToken);
+          },
+        },
+      });
+    expect(
+      await dead().transport.send(
+        intent({ messageType: "text", textContent: "hi" }),
+      ),
+    ).toMatchObject({ outcome: "permanent_failure" });
+    await dead().transport.perform(
+      action("mark_read", { externalMessageId: "m" }),
+    );
+    expect(reported).toEqual([TOKEN, TOKEN]);
+    // Any other failure says nothing about the token.
+    const other = harness({
+      respond: () => graphError(400, { code: 100 }),
+      ports: {
+        onTokenInvalid: async () => {
+          reported.push("unexpected");
+        },
+      },
+    });
+    await other.transport.send(
+      intent({ messageType: "text", textContent: "hi" }),
+    );
+    expect(reported).toHaveLength(2);
   });
 
   test("an adapter without a transport answers, never throws", async () => {

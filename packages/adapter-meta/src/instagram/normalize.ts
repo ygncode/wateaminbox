@@ -8,6 +8,7 @@ import {
 } from "@wateaminbox/shared";
 import type { MetaNormalizationContext } from "../core/adapter.js";
 import { isMetaMediaUrl } from "../core/media.js";
+import { fileNameFromUrl } from "../messenger/normalize.js";
 import {
   isRecord,
   type MetaRoutedDelivery,
@@ -746,24 +747,10 @@ function attachmentPart(raw: unknown): MessagePart | null {
               status: "failed" as const,
               errorCode: "attachment_reference_rejected",
             }),
-        fileName:
-          kind === "document" ? instagramFileNameFromUrl(url) : undefined,
+        fileName: kind === "document" ? fileNameFromUrl(url) : undefined,
       },
     ],
   };
-}
-
-/** The last path segment of a URL, when it looks like a file name. */
-export function instagramFileNameFromUrl(value: string): string | undefined {
-  try {
-    const segment = decodeURIComponent(
-      new URL(value).pathname.split("/").pop() ?? "",
-    );
-    const clean = segment.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 200);
-    return /\.[A-Za-z0-9]{1,8}$/.test(clean) ? clean : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function postbackEvents(
