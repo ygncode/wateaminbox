@@ -19,7 +19,6 @@ import {
   fileNameFromUrl,
   MESSENGER_MESSAGE_SCOPE,
   MESSENGER_SEND_METADATA_PREFIX,
-  messengerStatusEvents,
   normalizeMessengerDelivery,
   splitMessengerEntry,
 } from "./normalize";
@@ -481,26 +480,6 @@ describe("Messenger inbound normalization", () => {
         messageIds: [],
       },
     ]);
-  });
-
-  test("status events for covered messages are stable across receipts", () => {
-    const first = messengerStatusEvents(["m_a"], "read", context);
-    const later = messengerStatusEvents(["m_a"], "read", {
-      ...context,
-      receivedAt: "2026-09-09T00:00:00.000Z",
-    });
-    expect(first[0]).toMatchObject({
-      eventId: "messenger:m_a:status:read",
-      kind: "delivery.update",
-      payload: {
-        messageExternalId: "m_a",
-        messageIdentityScope: MESSENGER_MESSAGE_SCOPE,
-        status: "read",
-      },
-    });
-    const { receivedAt: _a, ...one } = first[0]!;
-    const { receivedAt: _b, ...two } = later[0]!;
-    expect(two).toEqual(one);
   });
 
   test("an unknown kind degrades to a readable placeholder", () => {

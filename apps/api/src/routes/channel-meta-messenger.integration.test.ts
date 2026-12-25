@@ -65,6 +65,7 @@ interface FakeMeta {
   tokenExpiresAt: number;
   subscribed: Map<string, string>;
   failSubscribe: boolean;
+  beforeSubscribe: (() => Promise<void>) | null;
   profiles: Map<string, { first: string; last: string; picture?: string }>;
   sends: Sent[];
   /** Applied to the next message send, then cleared. */
@@ -80,6 +81,7 @@ const meta: FakeMeta = {
   tokenExpiresAt: 0,
   subscribed: new Map(),
   failSubscribe: false,
+  beforeSubscribe: null,
   profiles: new Map(),
   sends: [],
   nextSend: null,
@@ -132,6 +134,7 @@ async function respond(call: MetaGraphCall): Promise<Response | undefined> {
         { status: 403 },
       );
     }
+    await meta.beforeSubscribe?.();
     meta.subscribed.set(id, call.query.get("subscribed_fields") ?? "");
     return Response.json({ success: true });
   }
@@ -193,6 +196,7 @@ beforeEach(() => {
   meta.tokenExpiresAt = 0;
   meta.subscribed.clear();
   meta.failSubscribe = false;
+  meta.beforeSubscribe = null;
   meta.profiles.clear();
   meta.sends.length = 0;
   meta.nextSend = null;
@@ -637,6 +641,68 @@ describe("Messenger: connecting a Page", () => {
   );
 
   integration(
+    "a successful disconnect is not undone by a late subscribe",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const pageId = newPage();
+        const entering = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        meta.beforeSubscribe = async () => {
+          entering.resolve();
+          await release.promise;
+        };
+        const connecting = connectRequest(workspace, pageId);
+        const disconnected = await (async () => {
+          try {
+            await Promise.race([
+              entering.promise,
+              connecting.then(() => {
+                throw new Error("connect did not enter the subscription hook");
+              }),
+            ]);
+            const account = await workspace.tenantDb
+              .selectFrom("channel_accounts")
+              .select("id")
+              .where("external_account_id", "=", pageId)
+              .executeTakeFirstOrThrow();
+            const pause = app.request(
+              `/api/channel-accounts/${account.id}/disconnect`,
+              {
+                method: "POST",
+                headers: workspace.headers,
+              },
+            );
+            // Give pause a chance to finish first. A serialized implementation
+            // will wait on the same asset lock instead.
+            await Promise.race([pause, Bun.sleep(150)]);
+            release.resolve();
+            return await pause;
+          } finally {
+            release.resolve();
+          }
+        })();
+        expect([201, 409]).toContain((await connecting).status);
+        expect(disconnected.status).toBe(200);
+        expect(meta.subscribed.has(pageId)).toBe(false);
+        expect(
+          await workspace.tenantDb
+            .selectFrom("channel_accounts")
+            .select("status")
+            .where("external_account_id", "=", pageId)
+            .executeTakeFirst(),
+        ).toEqual({ status: "disabled" });
+        expect(
+          await db
+            .selectFrom("channel_external_bindings")
+            .select("state")
+            .where("company_id", "=", workspace.companyId)
+            .executeTakeFirst(),
+        ).toEqual({ state: "paused" });
+      });
+    },
+  );
+
+  integration(
     "pause stops delivery, removal unsubscribes and erases the token",
     async () => {
       await withMetaWorkspace(loaded, {}, async (workspace) => {
@@ -913,6 +979,58 @@ describe("Messenger: receiving", () => {
               .executeTakeFirstOrThrow()
           ).unread_count,
         ).toBe(6);
+      });
+    },
+  );
+
+  integration(
+    "malformed Unicode does not poison a signed delivery or its redelivery",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { pageId } = await connect(workspace);
+        const customer = newCustomer();
+        const almostFull = "a".repeat(8191);
+        const almostFullTitle = "b".repeat(511);
+        const limit = fromCustomer(pageId, customer, {
+          message: {
+            mid: "m_limit",
+            text: `${almostFull}🪴!`,
+          },
+        });
+        const nul = fromCustomer(pageId, customer, {
+          message: {
+            mid: "m_\u0000clean\uD800",
+            text: "hello\u0000 there\uDFFF",
+            quick_reply: { payload: "Y\u0000ES\uD800" },
+            attachments: [
+              {
+                type: "fallback",
+                title: `${almostFullTitle}🪴`,
+                url: "https://example.com/menu",
+              },
+            ],
+          },
+        });
+        const other = fromCustomer(pageId, customer, {
+          message: { mid: "m_other", text: "kept" },
+        });
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          expect((await deliver(pageId, limit, nul, other)).status).toBe(200);
+        }
+        const stored = await messages(workspace);
+        expect(stored).toHaveLength(3);
+        expect(
+          stored.find((row) => row.external_message_id === "m_limit")?.content,
+        ).toBe(almostFull);
+        expect(
+          stored.find((row) => row.external_message_id === "m_clean�"),
+        ).toMatchObject({
+          content: `hello there�\n${almostFullTitle}\nhttps://example.com/menu`,
+          provider_metadata: { quickReplyPayload: "YES�" },
+        });
+        expect(
+          stored.find((row) => row.external_message_id === "m_other")?.content,
+        ).toBe("kept");
       });
     },
   );

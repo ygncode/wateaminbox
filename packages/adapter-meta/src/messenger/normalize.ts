@@ -27,7 +27,6 @@ export const MESSENGER_MESSAGE_SCOPE = "messenger-message";
 /** The scope a person's Page-scoped ID (PSID) is unique in. */
 export const MESSENGER_USER_SCOPE = "messenger-user";
 const MESSENGER_REACTION_SCOPE = "messenger-reaction";
-const MESSENGER_STATUS_SCOPE = "messenger-status";
 
 /**
  * Prefix of the `metadata` string put on every message this application
@@ -187,36 +186,6 @@ export function normalizeMessengerDelivery(
     }
   }
   return result;
-}
-
-/** Delivery updates for the messages a receipt turned out to cover. */
-export function messengerStatusEvents(
-  messageIds: readonly string[],
-  status: "delivered" | "read",
-  context: MetaNormalizationContext,
-): NormalizedChannelEvent[] {
-  return messageIds.map((id) => statusEvent(id, status, context));
-}
-
-function statusEvent(
-  messageId: string,
-  status: "delivered" | "read",
-  context: MetaNormalizationContext,
-): NormalizedChannelEvent {
-  return {
-    // No provider time on purpose. Two receipts can cover the same message,
-    // and the event for it must be the same event both times.
-    ...envelope(context),
-    eventId: `messenger:${messageId}:status:${status}`,
-    kind: "delivery.update",
-    payload: {
-      messageExternalId: messageId,
-      messageIdentityScope: MESSENGER_MESSAGE_SCOPE,
-      externalEventId: `${messageId}:${status}`,
-      externalEventScope: MESSENGER_STATUS_SCOPE,
-      status,
-    },
-  };
 }
 
 function envelope(context: MetaNormalizationContext, occurredAt?: string) {
