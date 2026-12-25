@@ -1808,7 +1808,15 @@
     "yourTelegramBot": "Bot Telegram Anda",
     "addConnectionButton": "Tambah koneksi",
     "meta": {
-      "instagram": {},
+      "instagram": {
+        "connectHint": "Tempel ID Halaman Facebook yang ditautkan ke akun profesional Instagram Anda, dan token akses berumur panjang untuk Halaman tersebut. Pelanggan menulis ke akun Instagram.",
+        "pageId": "ID Halaman Facebook",
+        "pageIdHint": "Halaman yang ditautkan ke akun Instagram, bukan ID akun Instagram itu sendiri. Di Meta Business Suite: Pengaturan, lalu Detail Halaman.",
+        "accessTokenHint": "Token akses Halaman berumur panjang dengan izin instagram_basic, instagram_manage_messages, dan pages_manage_metadata.",
+        "humanAgent": "Balas hingga 7 hari (Human Agent)",
+        "humanAgentHint": "Mengirim balasan antara 24 jam dan 7 hari setelah pesan terakhir pelanggan dengan tag HUMAN_AGENT. Aktifkan hanya jika Meta telah menyetujui izin Human Agent untuk aplikasi Anda; jika tidak, balasan tersebut gagal.",
+        "helpLink": "Buka panduan pesan Instagram"
+      },
       "connectTitle": "Hubungkan {{name}}",
       "connectedTitle": "{{name}} terhubung",
       "connectedBody": "{{account}} kini mengirimkan pesan ke kotak masuk workspace ini.",

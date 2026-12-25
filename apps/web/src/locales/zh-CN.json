@@ -1808,7 +1808,15 @@
     "yourTelegramBot": "你的 Telegram 机器人",
     "addConnectionButton": "添加连接",
     "meta": {
-      "instagram": {},
+      "instagram": {
+        "connectHint": "粘贴与你的 Instagram 专业账号关联的 Facebook 公共主页 ID，以及该公共主页的长期访问令牌。客户会向这个 Instagram 账号发消息。",
+        "pageId": "Facebook 公共主页 ID",
+        "pageIdHint": "与 Instagram 账号关联的公共主页，而不是 Instagram 账号本身的 ID。在 Meta Business Suite 中：设置，然后是公共主页详情。",
+        "accessTokenHint": "长期公共主页访问令牌，具有 instagram_basic、instagram_manage_messages 和 pages_manage_metadata 权限。",
+        "humanAgent": "最长 7 天内回复（Human Agent）",
+        "humanAgentHint": "在客户最后一条消息后的 24 小时至 7 天内，使用 HUMAN_AGENT 标签发送回复。仅当 Meta 已为你的应用批准 Human Agent 权限时才开启，否则这些回复会失败。",
+        "helpLink": "打开 Instagram 消息指南"
+      },
       "connectTitle": "连接 {{name}}",
       "connectedTitle": "{{name}} 已连接",
       "connectedBody": "{{account}} 现在会将消息送入此工作区收件箱。",

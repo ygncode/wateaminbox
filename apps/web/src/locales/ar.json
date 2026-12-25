@@ -1928,7 +1928,15 @@
     "yourTelegramBot": "بوت Telegram الخاص بك",
     "addConnectionButton": "إضافة اتصال",
     "meta": {
-      "instagram": {},
+      "instagram": {
+        "connectHint": "الصق معرّف صفحة فيسبوك المرتبطة بحسابك الاحترافي على Instagram، ورمز وصول طويل الأمد لتلك الصفحة. يراسل العملاء حساب Instagram.",
+        "pageId": "معرّف صفحة فيسبوك",
+        "pageIdHint": "الصفحة المرتبطة بحساب Instagram، وليس معرّف حساب Instagram نفسه. في Meta Business Suite: الإعدادات ثم تفاصيل الصفحة.",
+        "accessTokenHint": "رمز وصول طويل الأمد للصفحة يملك الأذونات instagram_basic و instagram_manage_messages و pages_manage_metadata.",
+        "humanAgent": "الرد لمدة تصل إلى 7 أيام (Human Agent)",
+        "humanAgentHint": "يرسل الردود بين 24 ساعة و7 أيام بعد آخر رسالة من العميل مع الوسم HUMAN_AGENT. فعّله فقط إذا وافقت Meta على إذن Human Agent لتطبيقك، وإلا ستفشل تلك الردود.",
+        "helpLink": "فتح دليل مراسلة Instagram"
+      },
       "connectTitle": "ربط {{name}}",
       "connectedTitle": "تم ربط {{name}}",
       "connectedBody": "{{account}} يوصّل الرسائل الآن إلى صندوق الوارد في مساحة العمل هذه.",

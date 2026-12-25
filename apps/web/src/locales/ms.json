@@ -1808,7 +1808,15 @@
     "yourTelegramBot": "Bot Telegram anda",
     "addConnectionButton": "Tambah sambungan",
     "meta": {
-      "instagram": {},
+      "instagram": {
+        "connectHint": "Tampal ID Halaman Facebook yang dipautkan kepada akaun profesional Instagram anda, dan token akses jangka panjang untuk Halaman itu. Pelanggan menulis kepada akaun Instagram.",
+        "pageId": "ID Halaman Facebook",
+        "pageIdHint": "Halaman yang dipautkan kepada akaun Instagram, bukan ID akaun Instagram itu sendiri. Dalam Meta Business Suite: Tetapan, kemudian Butiran Halaman.",
+        "accessTokenHint": "Token akses Halaman jangka panjang dengan kebenaran instagram_basic, instagram_manage_messages dan pages_manage_metadata.",
+        "humanAgent": "Balas sehingga 7 hari (Human Agent)",
+        "humanAgentHint": "Menghantar balasan antara 24 jam dan 7 hari selepas mesej terakhir pelanggan dengan tag HUMAN_AGENT. Hidupkan hanya jika Meta telah meluluskan kebenaran Human Agent untuk aplikasi anda; jika tidak, balasan tersebut gagal.",
+        "helpLink": "Buka panduan pemesejan Instagram"
+      },
       "connectTitle": "Sambungkan {{name}}",
       "connectedTitle": "{{name}} disambungkan",
       "connectedBody": "{{account}} kini menghantar mesej ke peti masuk ruang kerja ini.",

@@ -1856,7 +1856,15 @@
     "yourTelegramBot": "Votre bot Telegram",
     "addConnectionButton": "Ajouter une connexion",
     "meta": {
-      "instagram": {},
+      "instagram": {
+        "connectHint": "Collez l'ID de la Page Facebook à laquelle votre compte professionnel Instagram est associé, ainsi qu'un jeton d'accès de longue durée pour cette Page. Les clients écrivent au compte Instagram.",
+        "pageId": "ID de la Page Facebook",
+        "pageIdHint": "La Page associée au compte Instagram, et non l'ID du compte Instagram lui-même. Dans Meta Business Suite : Paramètres, puis Détails de la Page.",
+        "accessTokenHint": "Un jeton d'accès de Page de longue durée avec les autorisations instagram_basic, instagram_manage_messages et pages_manage_metadata.",
+        "humanAgent": "Répondre pendant 7 jours maximum (Human Agent)",
+        "humanAgentHint": "Envoie les réponses entre 24 heures et 7 jours après le dernier message du client avec la balise HUMAN_AGENT. À activer uniquement si Meta a approuvé l'autorisation Human Agent pour votre application ; sinon ces réponses échouent.",
+        "helpLink": "Ouvrir le guide de la messagerie Instagram"
+      },
       "connectTitle": "Connecter {{name}}",
       "connectedTitle": "{{name}} connecté",
       "connectedBody": "{{account}} achemine désormais les messages vers la boîte de réception de cet espace de travail.",
