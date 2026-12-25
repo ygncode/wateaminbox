@@ -1878,7 +1878,15 @@
         "accessTokenHint": "Token pengguna sistem dengan izin whatsapp_business_messaging dan whatsapp_business_management.",
         "helpLink": "Buka panduan WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Tempel ID Halaman dan token akses Halaman berumur panjang dari aplikasi Meta Anda. Pelanggan menulis ke Halaman Facebook ini.",
+        "pageId": "ID Halaman",
+        "pageIdHint": "Di Meta Business Suite: Pengaturan, lalu Detail Halaman. Bukan nama Halaman.",
+        "accessTokenHint": "Token akses Halaman berumur panjang untuk Halaman ini, dengan izin pages_messaging dan pages_manage_metadata.",
+        "humanAgent": "Balas hingga 7 hari (Human Agent)",
+        "humanAgentHint": "Mengirim balasan antara 24 jam dan 7 hari setelah pesan terakhir pelanggan dengan tag HUMAN_AGENT. Aktifkan hanya jika Meta telah menyetujui izin Human Agent untuk aplikasi Anda; jika tidak, balasan tersebut gagal.",
+        "helpLink": "Buka panduan Messenger Platform"
+      }
     }
   },
   "sla": {

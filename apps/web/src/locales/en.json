@@ -1902,7 +1902,15 @@
         "accessTokenHint": "A system user token with the whatsapp_business_messaging and whatsapp_business_management permissions.",
         "helpLink": "Open the WhatsApp Cloud API guide"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Paste the Page ID and a long-lived Page access token from your Meta app. Customers write to this Facebook Page.",
+        "pageId": "Page ID",
+        "pageIdHint": "In Meta Business Suite: Settings, then Page details. Not the Page name.",
+        "accessTokenHint": "A long-lived Page access token for this Page, with the pages_messaging and pages_manage_metadata permissions.",
+        "humanAgent": "Reply for up to 7 days (Human Agent)",
+        "humanAgentHint": "Sends replies between 24 hours and 7 days after the customer's last message with the HUMAN_AGENT tag. Turn it on only if Meta approved the Human Agent permission for your app; otherwise those replies fail.",
+        "helpLink": "Open the Messenger Platform guide"
+      }
     }
   },
   "sla": {

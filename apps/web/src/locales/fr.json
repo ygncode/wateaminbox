@@ -1926,7 +1926,15 @@
         "accessTokenHint": "Un jeton d'utilisateur système avec les autorisations whatsapp_business_messaging et whatsapp_business_management.",
         "helpLink": "Ouvrir le guide de WhatsApp Cloud API"
       },
-      "messenger": {}
+      "messenger": {
+        "connectHint": "Collez l'ID de la Page et un jeton d'accès de Page de longue durée depuis votre application Meta. Les clients écrivent à cette Page Facebook.",
+        "pageId": "ID de la Page",
+        "pageIdHint": "Dans Meta Business Suite : Paramètres, puis Détails de la Page. Ce n'est pas le nom de la Page.",
+        "accessTokenHint": "Un jeton d'accès de Page de longue durée pour cette Page, avec les autorisations pages_messaging et pages_manage_metadata.",
+        "humanAgent": "Répondre pendant 7 jours maximum (Human Agent)",
+        "humanAgentHint": "Envoie les réponses entre 24 heures et 7 jours après le dernier message du client avec la balise HUMAN_AGENT. À activer uniquement si Meta a approuvé l'autorisation Human Agent pour votre application ; sinon ces réponses échouent.",
+        "helpLink": "Ouvrir le guide de Messenger Platform"
+      }
     }
   },
   "sla": {
