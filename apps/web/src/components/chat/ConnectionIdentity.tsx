@@ -87,8 +87,7 @@ export function ConnectionBadge({
         "inline-flex min-w-0 items-center",
         compact
           ? "gap-1 text-[11.5px] text-fg-subtle"
-          : "gap-1.5 rounded-full px-2 py-1 text-xs ring-1 ring-inset " +
-              color.tint,
+          : "gap-1.5 rounded-full px-2 py-1 text-xs ring-1 ring-inset " + color.tint,
         className,
       )}
       title={title}
@@ -110,9 +109,7 @@ export function ConnectionBadge({
           )}
         />
       </span>
-      <span
-        className={cn("truncate", compact ? "font-medium" : "font-semibold")}
-      >
+      <span className={cn("truncate", compact ? "font-medium" : "font-semibold")}>
         {label}
       </span>
       {!compact && phone && phone !== label && (

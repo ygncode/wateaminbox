@@ -36,10 +36,7 @@ export const SelectableRow = memo(function SelectableRow({
   onChatSelect,
   onPrefetch,
   showAccount,
-}: Pick<
-  Props,
-  "selectedChatId" | "onChatSelect" | "onPrefetch" | "showAccount"
-> & {
+}: Pick<Props, "selectedChatId" | "onChatSelect" | "onPrefetch" | "showAccount"> & {
   chat: Chat;
 }) {
   return (
