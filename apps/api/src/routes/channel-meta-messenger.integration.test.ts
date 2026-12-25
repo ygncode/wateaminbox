@@ -27,6 +27,13 @@ const { settleMessengerBackgroundWork } = await import(
   "../channel-spine/providers/meta/messenger.js"
 );
 const { uploadMedia } = await import("../lib/storage.js");
+// Not a static path: the module exists only once the WhatsApp Business
+// branch is merged, and this file must load either way.
+const readReceiptModule = "../services/channel-read-receipt.service.js";
+const readReceiptHookPresent = await import(readReceiptModule).then(
+  () => true,
+  () => false,
+);
 
 /**
  * Facebook Messenger, end to end through the routes: the real Graph client,
@@ -1779,17 +1786,17 @@ describe("Messenger: sending", () => {
           `/api/conversations/${conversationId}/read`,
           { method: "POST", headers: workspace.headers },
         );
-        // The read-receipt hook ships with the WhatsApp branch; on its own
-        // this branch has nothing to queue.
-        if (read.status === 200) {
-          await drainOutbound();
-          const seen = meta.sends.filter(
-            (sent) => sent.body.sender_action === "mark_seen",
-          );
-          expect(seen.length).toBeLessThanOrEqual(1);
-          for (const action of seen) {
-            expect(action.body.recipient).toEqual({ id: customer });
-          }
+        expect(read.status).toBe(200);
+        await drainOutbound();
+        const seen = meta.sends.filter(
+          (sent) => sent.body.sender_action === "mark_seen",
+        );
+        // The hook that queues a read receipt ships with the WhatsApp
+        // Business branch. Where it is present, exactly one is sent.
+        expect(seen).toHaveLength(readReceiptHookPresent ? 1 : 0);
+        for (const action of seen) {
+          expect(action.pageId).toBe(pageId);
+          expect(action.body.recipient).toEqual({ id: customer });
         }
       });
     },
