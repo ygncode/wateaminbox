@@ -158,26 +158,103 @@ describe("Meta channels", () => {
         [...AVAILABLE, { ...WHATSAPP_CLOUD, channel: "messenger" }],
         false,
       ),
-    ).toBe("Not set up on this server");
+    ).toBe("Unavailable for this workspace");
   });
 
-  test("says the server is not set up when no Meta app is configured", () => {
+  test("an enabled workspace that cannot use the channel yet is told why", () => {
+    const notReady = {
+      ...WHATSAPP_CLOUD,
+      available: false,
+      unavailableReason: "Channel storage indexes are not ready",
+    };
+    const resolved = resolveChannelCatalog([...AVAILABLE, notReady]);
+    const tile = resolved.find(
+      (candidate) => candidate.key === "whatsapp_cloud_api",
+    )!;
+    expect(tile).toMatchObject({ implemented: true, provider: "meta_cloud" });
     expect(
-      channelUnavailableReason(entry("whatsapp_cloud_api"), AVAILABLE, false),
-    ).toBe("Not set up on this server");
-    expect(
-      channelUnavailableReason(
-        entry("whatsapp_cloud_api"),
-        [
-          {
-            ...WHATSAPP_CLOUD,
-            available: false,
-            unavailableReason: "This channel is not enabled for this workspace",
-          },
-        ],
-        false,
-      ),
-    ).toBe("This channel is not enabled for this workspace");
+      channelUnavailableReason(tile, [...AVAILABLE, notReady], false),
+    ).toBe("Channel storage indexes are not ready");
+  });
+
+  const META_KEYS = ["whatsapp_cloud_api", "messenger", "instagram"];
+  const metaTiles = (availability: ChannelProviderAvailability[] | undefined) =>
+    resolveChannelCatalog(availability).filter((candidate) =>
+      META_KEYS.includes(candidate.key),
+    );
+
+  test("a workspace the server lists no Meta channel for sees roadmap placeholders", () => {
+    // No Meta app on the deployment, or the provider not given to this
+    // workspace: the server says nothing, and the picker shows what it
+    // showed before the adapters existed.
+    for (const tile of metaTiles(AVAILABLE)) {
+      expect(tile).toMatchObject({ implemented: false, provider: null });
+      expect(channelUnavailableReason(tile, AVAILABLE, false)).toBe("Planned");
+    }
+    expect(metaTiles(AVAILABLE).map((tile) => tile.key)).toEqual(META_KEYS);
+    // With a gateway listed too, which takes the other path through the
+    // resolver.
+    const withGateway: ChannelProviderAvailability[] = [
+      ...AVAILABLE,
+      {
+        channel: "line",
+        provider: "external_gateway",
+        available: true,
+        unavailableReason: null,
+      },
+    ];
+    expect(metaTiles(withGateway).every((tile) => !tile.implemented)).toBe(
+      true,
+    );
+  });
+
+  test("the Meta tiles are placeholders while availability is loading", () => {
+    // Otherwise they would show as full rows and then drop to the roadmap
+    // line for every workspace that cannot use them.
+    for (const tile of metaTiles(undefined)) {
+      expect(tile.implemented).toBe(false);
+      expect(channelUnavailableReason(tile, undefined, true)).toBe("Planned");
+    }
+  });
+
+  test("only the listed Meta channels become real tiles", () => {
+    const tiles = metaTiles([...AVAILABLE, WHATSAPP_CLOUD]);
+    expect(tiles.map((tile) => [tile.key, tile.implemented])).toEqual([
+      ["whatsapp_cloud_api", true],
+      ["messenger", false],
+      ["instagram", false],
+    ]);
+  });
+
+  test("a connected Meta account keeps its tile after the provider is withdrawn", () => {
+    // The account list does not go through the resolver: the card of an
+    // account that exists must still find its name and mark.
+    expect(resolveChannelCatalog(AVAILABLE)).not.toContain(
+      entry("whatsapp_cloud_api"),
+    );
+    expect(catalogEntryForAccount("whatsapp", "meta_cloud")).toMatchObject({
+      key: "whatsapp_cloud_api",
+      name: "WhatsApp Business",
+      implemented: true,
+    });
+    expect(catalogEntryForAccount("messenger", "meta_cloud")?.key).toBe(
+      "messenger",
+    );
+    expect(catalogEntryForAccount("instagram", "meta_cloud")?.key).toBe(
+      "instagram",
+    );
+  });
+
+  test("no reason line tells a customer the server is not set up", () => {
+    for (const key of META_KEYS) {
+      for (const list of [undefined, [], AVAILABLE]) {
+        for (const loading of [true, false]) {
+          expect(
+            channelUnavailableReason(entry(key), list, loading),
+          ).not.toMatch(/server/i);
+        }
+      }
+    }
   });
 });
 
@@ -209,9 +286,18 @@ describe("channel gateways", () => {
     const plain = resolveChannelCatalog(AVAILABLE);
     expect(resolveChannelCatalog(undefined)).toBe(plain);
     // Everything except the tiles that only exist where a gateway does.
-    expect(plain).toEqual(
-      CHANNEL_CATALOG.filter((candidate) => !candidate.gatewayOnly),
+    expect(plain.map((candidate) => candidate.key)).toEqual(
+      CHANNEL_CATALOG.filter((candidate) => !candidate.gatewayOnly).map(
+        (candidate) => candidate.key,
+      ),
     );
+    // A resolved placeholder never claims a provider, or the picker could
+    // start a connect flow that does not exist.
+    expect(
+      plain
+        .filter((candidate) => !candidate.implemented)
+        .every((candidate) => candidate.provider === null),
+    ).toBe(true);
     expect(
       plain.some((candidate) => candidate.key === "telegram_account"),
     ).toBe(false);

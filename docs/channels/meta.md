@@ -205,7 +205,20 @@ The tenant's concurrent indexes must exist
 (`reconcile-channel-spine-indexes.ts --apply`).
 
 Then **Settings → Connections → Add connection** offers the channel. A
-workspace that may not use it sees the tile disabled with the reason.
+workspace that has not been given `meta_cloud` (or has no `neutral` write
+authority) is not offered it: WhatsApp Business, Messenger and Instagram stay
+under "Coming soon" in its picker, as they do on a deployment with no Meta
+app, and the connect routes answer 404. A workspace that has the provider but
+cannot use it yet (indexes not reconciled, no credential encryption key) sees
+the tile disabled with the reason.
+
+### Enabling it for some workspaces first
+
+Set the `META_*` variables for the deployment, then add `meta_cloud` to each
+chosen workspace with `set-channel-spine-flags.ts` as above (`--providers`
+replaces the list, so name every provider the workspace keeps). Leave
+`meta_cloud` out of `CHANNEL_SPINE_DEFAULT_PROVIDERS` so new workspaces do not
+get it. Every other workspace keeps seeing "Coming soon".
 
 ## WhatsApp Business Platform (Cloud API)
 

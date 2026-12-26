@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { db } from "@wateaminbox/database";
+import { sql } from "kysely";
 import {
   installFakeMetaGraph,
   loadMetaTestApp,
@@ -285,12 +286,16 @@ describe("Meta accounts, end to end through the routes", () => {
               headers: workspace.headers,
             }),
           );
+          // Not listed at all, rather than listed as unavailable: the
+          // picker of a workspace without the provider keeps the channel on
+          // its roadmap line.
           expect(
-            providers.data.find((entry) => entry.provider === "meta_cloud"),
-          ).toMatchObject({
-            available: false,
-            unavailableReason: "This channel is not enabled for this workspace",
-          });
+            providers.data.filter((entry) => entry.provider === "meta_cloud"),
+          ).toEqual([]);
+          // Everything else the workspace has is still listed.
+          expect(
+            providers.data.find((entry) => entry.provider === "telegram_bot"),
+          ).toMatchObject({ available: true });
           const phone = newPhone();
           expect((await connect(workspace, phone.id)).status).toBe(404);
           expect(
@@ -304,6 +309,65 @@ describe("Meta accounts, end to end through the routes", () => {
           expect(graph.calls).toHaveLength(0);
         },
       );
+    },
+  );
+
+  integration(
+    "a workspace given meta_cloud is told why it cannot use it; one without neutral authority is not offered it",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const metaEntries = async () =>
+          (
+            await json<{
+              data: {
+                channel: string;
+                provider: string;
+                available: boolean;
+                unavailableReason: string | null;
+              }[];
+            }>(
+              await app.request("/api/channel-accounts/providers", {
+                headers: workspace.headers,
+              }),
+            )
+          ).data.filter((entry) => entry.provider === "meta_cloud");
+
+        // Enabled, but one of the tenant's indexes is missing: still listed,
+        // unavailable, with the reason.
+        const schemaName = loaded.getSchemaName(workspace.companyId);
+        await sql
+          .raw(`DROP INDEX "${schemaName}"."msg_external_uidx"`)
+          .execute(db);
+        const notReady = await metaEntries();
+        expect(notReady.map((entry) => entry.channel).sort()).toEqual([
+          "instagram",
+          "messenger",
+          "whatsapp",
+        ]);
+        for (const entry of notReady) {
+          expect(entry).toMatchObject({
+            available: false,
+            unavailableReason: "Channel storage indexes are not ready",
+          });
+        }
+        const phone = newPhone();
+        expect((await connect(workspace, phone.id)).status).toBe(503);
+
+        // The provider is in the list, but the workspace does not write
+        // through the neutral spine: not offered, and connect still refuses.
+        await db
+          .updateTable("channel_spine_workspace_flags")
+          .set({
+            write_authority: "legacy",
+            // The flag row's guard wants every change to advance it by one.
+            revision: sql<string>`revision + 1`,
+          })
+          .where("company_id", "=", workspace.companyId)
+          .execute();
+        expect(await metaEntries()).toEqual([]);
+        expect((await connect(workspace, phone.id)).status).toBe(404);
+        expect(graph.calls).toHaveLength(0);
+      });
     },
   );
 

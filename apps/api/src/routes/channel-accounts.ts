@@ -228,9 +228,17 @@ channelAccountRoutes.get("/providers", async (c) => {
       });
     }
   }
-  // One entry per Meta channel this deployment's Meta app serves. Without a
-  // configured app there are none, exactly as with gateways.
-  if (metaChannelModules.size > 0) {
+  // One entry per Meta channel, and only for a workspace that has been given
+  // the Meta provider. Everyone else gets no entry at all, so their picker
+  // keeps the channel on its roadmap line: a deployment that enables Meta
+  // for chosen workspaces must not show the rest a tile they cannot use, and
+  // one without a Meta app has nothing to offer anybody. A workspace that
+  // has the provider but cannot use it yet is still told why.
+  if (
+    metaChannelModules.size > 0 &&
+    neutralWrites &&
+    isChannelProviderEnabled(authority, META_PROVIDER)
+  ) {
     const unavailable = await metaUnavailable(tenantDb, companyId);
     for (const module of metaChannelModules.values()) {
       providers.push({
