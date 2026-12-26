@@ -14,6 +14,7 @@ export const SUPPORTED_LANGUAGES = [
   "id",
   "ms",
   "ar",
+  "ja",
 ] as const;
 
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
