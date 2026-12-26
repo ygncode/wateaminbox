@@ -2,7 +2,11 @@ import {
   assertNormalizedChannelEvent,
   type NormalizedChannelEvent,
 } from "@wateaminbox/shared";
-import { applyNormalizedChannelEvent } from "../channel-spine/application/event-processor.js";
+import {
+  applyNormalizedChannelEvent,
+  ChannelEventDependencyMissingError,
+  MESSAGE_DEPENDENCY_MAX_AGE_MINUTES,
+} from "../channel-spine/application/event-processor.js";
 import { createLogger, formatError } from "../lib/logger.js";
 import {
   getChannelSpineWorkspaceAuthority,
@@ -32,6 +36,57 @@ export const eventRetryDue = (schema: string, company: ChannelPollingCompany) =>
     WHERE status = 'pending'
       AND external_event_scope = ANY(${providerArray(company.authority.enabledProviders)})`;
 
+/**
+ * The workspace the previous pass served. A pass applies one event and
+ * returns, so without this every pass would start again from the lowest
+ * company id: a workspace with a long list of due events (each failing and
+ * being rescheduled) would be served to the end before any workspace
+ * ordered after it got a single turn.
+ */
+let lastServedCompanyId: string | null = null;
+
+/** The due workspaces, starting after the one served last (round robin). */
+function afterCursor<T extends { id: string }>(companies: readonly T[]): T[] {
+  const cursor = lastServedCompanyId;
+  if (cursor === null) return [...companies];
+  const next = companies.findIndex(({ id }) => id > cursor);
+  return next <= 0
+    ? [...companies]
+    : [...companies.slice(next), ...companies.slice(0, next)];
+}
+
+const MISSING_DEPENDENCY_LOG_INTERVAL_MS = 60_000;
+const missingDependencies = { waiting: 0, expired: 0, since: Date.now() };
+
+function countMissingDependency(expired: boolean): void {
+  if (expired) missingDependencies.expired += 1;
+  else missingDependencies.waiting += 1;
+  flushMissingDependencyLog(false);
+}
+
+/** One line for everything counted since the last one. */
+function flushMissingDependencyLog(force: boolean): void {
+  const { waiting, expired, since } = missingDependencies;
+  if (waiting + expired === 0) return;
+  if (!force && Date.now() - since < MISSING_DEPENDENCY_LOG_INTERVAL_MS) return;
+  logger.info(
+    {
+      quarantined: expired,
+      stillWaiting: waiting,
+      seconds: Math.round((Date.now() - since) / 1000),
+    },
+    "Channel events about messages that are not stored",
+  );
+  missingDependencies.waiting = 0;
+  missingDependencies.expired = 0;
+  missingDependencies.since = Date.now();
+}
+
+/** For tests: forget which workspace was served last. */
+export function resetChannelEventRetryCursor(): void {
+  lastServedCompanyId = null;
+}
+
 async function runChannelEventRetryPass(): Promise<TickResult> {
   // One probe for every workspace; only those with an event due are visited.
   const { due: companies, nextDueInMs } = await dueChannelPollingCompanies(
@@ -39,7 +94,7 @@ async function runChannelEventRetryPass(): Promise<TickResult> {
     eventRetryDue,
     new Date(),
   );
-  for (const company of companies) {
+  for (const company of afterCursor(companies)) {
     // Read fresh: the candidate list is not an authorization gate.
     const authority = await getChannelSpineWorkspaceAuthority(company.id);
     if (authority.writeAuthority !== "neutral") continue;
@@ -52,6 +107,7 @@ async function runChannelEventRetryPass(): Promise<TickResult> {
         "external_event_scope",
         "external_event_id",
         "normalized_event",
+        "received_at",
       ])
       .where("status", "=", "pending")
       .where("next_attempt_at", "<=", new Date())
@@ -60,6 +116,9 @@ async function runChannelEventRetryPass(): Promise<TickResult> {
       .orderBy("received_at")
       .executeTakeFirst();
     if (!row) continue;
+    // Whatever happens to this event, the next pass starts with the next
+    // workspace.
+    lastServedCompanyId = company.id;
     let event: NormalizedChannelEvent;
     try {
       event = row.normalized_event as unknown as NormalizedChannelEvent;
@@ -89,17 +148,30 @@ async function runChannelEventRetryPass(): Promise<TickResult> {
     try {
       await applyNormalizedChannelEvent(tenantDb, event);
     } catch (error) {
-      logger.warn(
-        {
-          err: formatError(error),
-          companyId: company.id,
-          eventId: row.external_event_id,
-        },
-        "Channel event remains queued for retry",
-      );
+      if (error instanceof ChannelEventDependencyMissingError) {
+        // Expected, and in volume: an event about a message this workspace
+        // does not hold. Counted, and reported as one line per interval,
+        // never one warning per row - the first passes after an upgrade give
+        // up on a whole backlog of them.
+        countMissingDependency(
+          Date.now() - new Date(row.received_at).getTime() >=
+            MESSAGE_DEPENDENCY_MAX_AGE_MINUTES * 60_000,
+        );
+      } else {
+        logger.warn(
+          {
+            err: formatError(error),
+            companyId: company.id,
+            eventId: row.external_event_id,
+          },
+          "Channel event remains queued for retry",
+        );
+      }
     }
     return { worked: true };
   }
+  // Idle: report what the busy passes counted.
+  flushMissingDependencyLog(true);
   return { worked: false, nextDueMs: nextDueInMs };
 }
 

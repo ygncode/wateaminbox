@@ -27,6 +27,7 @@ import {
   setActiveCasePending,
   setActiveCasePendingForConversation,
 } from "../../services/conversation-case.service.js";
+import { queueProviderReadReceipt } from "../../services/channel-read-receipt.service.js";
 import { getConversationState } from "../../services/conversation-state.service.js";
 import {
   broadcastToContactViewers,
@@ -419,7 +420,7 @@ stateRoutes.post("/:id/resume", requireMessageSendPermission, async (c) => {
  * POST /conversations/:id/read - Mark a conversation as read (reset unread count)
  */
 stateRoutes.post("/:id/read", async (c) => {
-  const { tenantDb, user, companyId } = getRouteContext(c);
+  const { tenantDb, user, companyId, permissions } = getRouteContext(c);
   const identity = await resolveWorkflowIdentity(tenantDb, c.req.param("id")!);
   if (!identity) return notFound(c, "Conversation");
   const updateQuery = tenantDb.updateTable("conversation_states").set({
@@ -467,6 +468,16 @@ stateRoutes.post("/:id/read", async (c) => {
       "conversation:read",
       payload,
     );
+  }
+  // On a channel with read receipts the customer is told too. Only for
+  // someone who may write in the conversation: a receipt is sent in the
+  // account's name. Queued, and never allowed to fail this request.
+  if (identity.conversationId && permissions.can_send_messages) {
+    await queueProviderReadReceipt(tenantDb, {
+      companyId,
+      conversationId: identity.conversationId,
+      userId: user.id,
+    });
   }
   return successData(c, { unreadCount: 0 });
 });

@@ -281,6 +281,21 @@ export function registerRealtimeEventHandlers({
           ),
       });
 
+      // What can be sent in a conversation can change when the customer
+      // writes: on the Meta channels an inbound message reopens the
+      // messaging window. Only inbound, and only the cached answers, so a
+      // channel without such a rule costs nothing.
+      if (data.payload.message.direction === "inbound") {
+        qc.invalidateQueries({
+          queryKey: queryKeys.channelAccountCapabilities.all,
+          predicate: ({ queryKey }) =>
+            queryKey.some(
+              (part) =>
+                typeof part === "string" && part.endsWith(`:${conversationId}`),
+            ),
+        });
+      }
+
       // An inbound message in the open thread is read the moment it lands,
       // matching the legacy path; otherwise its unread badge would persist
       // while the user is looking straight at it.

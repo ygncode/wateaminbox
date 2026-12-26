@@ -1,5 +1,6 @@
 import {
   Edit2,
+  KeyRound,
   Loader2,
   MoreVertical,
   Power,
@@ -14,7 +15,11 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { isImportingHistory } from "@/hooks/useChannelAccounts";
 import type { ChannelAccount } from "@/lib/api/channel-accounts";
 import { cn } from "@/lib/utils";
-import { catalogEntryForAccount, GATEWAY_PROVIDER } from "./channel-catalog";
+import {
+  catalogEntryForAccount,
+  GATEWAY_PROVIDER,
+  META_PROVIDER,
+} from "./channel-catalog";
 
 interface ChannelAccountCardProps {
   account: ChannelAccount;
@@ -76,7 +81,20 @@ export function ChannelAccountCard({
   // another device, or the link failed to start. Resuming cannot bring back a
   // session that no longer exists, so the only way forward is to pair again.
   const needsRelink = isGateway && account.status === "error";
-  const canResume = isPaused || webhookLost;
+  const isMeta = account.provider === META_PROVIDER;
+  // A Meta account in error could not subscribe the app to its webhooks
+  // (a token without the permission, usually). The token is still stored, so
+  // trying again is the same call as resuming.
+  // ...unless Meta stopped accepting the token itself. Resuming would use
+  // the same dead token; the account needs a new one, pasted into the
+  // connect form, which updates this account and keeps its conversations.
+  const tokenInvalid =
+    isMeta &&
+    account.status === "error" &&
+    account.providerStatus === "token_invalid";
+  const subscriptionFailed =
+    isMeta && account.status === "error" && !tokenInvalid;
+  const canResume = isPaused || webhookLost || subscriptionFailed;
   const isBusy = isPausing || isResuming;
   const name = account.displayName?.trim() || entry?.name || account.channel;
   const [showMenu, setShowMenu] = useState(false);
@@ -183,11 +201,13 @@ export function ChannelAccountCard({
                 and it is what their customers see. */}
             {account.username
               ? ` · @${account.username}`
-              : // A gateway account's remote ID is an opaque internal key,
-                // not something an operator or their customer ever sees.
-                account.externalAccountId && !isGateway
-                ? ` · ${account.externalAccountId}`
-                : ""}
+              : account.displayAddress
+                ? ` · ${account.displayAddress}`
+                : // A gateway account's remote ID is an opaque internal key,
+                  // not something an operator or their customer ever sees.
+                  account.externalAccountId && !isGateway
+                  ? ` · ${account.externalAccountId}`
+                  : ""}
           </p>
           {isImportingHistory(account) && (
             <p className="truncate text-xs text-fg-muted">
@@ -199,6 +219,8 @@ export function ChannelAccountCard({
             !isImportingHistory(account) &&
             !isLive &&
             !webhookLost &&
+            !subscriptionFailed &&
+            !tokenInvalid &&
             !needsRelink && (
               <p className="truncate text-xs text-warning">
                 {account.providerStatus.split("_").join(" ")}
@@ -251,7 +273,7 @@ export function ChannelAccountCard({
                   <Edit2 className="h-4 w-4 text-fg-subtle" />
                   {t("connections.rename", "Rename")}
                 </button>
-                {needsRelink ? (
+                {needsRelink || tokenInvalid ? (
                   <button
                     type="button"
                     className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-start text-sm text-accent transition-colors hover:bg-accent-soft"
@@ -260,8 +282,14 @@ export function ChannelAccountCard({
                       setShowMenu(false);
                     }}
                   >
-                    <QrCode className="h-4 w-4" />
-                    {t("connections.linkAgain")}
+                    {tokenInvalid ? (
+                      <KeyRound className="h-4 w-4" />
+                    ) : (
+                      <QrCode className="h-4 w-4" />
+                    )}
+                    {tokenInvalid
+                      ? t("connections.meta.replaceToken")
+                      : t("connections.linkAgain")}
                   </button>
                 ) : canResume ? (
                   <button
@@ -278,7 +306,7 @@ export function ChannelAccountCard({
                     ) : (
                       <Power className="h-4 w-4" />
                     )}
-                    {webhookLost
+                    {webhookLost || subscriptionFailed
                       ? t("connections.reconnect", "Reconnect")
                       : t("connections.resume", "Resume")}
                   </button>
@@ -327,6 +355,23 @@ export function ChannelAccountCard({
             ? t("connections.telegram.webhookTakenOver")
             : t("connections.telegram.webhookMissing")}
         </p>
+      )}
+
+      {subscriptionFailed && (
+        <p className="border-t border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs leading-5 text-warning">
+          {t("connections.meta.subscriptionFailed")}
+        </p>
+      )}
+
+      {tokenInvalid && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-warning/30 bg-warning-soft px-3.5 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-warning">
+            {t("connections.meta.tokenInvalidNotice")}
+          </p>
+          <Button size="sm" variant="outline" onClick={onRelink}>
+            {t("connections.meta.replaceToken")}
+          </Button>
+        </div>
       )}
 
       {needsRelink && (
@@ -379,11 +424,13 @@ export function ChannelAccountCard({
         description={
           isGateway
             ? t("connections.gateway.unlinkDescription")
-            : t("connections.channelArchiveUnlinkDescription", {
-                defaultValue:
-                  "This removes the webhook from {{channel}} and erases the stored credential, so reconnecting needs the bot token again. Conversations, assignments, and notes are retained.",
-                channel: entry?.name ?? account.channel,
-              })
+            : isMeta
+              ? t("connections.meta.unlinkDescription")
+              : t("connections.channelArchiveUnlinkDescription", {
+                  defaultValue:
+                    "This removes the webhook from {{channel}} and erases the stored credential, so reconnecting needs the bot token again. Conversations, assignments, and notes are retained.",
+                  channel: entry?.name ?? account.channel,
+                })
         }
         confirmText={t("connections.archiveUnlink", "Archive & unlink")}
         onConfirm={() => {

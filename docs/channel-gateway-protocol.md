@@ -218,8 +218,18 @@ Send result:
 
 Report a timeout while sending as `uncertain`. A duplicate message to a
 customer is worse than one an operator resends by hand. A gateway should
-also remember the result for an `intentId` for a while and repeat it,
-because the application retries a request whose answer it never received.
+also remember the result of a request for a while and repeat it, because
+the application repeats a request whose answer it never received.
+
+`intentId` names the message and never changes. `attemptKey` names one
+attempt to send it and has the form `<intentId>:<n>`: it is the same when
+the application repeats a request, and different on every new attempt. A
+new attempt is made after a `transient_failure`, and when a person presses
+**Retry** on a message that failed, including one the gateway first
+answered `confirmed` and later reported as failed with a `delivery.update`
+event. A gateway must therefore remember results **by `attemptKey`**. One
+that answers a new `attemptKey` with the result it stored for the
+`intentId` would report the old success for a Retry and send nothing.
 
 The application gives a send 25 seconds.
 

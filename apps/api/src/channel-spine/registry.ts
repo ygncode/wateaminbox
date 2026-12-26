@@ -8,6 +8,7 @@ import {
 } from "../services/channel-credential.service.js";
 import { ChannelAdapterRegistry } from "./application/adapter-registry.js";
 import { channelGateways } from "./providers/external-gateway/gateways.js";
+import { metaChannelModules } from "./providers/meta/modules.js";
 import { telegramTransportPorts } from "./providers/telegram-bot/ports.js";
 import { WhatsAppLinkedDeviceAdapter } from "./providers/whatsapp-linked-device/adapter.js";
 import { LinkedDeviceNatsTransport } from "./providers/whatsapp-linked-device/transport.js";
@@ -30,4 +31,9 @@ channelAdapterRegistry.register(
 // every route that asks for it fails closed.
 for (const gateway of channelGateways.values()) {
   channelAdapterRegistry.register(gateway.adapter);
+}
+// One adapter per Meta channel, all under the `meta_cloud` provider. With no
+// Meta app configured this registers nothing, as with gateways above.
+for (const module of metaChannelModules.values()) {
+  channelAdapterRegistry.register(module.adapter);
 }

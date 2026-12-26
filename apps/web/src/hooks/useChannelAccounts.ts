@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  connectMetaAccount,
   connectTelegramBot,
   disconnectChannelAccount,
   purgeChannelAccount,
   getChannelAccountCapabilities,
   getChannelAccounts,
+  getChannelAccountTemplates,
   getChannelProviderAvailability,
+  getMetaChannelSetup,
   pauseChannelAccount,
   renameChannelAccount,
   resumeChannelAccount,
@@ -73,6 +76,29 @@ export function useConnectTelegramBot() {
         queryKey: queryKeys.channelAccounts.all,
       });
     },
+  });
+}
+
+export function useConnectMetaAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: connectMetaAccount,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.channelAccounts.all,
+      });
+    },
+  });
+}
+
+/** The server's side of the Meta setup: callback URL and app ID. */
+export function useMetaChannelSetup(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.channelAccounts.list({ view: "meta-setup" }),
+    queryFn: getMetaChannelSetup,
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
   });
 }
 
@@ -213,13 +239,44 @@ function isNotFound(error: unknown): boolean {
 
 export function useChannelAccountCapabilities(
   channelAccountId: string | null | undefined,
+  /**
+   * Set to ask what can be sent in one conversation right now, for channels
+   * whose answer depends on when the customer last wrote.
+   */
+  conversationId?: string | null,
 ) {
   return useQuery({
-    queryKey: queryKeys.channelAccountCapabilities.detail(
-      channelAccountId ?? "",
-    ),
-    queryFn: () => getChannelAccountCapabilities(channelAccountId!),
+    queryKey: conversationId
+      ? queryKeys.channelAccountCapabilities.detail(
+          `${channelAccountId ?? ""}:${conversationId}`,
+        )
+      : queryKeys.channelAccountCapabilities.detail(channelAccountId ?? ""),
+    queryFn: () =>
+      getChannelAccountCapabilities(
+        channelAccountId!,
+        conversationId ?? undefined,
+      ),
     enabled: Boolean(channelAccountId),
     staleTime: 30_000,
+    // A reply window closes with the clock, not with an event, so an answer
+    // about one conversation is checked again while its thread stays open.
+    refetchInterval: conversationId ? 60_000 : false,
+  });
+}
+
+/** The approved message templates of an account, fetched when asked for. */
+export function useChannelAccountTemplates(
+  channelAccountId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.channelAccounts.list({
+      view: "templates",
+      channelAccountId: channelAccountId ?? "",
+    }),
+    queryFn: () => getChannelAccountTemplates(channelAccountId!),
+    enabled: enabled && Boolean(channelAccountId),
+    staleTime: 60_000,
+    retry: false,
   });
 }

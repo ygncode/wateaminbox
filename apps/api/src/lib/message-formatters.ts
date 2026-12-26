@@ -127,6 +127,11 @@ export interface MessageMetadata {
   mediaAlbumIndex?: number;
   mediaAlbumCount?: number;
   contactCards?: ContactCardData[];
+  /** The provider template a template message was sent from. */
+  templateName?: string;
+  /** Where a shared location is. Both present or both absent. */
+  latitude?: number;
+  longitude?: number;
   /** Why a send failed or is unconfirmed, e.g. "send_outcome_unknown". */
   error?: string;
 }
@@ -297,6 +302,17 @@ function documentDownloadOverrides(
 }
 
 /**
+ * The message type a client should render.
+ *
+ * `message_type` is the legacy enum, which predates provider templates; a
+ * template sent through the channel-neutral path is stored there as text and
+ * named only by `normalized_type`.
+ */
+function displayMessageType(msg: MessageDbRow): string {
+  return msg.normalized_type === "template" ? "template" : msg.message_type;
+}
+
+/**
  * Build metadata object from database row
  */
 export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
@@ -323,6 +339,16 @@ export function buildMessageMetadata(msg: MessageDbRow): MessageMetadata {
     mediaAlbumIndex: optionalAlbumInteger(msg.metadata, "mediaAlbumIndex"),
     mediaAlbumCount: optionalAlbumInteger(msg.metadata, "mediaAlbumCount"),
     ...(contactCards.length > 0 ? { contactCards } : {}),
+    ...(typeof msg.metadata?.templateName === "string"
+      ? { templateName: msg.metadata.templateName }
+      : {}),
+    ...(typeof msg.metadata?.latitude === "number" &&
+    typeof msg.metadata?.longitude === "number"
+      ? {
+          latitude: msg.metadata.latitude,
+          longitude: msg.metadata.longitude,
+        }
+      : {}),
     // The status icon reads this to tell an unconfirmed or failed send from
     // one that is still sending. Without it a reload turned the amber
     // "unconfirmed" mark back into a spinner, since the stored marker never
@@ -417,7 +443,7 @@ export function formatMessageForConversation(
     sentByUserGravatarUrl: msg.sent_by_user_id
       ? userAvatarSources.get(msg.sent_by_user_id)?.gravatarUrl || null
       : null,
-    messageType: msg.message_type,
+    messageType: displayMessageType(msg),
     content: msg.content || "",
     mediaUrl: msg.media_url,
     metadata: buildMessageMetadata(msg),
@@ -510,7 +536,7 @@ export function formatMessageForFetch(
     sentByUserGravatarUrl: msg.sent_by_user_id
       ? userAvatarSources.get(msg.sent_by_user_id)?.gravatarUrl || null
       : null,
-    messageType: msg.message_type,
+    messageType: displayMessageType(msg),
     content: msg.content,
     // Keep these at root for backwards compatibility
     mediaUrl: msg.media_url,

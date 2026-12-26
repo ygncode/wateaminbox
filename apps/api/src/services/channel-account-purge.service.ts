@@ -158,6 +158,10 @@ export async function purgeArchivedChannelAccount(
       WHERE channel_account_id = ${accountId}`.execute(trx);
     await sql`DELETE FROM public.channel_ingress_routes
       WHERE channel_account_id = ${accountId}`.execute(trx);
+    // Released when the account was archived; the rows themselves go with
+    // the account so nothing in `public` still names it.
+    await sql`DELETE FROM public.channel_external_bindings
+      WHERE channel_account_id = ${accountId}`.execute(trx);
     await trx
       .deleteFrom("conversations")
       .where("channel_account_id", "=", accountId)

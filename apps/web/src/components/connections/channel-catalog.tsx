@@ -10,6 +10,9 @@ import {
   WhatsAppMark,
 } from "./channel-icons";
 
+/** The provider key of an account or tile served by a channel gateway. */
+export const GATEWAY_PROVIDER: ChannelProvider = "external_gateway";
+
 export interface ChannelCatalogEntry {
   /** Stable key; also the value the picker reports on select. */
   key: string;
@@ -47,12 +50,28 @@ export interface ChannelCatalogEntry {
 }
 
 /**
+ * The provider key of every Meta channel: WhatsApp Business Platform,
+ * Messenger and Instagram. One Meta app per deployment serves all three, so
+ * they share a provider and are told apart by channel.
+ */
+export const META_PROVIDER: ChannelProvider = "meta_cloud";
+
+/** Providers that serve several channels, so a tile is matched on both. */
+function isMultiChannelProvider(provider: string | null): boolean {
+  return provider === GATEWAY_PROVIDER || provider === META_PROVIDER;
+}
+
+/**
  * Everything the product can or will connect, in the order the picker shows.
  *
- * WhatsApp and Telegram are real; the rest are placeholders for the providers
- * the channel-neutral spine was designed around. Whether an implemented
- * provider can actually be connected *right now* is a workspace question,
- * answered by GET /channel-accounts/providers - not by this list.
+ * WhatsApp (both ways of connecting), Telegram, Messenger and Instagram have
+ * adapters; the rest are placeholders for the providers the channel-neutral
+ * spine was designed around. Whether an implemented provider can actually be
+ * connected *right now* is a workspace question, answered by
+ * GET /channel-accounts/providers - not by this list. This is the list an
+ * existing account is matched against; the picker shows
+ * `resolveChannelCatalog`, where a Meta channel the workspace was not given
+ * is a placeholder.
  */
 export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
   {
@@ -67,16 +86,19 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     Mark: WhatsAppMark,
     tileClassName: "bg-brand-whatsapp text-white",
     implemented: true,
+    channelName: "WhatsApp",
   },
   {
+    // The official WhatsApp Business Platform (Cloud API), connected with a
+    // phone number ID and a system-user token from the deployment's Meta app.
     key: "whatsapp_cloud_api",
     name: "WhatsApp Business",
     channel: "whatsapp",
-    provider: null,
+    provider: META_PROVIDER,
     Mark: WhatsAppMark,
     tileClassName: "bg-brand-whatsapp-business text-white",
-    implemented: false,
-    note: "Coming soon",
+    implemented: true,
+    channelName: "WhatsApp",
   },
   {
     // A person's own Telegram account, linked like a phone. It sees what the
@@ -108,22 +130,20 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
     key: "messenger",
     name: "Messenger",
     channel: "messenger",
-    provider: null,
+    provider: META_PROVIDER,
     Mark: MessengerMark,
     tileClassName: "bg-brand-messenger text-white",
-    implemented: false,
-    note: "Planned",
+    implemented: true,
   },
   {
     key: "instagram",
     name: "Instagram",
     channel: "instagram",
-    provider: null,
+    provider: META_PROVIDER,
     Mark: InstagramMark,
     tileClassName:
       "bg-gradient-to-br from-brand-instagram-1 via-brand-instagram-2 to-brand-instagram-3 text-white",
-    implemented: false,
-    note: "Planned",
+    implemented: true,
   },
   {
     key: "line",
@@ -147,43 +167,67 @@ export const CHANNEL_CATALOG: ChannelCatalogEntry[] = [
   },
 ];
 
-/** The provider key of an account or tile served by a channel gateway. */
-export const GATEWAY_PROVIDER: ChannelProvider = "external_gateway";
-
 /**
- * The catalog as this deployment can actually serve it.
+ * The catalog as this workspace can actually be served it.
  *
  * A channel gateway is deployment configuration, not something this build
  * knows about: the server lists one per channel it has a gateway for. When it
  * does, that channel's placeholder tile becomes a real one. Without a gateway
- * the catalog is returned untouched, so a channel is never offered on the
- * strength of this list alone.
+ * those tiles stay as they are, so a channel is never offered on the strength
+ * of this list alone.
+ *
+ * The Meta channels work the other way round. The adapters exist, but the
+ * server lists one only for a workspace that has been given the provider on
+ * a deployment that has a Meta app. Without that record the tile is a
+ * roadmap placeholder like any other: a workspace that cannot use the
+ * channel has nothing to act on, so it is not shown a disabled row. This
+ * also covers the list still loading, so the tiles never appear and then
+ * drop away.
  */
 export function resolveChannelCatalog(
   availability: ChannelProviderAvailability[] | undefined,
 ): ChannelCatalogEntry[] {
-  const gatewayChannels = new Set(
-    (availability ?? [])
-      .filter((record) => record.provider === GATEWAY_PROVIDER)
-      .map((record) => record.channel),
-  );
-  if (gatewayChannels.size === 0) return PLAIN_CATALOG;
-  return CHANNEL_CATALOG.filter(
-    (entry) => !entry.gatewayOnly || gatewayChannels.has(entry.channel),
-  ).map((entry) =>
-    entry.provider === null && gatewayChannels.has(entry.channel)
-      ? {
-          ...entry,
-          provider: GATEWAY_PROVIDER,
-          implemented: true,
-          note: undefined,
-        }
-      : entry,
-  );
+  const gatewayChannels = new Set<string>();
+  const metaChannels = new Set<string>();
+  for (const record of availability ?? []) {
+    if (record.provider === GATEWAY_PROVIDER) {
+      gatewayChannels.add(record.channel);
+    } else if (record.provider === META_PROVIDER) {
+      metaChannels.add(record.channel);
+    }
+  }
+  if (gatewayChannels.size === 0 && metaChannels.size === 0) {
+    return PLAIN_CATALOG;
+  }
+  return buildCatalog(gatewayChannels, metaChannels);
 }
 
-/** The catalog of a deployment that runs no gateway at all. */
-const PLAIN_CATALOG = CHANNEL_CATALOG.filter((entry) => !entry.gatewayOnly);
+function buildCatalog(
+  gatewayChannels: ReadonlySet<string>,
+  metaChannels: ReadonlySet<string>,
+): ChannelCatalogEntry[] {
+  return CHANNEL_CATALOG.filter(
+    (entry) => !entry.gatewayOnly || gatewayChannels.has(entry.channel),
+  ).map((entry) => {
+    if (entry.provider === null && gatewayChannels.has(entry.channel)) {
+      return {
+        ...entry,
+        provider: GATEWAY_PROVIDER,
+        implemented: true,
+        note: undefined,
+      };
+    }
+    if (entry.provider === META_PROVIDER && !metaChannels.has(entry.channel)) {
+      // No provider either: a placeholder must not be able to start a
+      // connect flow.
+      return { ...entry, provider: null, implemented: false, note: "Planned" };
+    }
+    return entry;
+  });
+}
+
+/** The catalog of a workspace served neither a gateway nor a Meta channel. */
+const PLAIN_CATALOG = buildCatalog(new Set(), new Set());
 
 /**
  * The catalog entry that owns a connected account, for list rendering.
@@ -208,7 +252,10 @@ export function catalogEntryForAccount(
     if (gatewayEntry) return gatewayEntry;
   }
   const byProvider = CHANNEL_CATALOG.find(
-    (entry) => entry.provider === provider,
+    (entry) =>
+      entry.provider === provider &&
+      // The Meta provider serves three channels; the tile is the channel's.
+      (provider !== META_PROVIDER || entry.channel === channel),
   );
   if (byProvider) return byProvider;
   const sameChannel = CHANNEL_CATALOG.filter(
@@ -239,7 +286,8 @@ export function channelUnavailableReason(
       candidate.provider === entry.provider &&
       // Several channels can each have a gateway, and they all share one
       // provider key, so a gateway tile is matched on its channel as well.
-      (entry.provider !== GATEWAY_PROVIDER ||
+      // The Meta channels share a provider key the same way.
+      (!isMultiChannelProvider(entry.provider) ||
         candidate.channel === entry.channel),
   );
   if (!record) return "Unavailable for this workspace";

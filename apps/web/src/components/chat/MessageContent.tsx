@@ -528,9 +528,19 @@ export function MessageContent({
             />
           </svg>
         </div>
-        <p className="mt-1 text-sm tabular-nums">
-          {message.metadata?.latitude}, {message.metadata?.longitude}
-        </p>
+        {/* A shared place usually has a name and an address; the bare
+            coordinates are the fallback, not the content. */}
+        {message.content && (
+          <div className="mt-1 text-sm">
+            <LinkifiedText text={message.content} isOwn={isOwn} />
+          </div>
+        )}
+        {typeof message.metadata?.latitude === "number" &&
+          typeof message.metadata?.longitude === "number" && (
+            <p className="mt-1 text-sm tabular-nums">
+              {message.metadata.latitude}, {message.metadata.longitude}
+            </p>
+          )}
       </div>
     ),
     template: () => (

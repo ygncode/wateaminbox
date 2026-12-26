@@ -27,6 +27,13 @@ export type ListConversationMessagesQuery = z.infer<
   typeof listConversationMessagesQuerySchema
 >;
 
+/** Values for a template's variables, by variable name. Bounded both ways. */
+const templateParametersSchema = z
+  .record(z.string().regex(/^[A-Za-z0-9_]{1,64}$/), z.string().max(2000))
+  .refine((value) => Object.keys(value).length <= 32, {
+    message: "Too many template parameters",
+  });
+
 /**
  * Send a message in a conversation
  */
@@ -42,9 +49,21 @@ export const sendConversationMessageSchema = z.object({
       "sticker",
       "location",
       "contact",
+      // A pre-approved provider template (WhatsApp Business Platform). The
+      // text is the provider's; the request only names it and fills it in.
+      "template",
     ])
     .default("text"),
   mediaUrl: urlStringSchema.optional(),
+  template: z
+    .object({
+      name: z.string().regex(/^[a-z0-9_]{1,512}$/),
+      language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2,4})?$/),
+      header: templateParametersSchema.optional(),
+      body: templateParametersSchema.optional(),
+      buttons: templateParametersSchema.optional(),
+    })
+    .optional(),
   replyToMessageId: z.string().guid().optional(),
   mentionedJids: z
     .array(

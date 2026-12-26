@@ -1,4 +1,8 @@
 import {
+  attachmentRefusal,
+  messagingWindowRefusal,
+} from "../../services/channel-send-policy.service.js";
+import {
   wakeChannelMessageDelivery,
   wakeChannelOutbound,
 } from "../../services/channel-poller.js";
@@ -82,6 +86,10 @@ import {
 import { validateGroupMentionJids } from "../../services/group-mention.service.js";
 import { reserveMediaReferences } from "../../services/media-reference-lock.js";
 import { resolveThreadProvenance } from "../../services/message-provenance.service.js";
+import {
+  ChannelTemplateError,
+  prepareTemplateSend,
+} from "../../services/whatsapp-template.service.js";
 import {
   requireConversationSendAccess,
   requireSendAccess,
@@ -564,9 +572,27 @@ messageRoutes.post(
   async (c) => {
     const { tenantDb, user, companyId } = getRouteContext(c);
     const contactId = c.req.param("id");
-    const { content, messageType, mediaUrl, replyToMessageId, mentionedJids } =
-      c.req.valid("json");
+    const {
+      content: requestedContent,
+      messageType,
+      mediaUrl,
+      replyToMessageId,
+      mentionedJids,
+      template,
+    } = c.req.valid("json");
+    // A template's text is the provider's, resolved below; until then the
+    // message has no content of its own.
+    let content = messageType === "template" ? "" : requestedContent;
 
+    if ((messageType === "template") !== (template !== undefined)) {
+      return badRequest(
+        c,
+        "A template message needs a template, and only a template message may carry one",
+      );
+    }
+    if (messageType === "template" && mediaUrl) {
+      return badRequest(c, "mediaUrl is not allowed for template messages");
+    }
     if (!content && messageType === "text") {
       return badRequest(c, "content is required for text messages");
     }
@@ -624,6 +650,7 @@ messageRoutes.post(
           "telegram_bot",
           "whatsapp_linked_device",
           "external_gateway",
+          "meta_cloud",
         ].includes(neutralConversation.provider) ||
         // A gateway account outlives the configuration that served it. With
         // no adapter registered for its channel there is nothing to send
@@ -699,9 +726,25 @@ messageRoutes.post(
       const descriptor = capabilities.messageTypes.find(
         ({ type }) => type === messageType,
       );
+      // The channel's messaging window is closed for this conversation.
+      // Refused here, before anything is stored, with a code the composer
+      // can act on. The adapter enforces the same rule again at dispatch.
+      const windowRefusal = messagingWindowRefusal(capabilities, messageType);
+      if (windowRefusal) {
+        return c.json(windowRefusal.body, windowRefusal.status);
+      }
       if (!descriptor?.enabled) {
         return badRequest(c, "Message type is not supported by this channel");
       }
+      // A file the channel documents no way to send is refused now, with
+      // the reason, rather than accepted and failed at dispatch.
+      const fileRefusal = await attachmentRefusal(
+        capabilities,
+        messageType,
+        mediaUrl,
+        companyId,
+      );
+      if (fileRefusal) return c.json(fileRefusal.body, fileRefusal.status);
       // Group mentions are a capability, not a channel-wide prohibition.
       // Rejecting them outright made the neutral path unusable for WhatsApp
       // groups, which is where mentions are the whole point.
@@ -740,6 +783,38 @@ messageRoutes.post(
           return badRequest(c, mentionValidation.error);
         }
       }
+      // A template is named by the request and resolved against what the
+      // provider holds: its text, its buttons and whether it is approved are
+      // never taken from the client. What is stored is what will be sent.
+      let providerTemplate: Record<string, unknown> | undefined;
+      let templateMetadata: Record<string, unknown> = {};
+      if (messageType === "template" && template) {
+        if (!capabilities.templates) {
+          return badRequest(c, "Message type is not supported by this channel");
+        }
+        try {
+          const prepared = await prepareTemplateSend(
+            tenantDb,
+            companyId,
+            neutralConversation.channel_account_id,
+            template,
+          );
+          providerTemplate = prepared.template;
+          content = prepared.previewText;
+          templateMetadata = {
+            templateName: prepared.name,
+            templateLanguage: prepared.language,
+          };
+        } catch (error) {
+          if (error instanceof ChannelTemplateError) {
+            return c.json(
+              { error: error.message, code: error.code },
+              error.status,
+            );
+          }
+          throw error;
+        }
+      }
       const storedMediaReference = mediaUrl
         ? getPrivateMediaReference(
             resolveMediaKeyForCompany(mediaUrl, companyId),
@@ -751,6 +826,7 @@ messageRoutes.post(
         actorUserId: user.id,
         sentByUserId: user.id,
         replyToExternalMessageId: null as string | null,
+        template: providerTemplate,
         mentionedJids: mentionedJids?.length ? mentionedJids : undefined,
         attachments: storedMediaReference
           ? [{ ordinal: 0, storageUri: storedMediaReference }]
@@ -847,7 +923,9 @@ messageRoutes.post(
             sender_jid: null,
             sender_name: user.name,
             sender_avatar_url: null,
-            message_type: messageType,
+            // The legacy enum has no template type; `normalized_type` below
+            // carries it, and the formatter reports it from there.
+            message_type: messageType === "template" ? "text" : messageType,
             content: content ?? "",
             media_url: storedMediaReference,
             media_mime_type: null,
@@ -862,7 +940,7 @@ messageRoutes.post(
             quoted_message_id: null,
             sent_by_user_id: user.id,
             status: "pending",
-            metadata: {},
+            metadata: templateMetadata,
             timestamp: new Date(),
             case_id: access.caseId,
             channel_account_id: neutralConversation.channel_account_id,
@@ -931,6 +1009,11 @@ messageRoutes.post(
         );
       }
       return successData(c, { messageId, intentStatus: "pending" }, 202);
+    }
+
+    // Everything below is the linked-device path, which has no templates.
+    if (messageType === "template") {
+      return badRequest(c, "Message type is not supported by this channel");
     }
 
     // Get contact JID and connection ID

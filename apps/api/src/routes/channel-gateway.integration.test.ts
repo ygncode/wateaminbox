@@ -1732,11 +1732,15 @@ describe("channel gateway, end to end through the routes", () => {
       expect(after).toHaveLength(1);
       expect(after[0]).toMatchObject({ id: failed!.id });
       expect(after[0]?.status).not.toBe("failed");
-      expect(
-        gateway.sends.filter(
-          (request) => request.companyId === workspace.companyId,
-        ),
-      ).toHaveLength(2);
+      const attempts = gateway.sends.filter(
+        (request) => request.companyId === workspace.companyId,
+      );
+      expect(attempts).toHaveLength(2);
+      // The intent is the same message; the attempt key is what tells a
+      // gateway that a person asked for it to be sent again.
+      expect(attempts[0]?.intentId).toBe(attempts[1]?.intentId);
+      expect(typeof attempts[1]?.attemptKey).toBe("string");
+      expect(attempts[1]?.attemptKey).not.toBe(attempts[0]?.attemptKey);
       // A message that went out cannot be retried into a duplicate.
       expect((await retry()).status).toBe(400);
     });
