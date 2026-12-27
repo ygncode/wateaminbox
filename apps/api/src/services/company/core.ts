@@ -342,8 +342,8 @@ export async function deleteCompany(companyId: string): Promise<void> {
   // other workspace can connect while it stands - is given up here. Loaded
   // on demand to keep this module free of the channel code; on a deployment
   // without a Meta app it costs one query. Never fatal: the workspace is
-  // deleted either way, and the webhook and the connect check both treat a
-  // deleted workspace's claim as released.
+  // deleted either way, and the deleted-workspace sweep finishes whatever
+  // is left.
   try {
     const { releaseMetaAccountsOfCompany } = await import(
       "../meta-account.service.js"

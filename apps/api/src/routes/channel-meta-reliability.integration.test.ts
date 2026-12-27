@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { db } from "@wateaminbox/database";
 import type { NormalizedChannelEvent } from "@wateaminbox/shared";
+import { sql } from "kysely";
 import {
   installFakeMetaGraph,
   loadMetaTestApp,
@@ -37,6 +38,15 @@ const { metaChannelModuleFor } = await import(
   "../channel-spine/providers/meta/modules.js"
 );
 const { deleteCompany } = await import("../services/company/core.js");
+const {
+  connectMetaAccount,
+  deletedWorkspacesHoldingMetaAccounts,
+  releaseMetaAccountsOfCompany,
+  resumeMetaAccount,
+} = await import("../services/meta-account.service.js");
+const { runDeletedWorkspaceMetaCleanupCycle } = await import(
+  "../services/deleted-workspace-meta-cleanup.service.js"
+);
 const { createApiToken } = await import("../services/api-token.service.js");
 const { clearWhatsAppTemplateCache } = await import(
   "../services/whatsapp-template.service.js"
@@ -60,6 +70,8 @@ interface FakeMeta {
   sends: { phoneNumberId: string; body: Record<string, unknown> }[];
   subscribes: number;
   unsubscribes: number;
+  /** Meta answers `DELETE /{waba}/subscribed_apps` with an outage. */
+  unsubscribeDown: boolean;
   wamid: number;
   /** Runs inside the next `POST /{waba}/subscribed_apps`, before it answers. */
   onSubscribe: (() => Promise<void>) | null;
@@ -77,6 +89,7 @@ const meta: FakeMeta = {
   sends: [],
   subscribes: 0,
   unsubscribes: 0,
+  unsubscribeDown: false,
   wamid: 0,
   onSubscribe: null,
   failNextSend: null,
@@ -121,6 +134,7 @@ async function respond(call: MetaGraphCall): Promise<Response | undefined> {
   if (edge === "subscribed_apps") {
     if (call.method === "DELETE") {
       meta.unsubscribes += 1;
+      if (meta.unsubscribeDown) throw new Error("network unreachable");
     } else {
       meta.subscribes += 1;
       const hook = meta.onSubscribe;
@@ -169,6 +183,7 @@ beforeEach(() => {
   meta.sends = [];
   meta.subscribes = 0;
   meta.unsubscribes = 0;
+  meta.unsubscribeDown = false;
   meta.onSubscribe = null;
   meta.failNextSend = null;
   meta.nextSendContact = null;
@@ -340,6 +355,21 @@ const bindings = (workspace: MetaTestWorkspace) =>
     .where("company_id", "=", workspace.companyId)
     .orderBy("created_at")
     .execute();
+
+const tokens = (workspace: MetaTestWorkspace) =>
+  workspace.tenantDb
+    .selectFrom("channel_account_credentials")
+    .select("channel_account_id")
+    .execute();
+
+/** The status changes in the database; none of the API's own code runs. */
+async function deleteFromOutside(workspace: MetaTestWorkspace): Promise<void> {
+  await db
+    .updateTable("companies")
+    .set({ status: "deleted" })
+    .where("id", "=", workspace.companyId)
+    .execute();
+}
 
 const inbox = (workspace: MetaTestWorkspace, kind?: string) =>
   workspace.tenantDb
@@ -840,39 +870,313 @@ describe("deleted and suspended workspaces", () => {
   );
 
   integration(
-    "a binding left behind by a deleted workspace is ignored and released",
+    "a workspace deleted outside the API is cleaned up without any webhook",
     async () => {
       await withMetaWorkspace(loaded, {}, async (first) => {
         await withMetaWorkspace(loaded, {}, async (second) => {
-          const { phone } = await connect(first);
-          // Deleted before the release existed, or the release failed.
-          await db
-            .updateTable("companies")
-            .set({ status: "deleted" })
-            .where("id", "=", first.companyId)
-            .execute();
-          expect(
-            await webhook(inbound(phone.id, newCustomer(), "wamid.D2", "lost")),
-          ).toBe(200);
-          expect(await messages(first)).toHaveLength(0);
+          const { accountId, phone } = await connect(first);
+          await deleteFromOutside(first);
+          expect(await deletedWorkspacesHoldingMetaAccounts()).toContain(
+            first.companyId,
+          );
+          await runDeletedWorkspaceMetaCleanupCycle();
           expect((await bindings(first)).map((b) => b.state)).toEqual([
             "released",
           ]);
+          expect(await tokens(first)).toHaveLength(0);
+          expect(await account(first, accountId)).toMatchObject({
+            status: "disabled",
+            provider_status: "workspace_deleted",
+          });
+          expect(meta.unsubscribes).toBe(1);
 
-          // And the connect check does the same on its own.
-          await db
-            .updateTable("channel_external_bindings")
-            .set({ state: "active", released_at: null })
-            .where("company_id", "=", first.companyId)
-            .execute();
+          // Nothing left: another cycle does not find it or call Meta.
+          expect(await deletedWorkspacesHoldingMetaAccounts()).not.toContain(
+            first.companyId,
+          );
+          await runDeletedWorkspaceMetaCleanupCycle();
+          await releaseMetaAccountsOfCompany(first.companyId);
+          expect(meta.unsubscribes).toBe(1);
           expect((await connectRequest(second, phone.id)).status).toBe(201);
-          expect((await bindings(first)).map((b) => b.state)).toEqual([
-            "released",
-          ]);
         });
       });
     },
     180_000,
+  );
+
+  integration(
+    "a delivery for a deleted workspace is dropped and does not hide its token from the cleanup",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { phone } = await connect(workspace);
+        await deleteFromOutside(workspace);
+        expect(
+          await webhook(inbound(phone.id, newCustomer(), "wamid.D2", "lost")),
+        ).toBe(200);
+        expect(await messages(workspace)).toHaveLength(0);
+        await runDeletedWorkspaceMetaCleanupCycle();
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "released",
+        ]);
+        expect(await tokens(workspace)).toHaveLength(0);
+      });
+    },
+    120_000,
+  );
+
+  integration(
+    "connecting a deleted workspace's number elsewhere erases the token it left",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (first) => {
+        await withMetaWorkspace(loaded, {}, async (second) => {
+          const { phone } = await connect(first);
+          await deleteFromOutside(first);
+          expect((await connectRequest(second, phone.id)).status).toBe(201);
+          expect((await bindings(first)).map((b) => b.state)).toEqual([
+            "released",
+          ]);
+          expect(await tokens(first)).toHaveLength(0);
+          // The new owner is not touched by the cleanup that follows.
+          await runDeletedWorkspaceMetaCleanupCycle();
+          expect(meta.unsubscribes).toBe(0);
+          expect((await bindings(second)).map((b) => b.state)).toEqual([
+            "active",
+          ]);
+          expect(await tokens(second)).toHaveLength(1);
+        });
+      });
+    },
+    180_000,
+  );
+
+  integration(
+    "taking a deleted workspace's number over through another business account drops the old subscription",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (first) => {
+        await withMetaWorkspace(loaded, {}, async (second) => {
+          const { phone } = await connect(first);
+          await deleteFromOutside(first);
+          const response = await app.request(
+            "/api/channel-accounts/meta/whatsapp",
+            {
+              method: "POST",
+              headers: second.headers,
+              body: JSON.stringify({
+                wabaId: "302290129349999",
+                phoneNumberId: phone.id,
+                accessToken: TOKEN,
+              }),
+            },
+          );
+          expect(response.status).toBe(201);
+          expect(
+            graph.calls
+              .filter((call) => call.method === "DELETE")
+              .map((call) => call.path),
+          ).toEqual([`${WABA}/subscribed_apps`]);
+          expect(await tokens(first)).toHaveLength(0);
+        });
+      });
+    },
+    180_000,
+  );
+
+  integration(
+    "a paused account's token is erased as well, and Meta being down does not keep it",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { accountId } = await connect(workspace);
+        await connect(workspace);
+        await app.request(`/api/channel-accounts/${accountId}/disconnect`, {
+          method: "POST",
+          headers: workspace.headers,
+        });
+        expect(await tokens(workspace)).toHaveLength(2);
+        meta.unsubscribes = 0;
+        meta.unsubscribeDown = true;
+        await deleteFromOutside(workspace);
+        await runDeletedWorkspaceMetaCleanupCycle();
+        expect(meta.unsubscribes).toBeGreaterThanOrEqual(1);
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "released",
+          "released",
+        ]);
+        expect(await tokens(workspace)).toHaveLength(0);
+      });
+    },
+    120_000,
+  );
+
+  integration(
+    "a subscription another workspace shares is kept",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (first) => {
+        await withMetaWorkspace(loaded, {}, async (second) => {
+          await connect(first);
+          const kept = await connect(second);
+          await deleteFromOutside(first);
+          await runDeletedWorkspaceMetaCleanupCycle();
+          expect(meta.unsubscribes).toBe(0);
+          expect(await tokens(first)).toHaveLength(0);
+          expect(await tokens(second)).toHaveLength(1);
+          expect(
+            await webhook(
+              inbound(kept.phone.id, newCustomer(), "wamid.K1", "still here"),
+            ),
+          ).toBe(200);
+          expect(await messages(second)).toHaveLength(1);
+        });
+      });
+    },
+    180_000,
+  );
+
+  integration(
+    "a token that could not be erased keeps the binding, so the next cycle retries",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        await connect(workspace);
+        const table = `"${loaded.getSchemaName(workspace.companyId)}".channel_account_credentials`;
+        const rename = (from: string, to: string) =>
+          sql.raw(`ALTER TABLE ${table} RENAME COLUMN ${from} TO ${to}`);
+        await rename("channel_account_id", "broken").execute(db);
+        await deleteFromOutside(workspace);
+        await runDeletedWorkspaceMetaCleanupCycle();
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "active",
+        ]);
+        expect(meta.unsubscribes).toBe(0);
+        await rename("broken", "channel_account_id").execute(db);
+        await runDeletedWorkspaceMetaCleanupCycle();
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "released",
+        ]);
+        expect(await tokens(workspace)).toHaveLength(0);
+        expect(meta.unsubscribes).toBe(1);
+      });
+    },
+    120_000,
+  );
+
+  integration(
+    "a token no key opens, and a schema that is gone, still give up the number",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        await connect(workspace);
+        await workspace.tenantDb
+          .updateTable("channel_account_credentials")
+          .set({ key_version: "retired" })
+          .execute();
+        await deleteFromOutside(workspace);
+        await runDeletedWorkspaceMetaCleanupCycle();
+        expect(await tokens(workspace)).toHaveLength(0);
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "released",
+        ]);
+      });
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        await connect(workspace);
+        await deleteFromOutside(workspace);
+        await sql
+          .raw(
+            `DROP SCHEMA "${loaded.getSchemaName(workspace.companyId)}" CASCADE`,
+          )
+          .execute(db);
+        await runDeletedWorkspaceMetaCleanupCycle();
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "released",
+        ]);
+      });
+    },
+    180_000,
+  );
+
+  for (const cleanedUp of [false, true]) {
+    integration(
+      `a workspace deleted${cleanedUp ? " and cleaned up" : ""} while a connect waits on Meta gets nothing back`,
+      async () => {
+        await withMetaWorkspace(loaded, {}, async (workspace) => {
+          const phone = newPhone();
+          meta.onSubscribe = async () => {
+            await deleteFromOutside(workspace);
+            if (cleanedUp) await runDeletedWorkspaceMetaCleanupCycle();
+          };
+          const response = await connectRequest(workspace, phone.id);
+          expect(response.status).toBe(409);
+          expect((await json<{ code: string }>(response)).code).toBe(
+            "META_ACCOUNT_STATE_CHANGED",
+          );
+          await runDeletedWorkspaceMetaCleanupCycle();
+          expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+            "released",
+          ]);
+          expect(await tokens(workspace)).toHaveLength(0);
+          expect(meta.unsubscribes).toBe(1);
+        });
+      },
+      120_000,
+    );
+  }
+
+  integration(
+    "a connect or resume that starts after the deletion is refused and stores nothing",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        const { accountId } = await connect(workspace);
+        await app.request(`/api/channel-accounts/${accountId}/disconnect`, {
+          method: "POST",
+          headers: workspace.headers,
+        });
+        // Past the routes' own checks, as a request already running is.
+        await deleteFromOutside(workspace);
+        meta.subscribes = 0;
+        await expect(
+          resumeMetaAccount(workspace, {
+            id: accountId,
+            channel: "whatsapp",
+            provider: "meta_cloud",
+            status: "disabled",
+          }),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(
+          connectMetaAccount(workspace, "whatsapp", {
+            wabaId: WABA,
+            phoneNumberId: newPhone().id,
+            accessToken: TOKEN,
+          }),
+        ).rejects.toMatchObject({ status: 404 });
+        expect(meta.subscribes).toBe(0);
+        expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+          "paused",
+        ]);
+        expect(await tokens(workspace)).toHaveLength(1);
+      });
+    },
+    120_000,
+  );
+
+  integration(
+    "a workspace that is not deleted is never cleaned up",
+    async () => {
+      await withMetaWorkspace(loaded, {}, async (workspace) => {
+        await connect(workspace);
+        for (const status of ["active", "suspended"] as const) {
+          await db
+            .updateTable("companies")
+            .set({ status })
+            .where("id", "=", workspace.companyId)
+            .execute();
+          await runDeletedWorkspaceMetaCleanupCycle();
+          await releaseMetaAccountsOfCompany(workspace.companyId);
+          expect((await bindings(workspace)).map((b) => b.state)).toEqual([
+            "active",
+          ]);
+          expect(await tokens(workspace)).toHaveLength(1);
+        }
+        expect(meta.unsubscribes).toBe(0);
+      });
+    },
+    120_000,
   );
 
   integration(

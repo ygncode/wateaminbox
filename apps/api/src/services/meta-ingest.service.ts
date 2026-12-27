@@ -316,18 +316,10 @@ async function resolveRoute(
   // An asset nobody here has connected.
   if (!binding) return { outcome: "dropped", reason: "asset_not_connected" };
   if (!binding.company_status || binding.company_status === "deleted") {
-    // The workspace is gone and nothing can be written to it. Its claim on
-    // the asset is given up here too, so another workspace can connect it.
-    await db
-      .updateTable("channel_external_bindings")
-      .set({
-        state: "released",
-        released_at: new Date(),
-        updated_at: new Date(),
-      })
-      .where("id", "=", binding.id)
-      .where("state", "!=", "released")
-      .execute();
+    // The workspace is gone and nothing can be written to it. The binding is
+    // left as it is: it is what tells the deleted-workspace sweep that a
+    // token and a subscription still have to go, and another workspace can
+    // connect the asset meanwhile.
     return { outcome: "dropped", reason: "workspace_deleted" };
   }
   // A suspended workspace keeps its accounts (it may come back) but takes in
