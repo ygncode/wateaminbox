@@ -52,7 +52,7 @@ the route answers `503` only for a fault that will pass:
 | --- | --- |
 | Events stored (applied, or queued in the event inbox) | `200` |
 | Asset not connected here, paused, or its account is not connected | `200`, dropped |
-| Workspace deleted | `200`, dropped; its binding is released |
+| Workspace deleted | `200`, dropped; its binding is released within about a minute (see below) |
 | Workspace suspended | `200`, dropped; the binding is kept (see below) |
 | An item that cannot be read, or an event the database will never accept | `200`; the item is dropped, counted and logged, the rest of the delivery is kept |
 | Database unreachable, a connection lost in mid-query, workspace flags unreadable, tenant indexes not ready | `503`, Meta redelivers |
@@ -83,10 +83,16 @@ first two, and a rejected message would otherwise fail on every redelivery.
 **Suspended and deleted workspaces.** Deleting a workspace releases its
 Meta bindings, erases the stored access tokens and removes the webhook
 subscription when no other account uses it, so the same number or Page can
-be connected to another workspace. A suspended workspace keeps its accounts
-and bindings, but messages that arrive while it is suspended are
-acknowledged and **not stored**; they are not delivered again when the
-workspace is reactivated.
+be connected to another workspace. Deleting through the API does this at
+once. The API also looks every minute for deleted workspaces that still hold
+an account, so the same happens when a workspace's `companies.status` is set
+to `deleted` directly in the database, or when a release was interrupted.
+The token is erased before Meta is contacted: if Meta cannot be reached, the
+subscription stays and its deliveries are acknowledged and dropped.
+
+A suspended workspace keeps its accounts and bindings, but messages that
+arrive while it is suspended are acknowledged and **not stored**; they are
+not delivered again when the workspace is reactivated.
 
 A failure is treated as permanent only when it is certain to repeat: data
 PostgreSQL rejects (SQLSTATE classes 22, 23 and 54), an event that

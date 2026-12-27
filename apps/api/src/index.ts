@@ -56,6 +56,10 @@ import {
   shutdownConnectionPurgeCleanup,
 } from "./services/connection-purge-cleanup.service.js";
 import {
+  initializeDeletedWorkspaceMetaCleanup,
+  shutdownDeletedWorkspaceMetaCleanup,
+} from "./services/deleted-workspace-meta-cleanup.service.js";
+import {
   initializeEndedSessionOutboxCleanup,
   shutdownEndedSessionOutboxCleanup,
 } from "./services/ended-session-outbox-cleanup.service.js";
@@ -134,6 +138,7 @@ if (!isTestEnvironment) {
   initializeConnectionEmailAlerts();
   initializeAbandonedPairingSessions();
   initializeEndedSessionOutboxCleanup();
+  initializeDeletedWorkspaceMetaCleanup();
   initializeTelegramWebhookWatch();
   initializeChannelSpineReconciler();
 
@@ -186,6 +191,10 @@ function shutdownSteps(): ShutdownStep[] {
     {
       name: "ended-session-outbox-cleanup",
       run: shutdownEndedSessionOutboxCleanup,
+    },
+    {
+      name: "deleted-workspace-meta-cleanup",
+      run: shutdownDeletedWorkspaceMetaCleanup,
     },
     { name: "telegram-webhook-watch", run: shutdownTelegramWebhookWatch },
     { name: "channel-outbound", run: shutdownChannelOutbound },

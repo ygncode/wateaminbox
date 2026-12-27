@@ -42,7 +42,6 @@ import {
 } from "./channel-spine-authority.service.js";
 import { isChannelSpineTenantReady } from "./channel-spine-readiness.service.js";
 import { countUsedConnectionSlots } from "./connection-quota.service.js";
-import { getTenantConnection } from "./tenant.service.js";
 import { getMaxConnections } from "./whatsapp/connection.js";
 
 const logger = createLogger("MetaAccounts");
@@ -341,22 +340,122 @@ function lostRace(): MetaAccountError {
 }
 
 /**
- * Give up a binding whose workspace no longer exists.
+ * Refuse to give a deleted workspace an account.
  *
- * A deleted workspace releases its bindings when it is deleted; this is the
- * net under that, for a workspace deleted before the release existed or
- * whose release failed half-way.
+ * The row stays share-locked until the transaction ends, so a deletion is
+ * either seen here or happens after this binding is committed, where the
+ * release of the workspace's accounts finds it. Suspension is not a deletion
+ * and is not refused here.
+ */
+async function lockLiveWorkspace(
+  trx: Transaction<Database>,
+  companyId: string,
+): Promise<boolean> {
+  const company = await trx
+    .selectFrom("companies")
+    .select("status")
+    .where("id", "=", companyId)
+    .forShare()
+    .executeTakeFirst();
+  return Boolean(company) && company?.status !== "deleted";
+}
+
+function workspaceGone(): MetaAccountError {
+  return new MetaAccountError(404, "This workspace no longer exists");
+}
+
+interface ReleasedBinding {
+  channel: string;
+  ref: MetaAccountRef;
+  /** For the unsubscribe call; no longer stored. Null when unreadable. */
+  accessToken: string | null;
+}
+
+/**
+ * Give up one binding of a deleted workspace and erase its token, together.
+ *
+ * One transaction on purpose: a live binding is the only record that a
+ * deleted workspace still has something to clean up, so it must not be
+ * released while the token is still stored. The caller holds the asset lock.
+ * Answers null when there is nothing to do: already released, or the
+ * workspace is not deleted.
  */
 async function releaseBindingOfDeletedWorkspace(
-  trx: Transaction<Database> | Kysely<Database>,
+  trx: Transaction<Database>,
   bindingId: string,
-): Promise<void> {
+): Promise<ReleasedBinding | null> {
+  const binding = await trx
+    .selectFrom("channel_external_bindings as binding")
+    .innerJoin("companies as company", "company.id", "binding.company_id")
+    .select([
+      "binding.channel",
+      "binding.external_account_id",
+      "binding.subscription_key",
+      "binding.company_id",
+      "binding.channel_account_id",
+      "company.schema_name",
+    ])
+    .where("binding.id", "=", bindingId)
+    .where("binding.state", "!=", "released")
+    .where("company.status", "=", "deleted")
+    .forUpdate("binding")
+    .executeTakeFirst();
+  if (!binding) return null;
+  const accountId = binding.channel_account_id;
+  let accessToken: string | null = null;
+  let providerMetadata: MetaAccountRef["providerMetadata"] = {};
+  // A workspace whose schema was dropped still gives up its claim.
+  const stored = await sql<{ present: boolean }>`
+    SELECT to_regclass(format('%I.channel_account_credentials', ${binding.schema_name}::text)) IS NOT NULL
+      AS present`.execute(trx);
+  if (stored.rows[0]?.present) {
+    const tenant = tenantOf(trx, binding.schema_name);
+    try {
+      accessToken = await readChannelCredential(
+        tenant,
+        binding.company_id,
+        accountId,
+        META_ACCESS_TOKEN_CREDENTIAL,
+      );
+    } catch {
+      // A token no key opens is erased all the same. A failed query is not
+      // hidden by this: it aborts the transaction, so the next statement
+      // throws and everything is retried.
+    }
+    await tenant
+      .deleteFrom("channel_account_credentials")
+      .where("channel_account_id", "=", accountId)
+      .execute();
+    const account = await tenant
+      .updateTable("channel_accounts")
+      .set({
+        status: "disabled",
+        provider_status: "workspace_deleted",
+        connected_at: null,
+        updated_at: new Date(),
+      })
+      .where("id", "=", accountId)
+      .where("archived_at", "is", null)
+      .returning("provider_metadata")
+      .executeTakeFirst();
+    providerMetadata = account?.provider_metadata ?? {};
+  }
   await trx
     .updateTable("channel_external_bindings")
     .set({ state: "released", released_at: new Date(), updated_at: new Date() })
     .where("id", "=", bindingId)
-    .where("state", "!=", "released")
     .execute();
+  return {
+    channel: binding.channel,
+    ref: {
+      companyId: binding.company_id,
+      channelAccountId: accountId,
+      externalAccountId: binding.external_account_id,
+      subscriptionKey: binding.subscription_key,
+      providerMetadata,
+    },
+    accessToken,
+  };
 }
 
 export interface ConnectedMetaAccount {
@@ -410,6 +509,7 @@ export async function connectMetaAccount(
   const scope = metaAccountScope(module.channel);
   const schemaName = await schemaNameOf(context.companyId);
 
+  const takenOver: ReleasedBinding[] = [];
   const accountId = await db.transaction().execute(async (trx) => {
     const tenant = tenantOf(trx, schemaName);
     // Taken unconditionally: it serializes the slot count against every
@@ -419,6 +519,9 @@ export async function connectMetaAccount(
       trx,
     );
     await lockExternalAsset(trx, module.channel, identity.externalAccountId);
+    if (!(await lockLiveWorkspace(trx, context.companyId))) {
+      throw workspaceGone();
+    }
 
     const existing = await tenant
       .selectFrom("channel_accounts")
@@ -440,7 +543,7 @@ export async function connectMetaAccount(
     // workspace holds it is not disclosed.
     let bound = await trx
       .selectFrom("channel_external_bindings as binding")
-      .leftJoin("companies as company", "company.id", "binding.company_id")
+      .innerJoin("companies as company", "company.id", "binding.company_id")
       .select([
         "binding.id",
         "binding.company_id",
@@ -455,11 +558,12 @@ export async function connectMetaAccount(
     if (
       bound &&
       bound.company_id !== context.companyId &&
-      (!bound.company_status || bound.company_status === "deleted")
+      bound.company_status === "deleted"
     ) {
       // Held by a workspace that was deleted: nobody can disconnect it
-      // there any more, so it is not a claim.
-      await releaseBindingOfDeletedWorkspace(trx, bound.id);
+      // there any more, so it is not a claim. Its token goes with it.
+      const released = await releaseBindingOfDeletedWorkspace(trx, bound.id);
+      if (released) takenOver.push(released);
       bound = undefined;
     }
     if (
@@ -576,6 +680,11 @@ export async function connectMetaAccount(
     return id;
   });
 
+  for (const released of takenOver) {
+    // A no-op when both accounts depend on the same subscription, which is
+    // the usual case: the new binding already counts as a user of it.
+    await unsubscribeIfLast(module, released.ref, released.accessToken);
+  }
   await activate(context, module, accountId, identity.accessToken, schemaName);
   return {
     id: accountId,
@@ -628,6 +737,9 @@ async function activate(
       return;
     }
     await lockExternalAsset(trx, module.channel, ref.externalAccountId);
+    // Deleted while Meta was being asked: the release of the workspace's
+    // accounts takes the binding and the subscription down.
+    if (!(await lockLiveWorkspace(trx, context.companyId))) throw lostRace();
     const tenant = tenantOf(trx, schemaName);
     const connected = await tenant
       .updateTable("channel_accounts")
@@ -820,6 +932,9 @@ export async function resumeMetaAccount(
   }
   await db.transaction().execute(async (trx) => {
     await lockExternalAsset(trx, module.channel, externalAccountId);
+    if (!(await lockLiveWorkspace(trx, context.companyId))) {
+      throw workspaceGone();
+    }
     const bound = await trx
       .selectFrom("channel_external_bindings")
       .select(["id", "company_id", "channel_account_id"])
@@ -1033,8 +1148,10 @@ export async function addMetaContact(
  * longer possible. So the bindings are released and the tokens erased here;
  * unsubscribing is best effort, as it is for a removal.
  *
- * Never throws: the workspace is already deleted, and the webhook and the
- * connect check each treat a deleted workspace's binding as released anyway.
+ * Safe to repeat and to run concurrently. Never throws: the workspace is
+ * already deleted. A binding that could not be released keeps its token and
+ * stays live, which is what makes the deleted-workspace sweep try it again.
+ * Does nothing for a workspace that is not deleted.
  */
 export async function releaseMetaAccountsOfCompany(
   companyId: string,
@@ -1042,55 +1159,35 @@ export async function releaseMetaAccountsOfCompany(
   try {
     const bindings = await db
       .selectFrom("channel_external_bindings")
-      .select(["id", "channel", "channel_account_id"])
+      .select(["id", "channel", "external_account_id"])
       .where("provider", "=", META_PROVIDER)
       .where("company_id", "=", companyId)
       .where("state", "!=", "released")
       .execute();
-    if (bindings.length === 0) return;
-    const tenantDb = getTenantConnection(companyId);
-    const context = { tenantDb, companyId };
     for (const binding of bindings) {
-      const module = metaChannelModuleFor(binding.channel);
-      let ref: MetaAccountRef | null = null;
-      let accessToken: string | null = null;
+      let released: ReleasedBinding | null;
       try {
-        ref = await accountRef(context, binding.channel_account_id);
-        accessToken = await readChannelCredential(
-          tenantDb,
-          companyId,
-          binding.channel_account_id,
-          META_ACCESS_TOKEN_CREDENTIAL,
-        );
-      } catch {
-        // A workspace whose schema or key is gone still gives up its claim.
-      }
-      await releaseBindingOfDeletedWorkspace(db, binding.id);
-      try {
-        await tenantDb.transaction().execute(async (trx) => {
-          await trx
-            .deleteFrom("channel_account_credentials")
-            .where("channel_account_id", "=", binding.channel_account_id)
-            .execute();
-          await trx
-            .updateTable("channel_accounts")
-            .set({
-              status: "disabled",
-              provider_status: "workspace_deleted",
-              connected_at: null,
-              updated_at: new Date(),
-            })
-            .where("id", "=", binding.channel_account_id)
-            .where("archived_at", "is", null)
-            .execute();
+        released = await db.transaction().execute(async (trx) => {
+          await lockExternalAsset(
+            trx,
+            binding.channel,
+            binding.external_account_id,
+          );
+          return releaseBindingOfDeletedWorkspace(trx, binding.id);
         });
       } catch (error) {
-        logger.warn(
-          { err: formatError(error), companyId },
-          "Could not erase a deleted workspace's Meta credentials",
+        logger.error(
+          { err: formatError(error), companyId, bindingId: binding.id },
+          "Could not release a deleted workspace's Meta account; it will be retried",
         );
+        continue;
       }
-      if (module && ref) await unsubscribeIfLast(module, ref, accessToken);
+      // Only after the token is gone: Meta being unreachable must not keep
+      // it stored.
+      const module = released && metaChannelModuleFor(released.channel);
+      if (released && module) {
+        await unsubscribeIfLast(module, released.ref, released.accessToken);
+      }
     }
   } catch (error) {
     logger.error(
@@ -1098,6 +1195,28 @@ export async function releaseMetaAccountsOfCompany(
       "Could not release a deleted workspace's Meta accounts",
     );
   }
+}
+
+/**
+ * Deleted workspaces that still hold a Meta binding, and so a stored token.
+ *
+ * `deleteCompany` releases its own. This finds the rest: a workspace whose
+ * status was set to `deleted` by something other than this API, and one
+ * whose release failed or was cut short by a restart.
+ */
+export async function deletedWorkspacesHoldingMetaAccounts(): Promise<
+  string[]
+> {
+  const rows = await db
+    .selectFrom("channel_external_bindings as binding")
+    .innerJoin("companies as company", "company.id", "binding.company_id")
+    .select("binding.company_id")
+    .distinct()
+    .where("binding.provider", "=", META_PROVIDER)
+    .where("binding.state", "!=", "released")
+    .where("company.status", "=", "deleted")
+    .execute();
+  return rows.map((row) => row.company_id);
 }
 
 function fromConnectError(error: MetaConnectError): MetaAccountError {
