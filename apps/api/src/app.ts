@@ -41,24 +41,23 @@ export function shouldSkipGlobalRateLimit(path: string): boolean {
 }
 
 /**
- * Paths whose query string must never reach the request log. Meta's webhook
- * handshake carries the verify token as `hub.verify_token`.
- */
-const QUERY_REDACTED_PATHS = [META_WEBHOOK_PATH];
-
-/**
- * A request-log line with the query string of a sensitive path removed.
- * Hono's logger prints the path with its query; everything else is kept.
+ * A request-log line without the query string of anything that could be
+ * Meta's webhook handshake, which carries the verify token as
+ * `hub.verify_token`.
+ *
+ * A mistyped callback URL (trailing or doubled slash, other case, percent
+ * encoding) carries the token too, so this over-matches on purpose: any
+ * channel webhook, any query naming a verify token, and any path with a
+ * percent-encoded character. Keep the rule in
+ * infrastructure/production/haproxy-api.cfg in step.
  */
 export function redactRequestLogLine(line: string): string {
-  for (const path of QUERY_REDACTED_PATHS) {
-    const at = line.indexOf(`${path}?`);
-    if (at === -1) continue;
-    const queryStart = at + path.length;
-    const queryEnd = line.indexOf(" ", queryStart);
-    return `${line.slice(0, queryStart)}?[redacted]${queryEnd === -1 ? "" : line.slice(queryEnd)}`;
-  }
-  return line;
+  // Hono prints "<-- METHOD /path?query" with status and time after it.
+  return line.replace(/\/\S*/, (url) =>
+    /channel-ingress|verify_token|^[^?]*%/i.test(url)
+      ? url.replace(/([?&]|%3f).*/i, "?[redacted]")
+      : url,
+  );
 }
 
 export const app = new Hono();

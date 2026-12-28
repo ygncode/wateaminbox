@@ -45,11 +45,13 @@ describe("production API horizontal-scaling contract", () => {
     // `option httplog` prints the request line with its query string, and
     // Meta's handshake puts the verify token there.
     expect(haproxy).not.toContain("option httplog");
+    // Loose on purpose: a mistyped callback URL carries the token too.
     expect(haproxy).toContain(
-      "acl meta_webhook path /api/channel-ingress/meta",
+      "acl log_sensitive pathq -i -m sub channel-ingress verify_token",
     );
+    expect(haproxy).toContain("acl log_sensitive path -m sub %");
     expect(haproxy).toContain(
-      "http-request set-var(txn.log_uri) path,concat(?redacted) if meta_webhook { query -m found }",
+      `http-request set-var(txn.log_uri) 'pathq,regsub("([?&]|%3f).*","?redacted",i)' if log_sensitive`,
     );
     expect(haproxy).toContain("%[var(txn.log_uri)]");
     // The raw request line (`%r`) would bring the query back.

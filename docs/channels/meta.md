@@ -154,11 +154,15 @@ configured as well: `CHANNEL_CREDENTIAL_ENCRYPTION_KEYS` and
 [channel-neutral spine operations](../operations/channel-neutral-spine.md)).
 
 **Production Compose** (`compose.production.yml`): put the two secrets in
-files and name them in `.env`; the app ID is not a secret.
+files and name them in `.env`; the app ID is not a secret. The API container
+runs as uid and gid 1000, not as root, and must be able to read both files:
+give them mode `0640` and group 1000. If your deployment adds another group to
+the API container (`group_add`), use that group instead. With mode `0600` and a
+different owner, the API stops at startup with `cannot read`.
 
 ```sh
-install -m 600 /dev/null secrets/meta_app_secret
-install -m 600 /dev/null secrets/meta_webhook_verify_token
+sudo install -m 640 -o "$(id -u)" -g 1000 /dev/null secrets/meta_app_secret
+sudo install -m 640 -o "$(id -u)" -g 1000 /dev/null secrets/meta_webhook_verify_token
 # write the values into the files without echoing them, then in .env:
 META_APP_ID=1234567890123456
 META_APP_SECRET_FILE=/absolute/path/to/secrets/meta_app_secret
@@ -177,6 +181,9 @@ The callback URL is:
 ```text
 https://<your public origin>/api/channel-ingress/meta
 ```
+
+Enter it exactly like this, **without a trailing slash**: with one, the
+server answers `404` and Meta cannot verify the URL.
 
 The connect dialog shows the exact URL for your deployment. In the Meta app
 dashboard, open the product's **Webhooks / Configuration** page, enter the
@@ -880,8 +887,8 @@ a new account and leave the conversations on the old one.
 - **Logs**: the application never logs an access token or the app secret.
   Meta sends the verify token in the query string of the webhook handshake
   (`hub.verify_token`); the API request log and the bundled HAProxy log
-  replace the query string of `/api/channel-ingress/meta` with a
-  placeholder. A proxy or CDN of your own in front of the deployment logs
+  replace the query string of `/api/channel-ingress/meta`, and of mistyped
+  forms of it, with a placeholder. A proxy or CDN of your own in front of the deployment logs
   that URL according to its own configuration. The verify token only
   protects the handshake; deliveries are authenticated by the app secret.
 - **Outbound proxies**: at connect, the server asks Meta's `debug_token`

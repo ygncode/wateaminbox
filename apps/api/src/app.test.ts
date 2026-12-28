@@ -36,10 +36,40 @@ describe("Meta webhook edge", () => {
     // Nothing else is touched.
     for (const line of [
       "<-- POST /api/channel-ingress/meta",
+      "--> POST /api/channel-ingress/telegram_bot/key 200 2ms",
       "<-- GET /api/contacts?search=meta",
-      "<-- GET /api/channel-ingress/metadata?x=1",
+      "<-- GET /api/contacts?search=50%25&page=2",
+      "<-- GET /api/contacts/a%40b",
     ]) {
       expect(redactRequestLogLine(line)).toBe(line);
+    }
+  });
+
+  test("a mistyped callback URL does not log the verify token either", () => {
+    for (const path of [
+      "/api/channel-ingress/meta/",
+      "/api/channel-ingress//meta",
+      "//api//channel-ingress/meta",
+      "/API/Channel-Ingress/META",
+      "/api/channel-ingress/met%61",
+      "/api/%63hannel-ingress/meta",
+      "/api%2Fchannel-ingress%2Fmeta",
+      "/api/channel-ingress/meta%3F",
+      "/api/channel-ingress/meta%3fx=1&",
+      "/api/channel-ingress/meta&",
+      "/api/channel-ingres/meta",
+      "/",
+    ]) {
+      for (const [before, after] of [
+        ["<--", ""],
+        ["-->", " 404 2ms"],
+      ]) {
+        const logged = redactRequestLogLine(
+          `${before} GET ${path}?hub.mode=subscribe&hub.verify_token=super-secret&hub.challenge=1${after}`,
+        );
+        expect(logged).not.toContain("super-secret");
+        expect(logged).toEndWith(`?[redacted]${after}`);
+      }
     }
   });
 });
