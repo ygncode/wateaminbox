@@ -14,6 +14,7 @@ import "dayjs/locale/de";
 import "dayjs/locale/es";
 import "dayjs/locale/fr";
 import "dayjs/locale/id";
+import "dayjs/locale/ja";
 import "dayjs/locale/ms";
 import "dayjs/locale/pt-br";
 import "dayjs/locale/zh-cn";
@@ -36,6 +37,7 @@ const LOCALE_LOADERS: Record<
   id: () => import("../locales/id.json"),
   ms: () => import("../locales/ms.json"),
   ar: () => import("../locales/ar.json"),
+  ja: () => import("../locales/ja.json"),
 };
 
 const LANGUAGE_STORAGE_KEY = "whatsapp-web-language";
@@ -80,6 +82,7 @@ export const languages = [
   { code: "id", name: "Indonesian", nativeName: "Bahasa Indonesia" },
   { code: "ms", name: "Malay", nativeName: "Bahasa Melayu" },
   { code: "ar", name: "Arabic", nativeName: "العربية" },
+  { code: "ja", name: "Japanese", nativeName: "日本語" },
 ] as const satisfies readonly {
   code: SupportedLanguage;
   name: string;
@@ -111,6 +114,7 @@ const DAYJS_LOCALES: Record<SupportedLanguage, string> = {
   id: "id",
   ms: "ms",
   ar: "ar",
+  ja: "ja",
 };
 
 // Day and month names come from dayjs (format("ddd"), "dddd", "MMM D"), so its

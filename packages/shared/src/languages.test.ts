@@ -21,7 +21,8 @@ describe("supported languages", () => {
     expect(matchSupportedLanguage("zh-TW")).toBeNull();
     expect(matchSupportedLanguage("ar-EG")).toBe("ar");
     expect(matchSupportedLanguage("de-AT")).toBe("de");
-    expect(matchSupportedLanguage("ja")).toBeNull();
+    expect(matchSupportedLanguage("ja-JP")).toBe("ja");
+    expect(matchSupportedLanguage("ko")).toBeNull();
     expect(matchSupportedLanguage(undefined)).toBeNull();
   });
 });
